@@ -2594,6 +2594,101 @@ def test_dns_tunnel_ignores_other_domains():
         server.stop()
 
 
+def test_dns_tunnel_stops_reading_the_wrong_place_in_a_broken_stream():
+    """A stream that announces a frame and never finishes it is dropped.
+
+    The length prefix bounds a frame only once four bytes have arrived.  Chunks
+    that never reach that keep being appended, so the reassembly buffer grew
+    with every query -- at whatever rate the sender chose -- and nothing looked
+    at the total.  The bound is the largest frame plus its prefix.
+    """
+    sys.path.insert(0, os.path.join(ROOT, "operator"))
+    from umbra_cli import dns  # noqa: WPS433
+
+    server = dns.DnsTunnelServer("umbra.local")
+    server.start()
+    try:
+        channel = server._channels.setdefault(  # noqa: SLF001
+            "agent-dns",
+            {"inbound": bytearray(), "out": None, "seq": None, "answer": None},
+        )
+        channel["inbound"] += b"\x00\x00\x10\x00"  # noqa: SLF001
+        chunk = bytes(dns.CHUNK)
+        name = f"{99:08x}.{dns.base32_encode(chunk).lower()}.{dns.base32_encode(b'agent-dns').lower()}.umbra.local"
+        for seq in range(1, dns.INBOUND_CAP // dns.CHUNK + 50):
+            query = dns.build_query(seq & 0xFFFF, f"{seq:08x}.{name.split('.', 1)[1]}")
+            assert server.handle(query) is not None
+            if not channel["inbound"]:  # noqa: SLF001
+                break
+        assert len(channel["inbound"]) <= dns.INBOUND_CAP  # noqa: SLF001
+    finally:
+        server.stop()
+
+
+def test_dns_tunnel_does_not_append_a_query_that_was_sent_again():
+    """A retried query carries its chunk once, not once per copy.
+
+    A query that gets no answer is sent again -- by the agent, when its socket
+    times out, or by a resolver -- and DNS has no way to say "already
+    delivered".  The sequence number in the name is the only thing that tells
+    the copies apart from the next query, and appending every copy puts the
+    chunk in the middle of a frame: a corrupt stream rather than a lost frame.
+    """
+    sys.path.insert(0, os.path.join(ROOT, "operator"))
+    from umbra_cli import dns  # noqa: WPS433
+
+    server = dns.DnsTunnelServer("umbra.local")
+    server.start()
+    try:
+        client = dns.DnsTunnelClient(server.address, "umbra.local", "agent-dns")
+        client.write_frame(b"sent-once")
+        chunk = bytes(client._out[:dns.CHUNK])  # noqa: SLF001
+        # The chunk is being sent by hand, so it leaves the client's buffer:
+        # otherwise the next real poll sends it a second time.
+        del client._out[:len(chunk)]  # noqa: SLF001
+        name = dns.base32_encode(chunk).lower()
+        query = dns.build_query(
+            7, f"{client.seq:08x}.{name}.{client.agent}.umbra.local"
+        )
+        # The same query three times: the answer was lost, the bytes were not.
+        for _ in range(3):
+            assert server.handle(query) is not None
+        assert server.receive("agent-dns") == b"sent-once"
+        assert server.receive("agent-dns") is None
+
+        # The next query of a *new* sequence number is read: the
+        # deduplication is of one query repeated, not of the agent's traffic.
+        # The query above was written by hand, so the client still holds the
+        # sequence number it was built from; moving on is what the client
+        # does after it has an answer.
+        client.seq += 1
+        client.write_frame(b"next")
+        client.poll()
+        assert server.receive("agent-dns") == b"next"
+    finally:
+        server.stop()
+
+
+def test_dns_tunnel_does_not_answer_a_query_that_names_no_agent():
+    """The bare tunnel domain is a probe, not an agent.
+
+    Trimming the domain leaves the tail of the domain itself, and its labels
+    are valid base32 -- "com" decodes to nothing -- so a query for the domain
+    used to create a channel for the empty agent id and get an answer.
+    """
+    sys.path.insert(0, os.path.join(ROOT, "operator"))
+    from umbra_cli import dns  # noqa: WPS433
+
+    server = dns.DnsTunnelServer("umbra.local")
+    server.start()
+    try:
+        for name in ("umbra.local", "a.umbra.local"):
+            assert server.handle(dns.build_query(7, name)) is None
+        assert server._channels == {}  # noqa: SLF001
+    finally:
+        server.stop()
+
+
 def test_dns_base32_matches_the_other_implementations():
     """The Rust beacon and the Go server use the same base32 alphabet."""
     sys.path.insert(0, os.path.join(ROOT, "operator"))

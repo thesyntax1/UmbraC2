@@ -52,6 +52,13 @@ CHUNK = 32
 # The number of TXT records one answer carries.
 MAX_RECORDS = 8
 
+# The largest frame either end will read, in bytes.  The length prefix bounds a
+# frame only once four bytes of it have arrived, so the reassembly buffer has
+# its own bound: the largest frame plus that prefix.  Past it the stream has
+# lost its place and is dropped rather than grown.
+MAX_FRAME = 256 * 1024
+INBOUND_CAP = MAX_FRAME + 4
+
 # The label that stands for "no payload".  A DNS label cannot be empty, so
 # the query needs a placeholder for the polls that carry nothing.
 EMPTY_LABEL = "-"
@@ -271,7 +278,7 @@ class DnsTunnelServer:
             if len(inbound) < 4:
                 return None
             (size,) = struct.unpack(">I", bytes(inbound[:4]))
-            if size == 0 or size > 8 * 1024 * 1024:
+            if size == 0 or size > MAX_FRAME:
                 inbound.clear()
                 return None
             if len(inbound) < 4 + size:
@@ -306,22 +313,44 @@ class DnsTunnelServer:
             return None
         if self.domain and not (name == self.domain or name.endswith("." + self.domain)):
             return None
-        agent_id, chunk = self._parse_name(name)
+        agent_id, seq, chunk = self._parse_name(name)
         if agent_id is None:
             return None
         with self._lock:
-            channel = self._channels.setdefault(agent_id, {"inbound": bytearray(), "out": None})
+            channel = self._channels.setdefault(
+                agent_id,
+                {"inbound": bytearray(), "out": None, "seq": None, "answer": None},
+            )
             inbound: bytearray = channel["inbound"]  # type: ignore[assignment]
-            inbound += chunk
+            # A query that gets no answer is sent again, and on a DNS network
+            # it is sent again *with the same payload*: the agent cannot know
+            # whether the bytes arrived.  The sequence number in the name is
+            # what tells the copies apart from the next query.
+            #
+            # A repeat is answered with the answer that was built for it and
+            # takes nothing more: the chunks of that answer left the frame
+            # when they were built, so answering from where the frame is now
+            # would send the bytes after them and those would be the ones
+            # lost.  A new query builds the next answer.
+            if seq is not None and channel["seq"] == seq:
+                texts = list(channel["answer"] or [])  # type: ignore[arg-type]
+                return build_response(query_id, name, texts)
+            if len(inbound) + len(chunk) > INBOUND_CAP:
+                inbound.clear()
+            else:
+                inbound += chunk
+            if seq is not None:
+                channel["seq"] = seq
             out = channel["out"]
             if out is not None:
                 channel["out"] = None
-        texts: List[str] = []
-        if out:
-            for i in range(0, len(out), CHUNK):
-                texts.append(base32_encode(out[i:i + CHUNK]))
-                if len(texts) >= MAX_RECORDS:
-                    break
+            texts = []
+            if out:
+                for i in range(0, len(out), CHUNK):
+                    texts.append(base32_encode(out[i:i + CHUNK]))
+                    if len(texts) >= MAX_RECORDS:
+                        break
+            channel["answer"] = list(texts)
         return build_response(query_id, name, texts)
 
     def _parse_question(self, data: bytes, offset: int) -> Tuple[Optional[str], int]:
@@ -337,24 +366,33 @@ class DnsTunnelServer:
             offset += length
         return ".".join(labels), offset
 
-    def _parse_name(self, name: str) -> Tuple[Optional[str], bytes]:
+    def _parse_name(self, name: str) -> Tuple[Optional[str], Optional[int], bytes]:
         trimmed = name.rstrip(".").lower()
         if self.domain:
             if trimmed == self.domain:
-                return None, b""
+                return None, None, b""
             trimmed = trimmed[: -(len(self.domain) + 1)]
         labels = trimmed.split(".")
         if len(labels) < 3:
-            return None, b""
+            return None, None, b""
         seq_label, chunk_label, agent_label = labels[-3], labels[-2], labels[-1]
         try:
             agent = base32_decode(agent_label).decode("utf-8", "replace")
         except Exception:
-            return None, b""
+            return None, None, b""
+        # An agent id is not empty.  The bare tunnel domain decodes to one --
+        # "com" and "tunnel" are valid base32 -- and a probe must not be
+        # answered as if it were an agent.
+        if not agent:
+            return None, None, b""
+        try:
+            seq: Optional[int] = int(seq_label, 16)
+        except ValueError:
+            seq = None
         chunk = b""
         if chunk_label and chunk_label != EMPTY_LABEL:
             try:
                 chunk = base32_decode(chunk_label)
             except Exception:
-                return None, b""
-        return agent, chunk
+                return None, None, b""
+        return agent, seq, chunk
