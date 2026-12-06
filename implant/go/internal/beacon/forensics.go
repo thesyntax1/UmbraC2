@@ -1,6 +1,7 @@
 package beacon
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -915,7 +916,7 @@ func forensicDeadmanFired() bool {
 
 // forensicRun runs the command of an artefact and returns its exit code.
 func forensicRun(command string) int {
-	cmd := exec.Command("/bin/sh", "-c", command)
+	cmd := shellCommand(context.Background(), command)
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	if err := cmd.Run(); err != nil {
@@ -1110,7 +1111,7 @@ func forensicJournalItems() []forensicJournalEntry {
 func forensicScheduleDeletion(path string) (string, error) {
 	command := fmt.Sprintf("(sleep 2; rm -f '%s') >/dev/null 2>&1 &",
 		strings.ReplaceAll(path, "'", "'\\''"))
-	cmd := exec.Command("/bin/sh", "-c", command)
+	cmd := shellCommand(context.Background(), command)
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil

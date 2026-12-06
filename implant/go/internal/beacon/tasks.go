@@ -209,7 +209,7 @@ func (b *Beacon) taskShell(args map[string]any) Outcome {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", cmdline)
+	cmd := shellCommand(ctx, cmdline)
 	out, err := cmd.CombinedOutput()
 	out, truncated := capOutput(out)
 	if err != nil {
