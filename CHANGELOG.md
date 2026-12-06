@@ -158,6 +158,15 @@ not.
   dashboard alice's token with bob's authority.  Both come from one function
   now, and an operator with no token is skipped by both.
 
+The tests themselves are in the same list when they fail for their own reason:
+
+- **the chained-pivot tests waited for the wrong host**: they waited until the
+  *second* agent reported its peer address and then opened a pivot through the
+  *first*, which on a slow runner had not checked in yet -- the server answered
+  `unknown agent`, and the test read as a fault in the server.  Both wait for
+  both now, and for the peer address of the agent whose `p2p` they read.  The
+  flake was reproduced by delaying one agent's registration by 1.5 seconds.
+
 ### Security
 
 - The release gate is closed and stays closed in every document that could be

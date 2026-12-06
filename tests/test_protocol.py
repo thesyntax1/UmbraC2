@@ -1882,16 +1882,9 @@ def test_a_pivot_can_be_chained_through_another_agent():
     client = OperatorClient(server.address, token.decode(), "alice")
     try:
         client.connect()
-        deadline = time.time() + 20
-        peers = ""
-        while time.time() < deadline:
-            for agent in client.agents():
-                if agent["id"] == "agent-second":
-                    peers = str(agent.get("p2p", "") or "")
-            if peers:
-                break
-            time.sleep(0.05)
-        assert peers, "the second agent never reported its peer address"
+        rows = _wait_for_agents(client, "agent-first", "agent-second",
+                                peer_of="agent-second")
+        peers = str(rows["agent-second"].get("p2p", "") or "")
 
         tunnel = client.pivot_open("agent-first", mode="socks", path=["agent-second"])
         assert tunnel.get("path") == ["agent-second"]
@@ -1955,6 +1948,37 @@ def test_the_peer_link_refuses_a_stranger() -> None:
         server.stop()
 
 
+def _wait_for_agents(client: Any, *ids: str, peer_of: str = "",
+                     timeout: float = 20.0) -> Dict[str, Dict[str, Any]]:
+    """Wait until every named agent has registered -- and, if asked, until one of
+    them has reported its peer address.
+
+    A fake agent registers on its own thread, and two of them start at the same
+    moment: the test waited only for the *second* one -- the one whose peer
+    address it reads -- and then opened a pivot through the *first*.  On a slow
+    runner the first had not checked in yet, and the server answered
+    "unknown agent" for a host that was two hundred milliseconds from being
+    there.  The fault was in the test, and it has the shape of every flaky test:
+    it waited for something that was not the thing it used.
+
+    The peer address is a second check-in of its own: an agent registers before
+    it knows where its peer listener is, so a test that reads `p2p` waits for
+    that field and not only for the row.
+    """
+    rows: Dict[str, Dict[str, Any]] = {}
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        rows = {a["id"]: a for a in client.agents()}
+        if all(name in rows for name in ids):
+            if not peer_of or str(rows.get(peer_of, {}).get("p2p", "") or ""):
+                return rows
+        time.sleep(0.05)
+    missing = [name for name in ids if name not in rows]
+    if missing:
+        raise AssertionError(f"the agents {missing} never registered")
+    raise AssertionError(f"the agent {peer_of} never reported its peer address")
+
+
 def test_a_chained_pivot_falls_back_to_the_server_when_the_peer_is_down() -> None:
     """A broken peer link must not break the pivot.
 
@@ -1984,16 +2008,9 @@ def test_a_chained_pivot_falls_back_to_the_server_when_the_peer_is_down() -> Non
     client = OperatorClient(server.address, token.decode(), "alice")
     try:
         client.connect()
-        deadline = time.time() + 10
-        peers = ""
-        while time.time() < deadline:
-            for agent in client.agents():
-                if agent["id"] == "agent-second":
-                    peers = str(agent.get("p2p", "") or "")
-            if peers:
-                break
-            time.sleep(0.05)
-        assert peers, "the second agent never reported its peer address"
+        rows = _wait_for_agents(client, "agent-first", "agent-second",
+                                peer_of="agent-second")
+        peers = str(rows["agent-second"].get("p2p", "") or "")
 
         tunnel = client.pivot_open("agent-first", mode="socks", path=["agent-second"])
         assert tunnel.get("path") == ["agent-second"]
