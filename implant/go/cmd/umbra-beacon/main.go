@@ -93,17 +93,30 @@ func run() error {
 //
 // The key is hex in every shape, and it has to be at least sixteen bytes
 // long, which is the rule of the server as well.
+//
+// The command line and the file may both be set, but they may not
+// disagree.  The file wins silently in the obvious reading, and that is
+// the reading that hurts: an operator changes UMBRA_PSK in a unit file
+// while the old key is still in -psk, the beacon dials with the old one,
+// the handshake is refused and the host never checks in -- with no line
+// anywhere that says a key was ignored.  Two shapes that agree are one
+// key and are accepted; two that differ are an operator mistake and are
+// named.
 func loadKey(text, path string) ([]byte, error) {
 	if text == "" && path == "" {
 		return nil, errors.New("the beacon needs a pre-shared key: set UMBRA_PSK or pass -psk")
 	}
-	raw := text
+	raw := strings.TrimSpace(text)
 	if path != "" {
 		content, err := os.ReadFile(path)
 		if err != nil {
 			return nil, fmt.Errorf("read the key file: %w", err)
 		}
-		raw = strings.TrimSpace(string(content))
+		fromFile := strings.TrimSpace(string(content))
+		if raw != "" && !strings.EqualFold(raw, fromFile) {
+			return nil, errors.New("the key on the command line and the key in the file are different: pass -psk or -psk-file, not both")
+		}
+		raw = fromFile
 	}
 	key, err := hex.DecodeString(strings.TrimSpace(raw))
 	if err != nil {

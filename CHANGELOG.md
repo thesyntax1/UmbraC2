@@ -116,7 +116,11 @@ not.
   and an empty state printed as an empty string;
 - **the watched paths** were carried from the baseline into the dossier and out
   on the wire, and printed on no page: the console showed the tripwires and the
-  requests and never the paths whose drift is work.
+  requests and never the paths whose drift is work;
+- **the beacon's key** was read from the file when `-psk` and `-psk-file` were
+  both set, and nothing was said: a host whose unit file still carried the old
+  key dialled with it, was refused, and never checked in.  The two shapes are
+  one key when they agree and an error naming both flags when they do not.
 
 ### Security
 
