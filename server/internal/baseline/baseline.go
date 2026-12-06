@@ -76,6 +76,15 @@ var (
 	ErrNoPath = errors.New("baseline: the path was not named")
 	// ErrNoAgent says that the host was not named.
 	ErrNoAgent = errors.New("baseline: the host was not named")
+	// ErrIDTaken says that an entry with this id is already watched: the
+	// id of a watch is what the operator types, so two watches cannot
+	// share one.  Writing the second over the first is a path that stops
+	// being watched without a word.
+	ErrIDTaken = errors.New("baseline: an entry with this id is already watched")
+	// ErrNewerFile says the file was written by a newer build.  Reading
+	// it in part would drop the watches this build does not know, so it
+	// is not read at all -- and not written over either.
+	ErrNewerFile = errors.New("baseline: the file was written by a newer build")
 )
 
 // Entry is one path the team watches on one host.
@@ -159,6 +168,11 @@ type Registry struct {
 	byID map[string]Entry
 	seq  int
 	path string
+	// sealed says the file on the disk was written by a newer build.  The
+	// watches this build does not know are not in the shelf, so writing
+	// the shelf over the file would delete them: while it is sealed the
+	// registry keeps its watches in memory and refuses to save.
+	sealed bool
 }
 
 // New creates an empty registry.
@@ -205,18 +219,57 @@ func (r *Registry) Load() error {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return fmt.Errorf("baseline: parse %s: %w", path, err)
 	}
+	if file.Version > FileVersion {
+		r.mu.Lock()
+		r.sealed = true
+		r.mu.Unlock()
+		return fmt.Errorf("baseline: %s: %w (version %d, this build reads %d)",
+			path, ErrNewerFile, file.Version, FileVersion)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.byID = make(map[string]Entry, len(file.Entries))
+	// The counter is the shelf's to compute, not the file's to claim: a
+	// file whose seq is behind its entries would hand the next watch an
+	// id that is already on the shelf, and the next watch would replace a
+	// watch nobody removed.  The stored counter is a floor, and the ids
+	// raise it.
+	r.seq = file.Seq
 	for _, entry := range file.Entries {
 		if entry.ID == "" {
 			continue
 		}
 		r.byID[entry.ID] = entry
+		if n, ok := idNumber(entry.ID); ok && n > r.seq {
+			r.seq = n
+		}
 	}
-	r.seq = file.Seq
 	return nil
 }
+
+// idNumber reads the number out of an id like "b-0007".  An id the build did
+// not write is not counted: it is still a watch, and the counter only has to
+// stay ahead of the ids this build hands out.
+func idNumber(id string) (int, bool) {
+	if !strings.HasPrefix(id, "b-") {
+		return 0, false
+	}
+	digits := id[len("b-"):]
+	if digits == "" {
+		return 0, false
+	}
+	n := 0
+	for _, c := range digits {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n, true
+}
+
+// FileVersion is the shape of the baseline on the disk.
+const FileVersion = 1
 
 // registryFile is what the baseline looks like on the disk.
 //
@@ -236,6 +289,7 @@ type registryFile struct {
 func (r *Registry) Save() error {
 	r.mu.RLock()
 	path := r.path
+	sealed := r.sealed
 	entries := make([]Entry, 0, len(r.byID))
 	for _, entry := range r.byID {
 		entries = append(entries, entry)
@@ -244,9 +298,12 @@ func (r *Registry) Save() error {
 	if path == "" {
 		return nil
 	}
+	if sealed {
+		return fmt.Errorf("baseline: %s: %w", path, ErrNewerFile)
+	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })
 	raw, err := json.MarshalIndent(registryFile{
-		Version: 1,
+		Version: FileVersion,
 		Seq:     r.Seq(),
 		SavedAt: time.Now().UTC(),
 		Entries: entries,
@@ -310,6 +367,11 @@ func (r *Registry) Add(entry Entry) (Entry, error) {
 		return Entry{}, fmt.Errorf("baseline: there are at most %d watched paths", MaxEntries)
 	}
 	now := time.Now().UTC()
+	if entry.ID != "" {
+		if _, taken := r.byID[entry.ID]; taken {
+			return Entry{}, ErrIDTaken
+		}
+	}
 	r.seq++
 	if entry.ID == "" {
 		entry.ID = fmt.Sprintf("b-%04d", r.seq)
@@ -410,7 +472,15 @@ func (r *Registry) Record(agentID string, snaps []Snapshot) []Drift {
 			continue
 		}
 		before := entry.Digest
+		wasMissing := entry.State == StateMissing && before == ""
+		moved := true
 		switch {
+		case !snap.Exists && wasMissing:
+			// Still gone.  The answer says so every time the look runs,
+			// and a drift every time is a hunt opened every time: the
+			// operator was told once, when it went.
+			entry.LastNote = "the file is still gone"
+			moved = false
 		case !snap.Exists:
 			entry.State = StateMissing
 			entry.Digest = ""
@@ -439,8 +509,8 @@ func (r *Registry) Record(agentID string, snaps []Snapshot) []Drift {
 		}
 		entry.Seen = now
 		r.byID[entry.ID] = entry.Clone()
-		if entry.State == StateChanged || entry.State == StateMissing ||
-			entry.State == StateAppeared {
+		if moved && (entry.State == StateChanged || entry.State == StateMissing ||
+			entry.State == StateAppeared) {
 			drifts = append(drifts, Drift{
 				ID:      entry.ID,
 				AgentID: entry.AgentID,
