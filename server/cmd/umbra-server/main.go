@@ -18,6 +18,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -66,34 +67,43 @@ func main() {
 }
 
 func run() error {
+	return runWith(flag.CommandLine, os.Stdout)
+}
+
+// runWith is run with the flag set and the stream to print on.
+//
+// It is the same program: run passes the process flags and stdout, and a test
+// passes its own set and a buffer, because the flags of a process can only be
+// parsed once and the answer of half of them is what they print.
+func runWith(fs *flag.FlagSet, out io.Writer) error {
 	var (
-		cfgPath   = flag.String("config", "", "path to the JSON configuration file")
-		agentAddr = flag.String("listen-agent", "", "override server.agent_listen")
-		opAddr    = flag.String("listen-operator", "", "override server.operator_listen")
-		httpAddr  = flag.String("listen-http", "", "override server.http_listen (\"\" disables HTTP)")
-		dataPath  = flag.String("data", "", "override server.data_file")
-		logLevel  = flag.String("log-level", "", "debug|info|warn|error")
-		genPSK    = flag.Bool("gen-psk", false, "print a fresh 32-byte agent PSK and exit")
-		genToken  = flag.Bool("gen-token", false, "print a fresh 32-byte operator token and exit")
-		genConfig = flag.Bool("gen-config", false, "print the default configuration as JSON and exit")
-		genSPKI   = flag.String("gen-spki", "", "print the pinned public key of a certificate and exit")
-		printVer  = flag.Bool("version", false, "print the version and exit")
+		cfgPath   = fs.String("config", "", "path to the JSON configuration file")
+		agentAddr = fs.String("listen-agent", "", "override server.agent_listen")
+		opAddr    = fs.String("listen-operator", "", "override server.operator_listen")
+		httpAddr  = fs.String("listen-http", "", "override server.http_listen (\"\" disables HTTP)")
+		dataPath  = fs.String("data", "", "override server.data_file")
+		logLevel  = fs.String("log-level", "", "debug|info|warn|error")
+		genPSK    = fs.Bool("gen-psk", false, "print a fresh 32-byte agent PSK and exit")
+		genToken  = fs.Bool("gen-token", false, "print a fresh 32-byte operator token and exit")
+		genConfig = fs.Bool("gen-config", false, "print the default configuration as JSON and exit")
+		genSPKI   = fs.String("gen-spki", "", "print the pinned public key of a certificate and exit")
+		printVer  = fs.Bool("version", false, "print the version and exit")
 	)
-	flag.Parse()
+	fs.Parse(os.Args[1:])
 
 	switch {
 	case *printVer:
-		fmt.Printf("umbra-server %s (protocol umbra/v1)\n", hub.Version)
+		fmt.Fprintf(out, "umbra-server %s (protocol umbra/v1)\n", hub.Version)
 		return nil
 	case *genPSK, *genToken:
 		b := make([]byte, 32)
 		if _, err := rand.Read(b); err != nil {
 			return err
 		}
-		fmt.Println(hex.EncodeToString(b))
+		fmt.Fprintln(out, hex.EncodeToString(b))
 		return nil
 	case *genConfig:
-		enc := json.NewEncoder(os.Stdout)
+		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(config.Default().Server)
 	case *genSPKI != "":
@@ -104,7 +114,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		fmt.Println(fingerprint)
+		fmt.Fprintln(out, fingerprint)
 		return nil
 	}
 
