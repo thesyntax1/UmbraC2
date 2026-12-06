@@ -222,7 +222,7 @@ A package is not a command: its evidence is its own test tree. A package with no
 | `implant/go/internal/upk` | 1 | 1 | 6 |
 | `implant/go/internal/wire` | 1 | 1 | 1 |
 
-44 packages, 555 test functions, and none of them without one.
+44 packages, 555 test functions, 0 without one.
 
 ## The components in the other languages
 
