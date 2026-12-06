@@ -16,6 +16,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 )
 
 // The machine types the loader understands.
@@ -49,6 +51,10 @@ const MaxObjectSize = 4 << 20
 // MaxSymbols bounds the symbol table the parser keeps in memory.
 const MaxSymbols = 4096
 
+// MaxRelocations bounds the relocations the parser keeps in memory.  The real
+// number for a module of the size the frame limit allows is in the hundreds.
+const MaxRelocations = 16384
+
 // A section of a COFF object.
 type Section struct {
 	// The name of the section (".text", ".data", ...).
@@ -63,6 +69,10 @@ type Section struct {
 	PointerToRawData uint32
 	// The characteristics of the section.
 	Characteristics uint32
+	// The pointer to the relocations of the section, and how many there
+	// are.  A section with no relocations has zero in both.
+	PointerToRelocations uint32
+	NumberOfRelocations  uint16
 }
 
 // A symbol of a COFF object.
@@ -159,15 +169,26 @@ func Parse(data []byte) (*Object, error) {
 	for i := 0; i < int(obj.NumberOfSections); i++ {
 		raw := data[sectionTable+i*40 : sectionTable+i*40+40]
 		section := Section{
-			VirtualSize:      binary.LittleEndian.Uint32(raw[8:12]),
-			VirtualAddress:   binary.LittleEndian.Uint32(raw[12:16]),
-			SizeOfRawData:    binary.LittleEndian.Uint32(raw[16:20]),
-			PointerToRawData: binary.LittleEndian.Uint32(raw[20:24]),
-			Characteristics:  binary.LittleEndian.Uint32(raw[36:40]),
+			VirtualSize:          binary.LittleEndian.Uint32(raw[8:12]),
+			VirtualAddress:       binary.LittleEndian.Uint32(raw[12:16]),
+			SizeOfRawData:        binary.LittleEndian.Uint32(raw[16:20]),
+			PointerToRawData:     binary.LittleEndian.Uint32(raw[20:24]),
+			Characteristics:      binary.LittleEndian.Uint32(raw[36:40]),
+			PointerToRelocations: binary.LittleEndian.Uint32(raw[24:28]),
+			NumberOfRelocations:  binary.LittleEndian.Uint16(raw[32:34]),
 		}
-		if raw[0] != 0 {
-			// Long section names live in the string table.
-			section.Name = fmt.Sprintf("/%d", binary.LittleEndian.Uint32(raw[0:4]))
+		// A long section name is written as "/" and a decimal offset into
+		// the string table, in the eight name bytes.  Every other section
+		// name is its own eight bytes, terminated early or not, and is not
+		// read from the string table at all.
+		//
+		// The test used to be `raw[0] != 0`, which is true for the "." of
+		// every ordinary name: ".text" was reported as "/2019914798",
+		// which is 0x7865742E, the four characters ".tex" read as a
+		// number.  The name shown in a description and in an error was
+		// therefore never the name of the section.
+		if raw[0] == '/' {
+			section.Name = longSectionName(raw[:8])
 		} else {
 			end := 0
 			for end < 8 && raw[end] != 0 {
@@ -184,6 +205,9 @@ func Parse(data []byte) (*Object, error) {
 		obj.Sections = append(obj.Sections, section)
 	}
 	if err := obj.parseSymbols(data); err != nil {
+		return nil, err
+	}
+	if err := obj.readRelocations(data); err != nil {
 		return nil, err
 	}
 	return obj, nil
@@ -213,27 +237,49 @@ func (o *Object) parseSymbols(data []byte) error {
 	if strLen > 0 && strTable+strLen <= len(data) {
 		strEnd = strTable + strLen
 	}
-	readName := func(off int32) string {
-		if off > 0 {
-			start := strTable + int(off)
-			if start < 0 || start >= strEnd {
-				return ""
-			}
-			end := start
-			for end < strEnd && data[end] != 0 {
-				end++
-			}
-			return string(data[start:end])
-		}
-		start := table + int(off)
-		if start < 0 || start+8 > len(data) {
+	// A COFF symbol name is eight bytes in the entry itself -- unless the
+	// first four of those bytes are zero, in which case the name is not in
+	// the entry at all and the *next* four bytes are an offset into the
+	// string table, counted from its start (so the smallest legal offset is
+	// 4, past the size field).
+	//
+	// The test is on four bytes, not eight.  All eight would be wrong in
+	// both directions: a short name such as "go" is four bytes of text
+	// followed by four zero bytes, and a long name is four zero bytes
+	// followed by a non-zero offset.  Reading the whole eight would call
+	// "go" a name from the string table and call every long name empty.
+	//
+	// This used to be the other way round -- a non-zero first word taken as
+	// an offset -- and the consequence was that no short name was ever read:
+	// "g_be" is 0x65625f67, which pointed past the end of the file, so every
+	// symbol of eight bytes or fewer came back nameless.  Exports(), Entry()
+	// and Describe() are all built on this, so an operator was shown an
+	// object with no entry point and a module was accepted with no idea what
+	// it called.
+	readName := func(raw []byte) string {
+		if len(raw) < 8 {
 			return ""
 		}
-		end := 0
-		for end < 8 && data[start+end] != 0 {
+		if binary.LittleEndian.Uint32(raw[0:4]) != 0 {
+			end := 0
+			for end < 8 && raw[end] != 0 {
+				end++
+			}
+			return string(raw[:end])
+		}
+		off := int(binary.LittleEndian.Uint32(raw[4:8]))
+		if off < 4 {
+			return ""
+		}
+		start := strTable + off
+		if start < 0 || start >= strEnd {
+			return ""
+		}
+		end := start
+		for end < strEnd && data[end] != 0 {
 			end++
 		}
-		return string(data[start : start+end])
+		return string(data[start:end])
 	}
 	for i := 0; i < count; i++ {
 		raw := data[table+i*18 : table+i*18+18]
@@ -243,25 +289,78 @@ func (o *Object) parseSymbols(data []byte) error {
 			Type:          binary.LittleEndian.Uint16(raw[14:16]),
 			SizeOfAux:     raw[17],
 		}
-		symbol.Name = readName(int32(binary.LittleEndian.Uint32(raw[0:4])))
+		symbol.Name = readName(raw)
+		// Auxiliary records are counted in NumberOfSymbols, so a symbol
+		// that claims more of them than the table holds is describing a
+		// table that is not there.  Stopping quietly at the end would
+		// hand back a symbol list that is short by however many records
+		// the file invented.
+		if i+int(symbol.SizeOfAux) >= count {
+			return fmt.Errorf("coff: the symbol at %d claims %d auxiliary records and the table ends", i, symbol.SizeOfAux)
+		}
 		o.Symbols = append(o.Symbols, symbol)
 		i += int(symbol.SizeOfAux)
 	}
-	// The relocations live right behind the symbol table.
-	reloc := strTable
-	for len(o.Relocations) < 4096 && reloc+10 <= len(data) {
-		virtual := binary.LittleEndian.Uint32(data[reloc : reloc+4])
-		symIndex := binary.LittleEndian.Uint32(data[reloc+4 : reloc+8])
-		typ := binary.LittleEndian.Uint16(data[reloc+8 : reloc+10])
-		if virtual == 0 && symIndex == 0 && typ == 0 {
-			break
+	return nil
+}
+
+// longSectionName decodes the eight name bytes of a section whose name is
+// longer than eight bytes.  Such a name is stored in the string table, and the
+// name bytes hold "/" followed by the *decimal digits* of its offset:
+// "/4" is offset four, written as ASCII.  The parser used to read those four
+// bytes as a little-endian integer, so the offset of ".text" -- "/4" -- came
+// back as 13359 and every long section name in every object was wrong.
+//
+// A name that is not a slash followed by digits is returned as it is: the
+// parser does not invent a name it cannot read.
+func longSectionName(raw []byte) string {
+	text := strings.TrimRight(string(raw), "\x00")
+	digits := strings.TrimPrefix(text, "/")
+	if digits == "" {
+		return text
+	}
+	offset, err := strconv.ParseUint(digits, 10, 32)
+	if err != nil {
+		return text
+	}
+	return "/" + strconv.FormatUint(offset, 10)
+}
+
+// readRelocations reads the relocations of every section.
+//
+// Each section entry says where its relocations are (PointerToRelocations) and
+// how many it has (NumberOfRelocations); a section with none points nowhere
+// and says zero.  That is the whole rule, and this function did not follow it:
+// it started reading at the *string table* and walked forward ten bytes at a
+// time until it met three zero words, so what it reported as relocations was
+// the string table read as relocations -- a count and a list that had nothing
+// to do with the object.  A module whose relocations are wrong is a module
+// that patches the wrong four bytes in a target process, which is the reason
+// this is worth a test rather than a comment.
+func (o *Object) readRelocations(data []byte) error {
+	for _, section := range o.Sections {
+		if section.NumberOfRelocations == 0 {
+			continue
 		}
-		o.Relocations = append(o.Relocations, Relocation{
-			SymbolIndex:    symIndex,
-			Type:           typ,
-			VirtualAddress: virtual,
-		})
-		reloc += 10
+		if section.PointerToRelocations == 0 {
+			return fmt.Errorf("coff: the section %q has relocations and no pointer to them", section.Name)
+		}
+		start := int(section.PointerToRelocations)
+		count := int(section.NumberOfRelocations)
+		if start < 0 || start+count*10 > len(data) {
+			return fmt.Errorf("coff: the relocations of %q are truncated", section.Name)
+		}
+		for i := 0; i < count; i++ {
+			if len(o.Relocations) >= MaxRelocations {
+				return fmt.Errorf("coff: more than %d relocations", MaxRelocations)
+			}
+			raw := data[start+i*10 : start+i*10+10]
+			o.Relocations = append(o.Relocations, Relocation{
+				SymbolIndex:    binary.LittleEndian.Uint32(raw[4:8]),
+				Type:           binary.LittleEndian.Uint16(raw[8:10]),
+				VirtualAddress: binary.LittleEndian.Uint32(raw[0:4]),
+			})
+		}
 	}
 	return nil
 }
@@ -295,8 +394,15 @@ func (o *Object) Exports() []string {
 		if symbol.Name == "" {
 			continue
 		}
-		if symbol.SectionNumber == 0 {
-			continue // absolute: a constant, not a function
+		// Section number zero is "undefined" -- a reference to something
+		// outside this object, such as KERNEL32$CreateFileA, which is
+		// imported rather than exported.  -1 is "absolute": a constant
+		// folded into the object.  -2 is debug information.  None of the
+		// three is code in this object, and a list of exports that
+		// includes the imports is a list of things the module does not
+		// define.
+		if symbol.SectionNumber <= 0 {
+			continue
 		}
 		out = append(out, symbol.Name)
 	}
