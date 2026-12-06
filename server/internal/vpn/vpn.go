@@ -167,8 +167,8 @@ type Server struct {
 	reserved map[string]uint32
 	// routes are the networks that lie behind a peer.
 	routes []*Route
-	base   uint32
-	mask   uint32
+	// next is the address the pool is at; the network it has to stay
+	// inside of is cfg.base .. broadcast().
 	next   uint32
 	conn   *net.UDPConn
 	closed bool
@@ -265,8 +265,16 @@ func (s *Server) Addr() string {
 	return s.conn.LocalAddr().String()
 }
 
-// broadcast is the last address of the tunnel network.
-func (s *Server) broadcast() uint32 { return s.base | ^s.mask }
+// The addressing of the tunnel lives in cfg and nowhere else.
+//
+// Server carried base and mask fields of its own that New never assigned, so
+// broadcast() was 0 | ^0 = 0xFFFFFFFF for every tunnel: the pool walked past
+// the end of the network, and the check that keeps the network and broadcast
+// addresses out of the pool compared against 0.  A /24 handed out 10.77.1.2
+// as its second address.  These three helpers are the only readers now.
+func (s *Server) networkBase() uint32 { return s.cfg.base }
+func (s *Server) networkMask() uint32 { return s.cfg.mask }
+func (s *Server) broadcast() uint32   { return s.cfg.base | ^s.cfg.mask }
 
 // Allocate reserves a tunnel address for an identity.
 //
@@ -278,27 +286,61 @@ func (s *Server) Allocate(id string) (net.IP, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if addr, ok := s.reserved[id]; ok {
-		return u32ToIP(addr), nil
+	addr, err := s.allocateLocked(id)
+	if err != nil {
+		return nil, err
 	}
-	var addr uint32
-	for i := 0; i < 1<<16; i++ {
-		addr = s.next
+	return u32ToIP(addr), nil
+}
+
+// allocateLocked reserves an address for an identity, or returns the one it
+// already has.  The caller holds the server lock.
+//
+// Every path that hands out an address goes through this function: the console
+// reserves ahead of time, and a peer that joins without a reservation gets the
+// next free one.  When the handshake walked `next` by itself it neither
+// checked what the console had already reserved nor stopped at the broadcast
+// address, so a peer that joined could be given an address that was promised
+// to another identity -- or the last address of the network, which is every
+// host's.
+func (s *Server) allocateLocked(id string) (uint32, error) {
+	if addr, ok := s.reserved[id]; ok {
+		return addr, nil
+	}
+	// The scan is bounded by the size of the pool, not by a constant: a /8
+	// has more addresses than a fixed 1<<16 scan would ever see.
+	size := uint64(s.broadcast() - s.networkBase() + 1)
+	if size > 1<<20 {
+		// Past a million addresses a linear scan is not a service an
+		// identity should wait for; the address is the content of the
+		// reservation, not a secret.
+		size = 1 << 20
+	}
+	for i := uint64(0); i < size; i++ {
+		addr := s.next
 		s.next++
 		if s.next > s.broadcast() {
-			s.next = s.base + 2
+			s.next = s.networkBase() + 2
 		}
 		if s.takenLocked(addr) {
 			continue
 		}
 		s.reserved[id] = addr
-		return u32ToIP(addr), nil
+		return addr, nil
 	}
-	return nil, ErrNoAddress
+	return 0, ErrNoAddress
 }
 
 // takenLocked reports whether an address is already in use.
+//
+// The network address and the broadcast address are never handed out: neither
+// is a host.  The old check only looked at the tables, so a /30 handed out its
+// broadcast address as soon as a second identity asked, and a /24 did the same
+// to the first peer to join after the pool had been walked that far.
 func (s *Server) takenLocked(addr uint32) bool {
+	if addr == s.networkBase() || addr == s.broadcast() || addr == s.networkBase()+1 {
+		return true
+	}
 	if _, ok := s.byAddr[addr]; ok {
 		return true
 	}
@@ -450,14 +492,11 @@ func (s *Server) handleInit(pkt []byte, addr *net.UDPAddr) {
 		peer = &Peer{ID: id, pongs: make(chan time.Duration, 4)}
 		s.peers[id] = peer
 	}
-	addrValue, reserved := s.reserved[id]
-	if !reserved {
-		addrValue = s.next
-		s.next++
-		if s.next > s.broadcast() {
-			s.next = s.base + 2
-		}
-		s.reserved[id] = addrValue
+	addrValue, err := s.allocateLocked(id)
+	if err != nil {
+		s.mu.Unlock()
+		s.log.Warn("vpn handshake refused", "id", id, "reason", "no free address")
+		return
 	}
 	if old, taken := s.byAddr[addrValue]; taken && old != peer {
 		delete(s.byAddr, addrValue)
@@ -632,21 +671,34 @@ func (s *Server) sweepLoop() {
 	ticker := time.NewTicker(SweepInterval)
 	defer ticker.Stop()
 	for range ticker.C {
-		cutoff := time.Now().UTC().Add(-SessionTimeout)
 		s.mu.Lock()
-		for id, p := range s.peers {
-			p.mu.Lock()
-			stale := p.lastSeen.Before(cutoff)
-			p.mu.Unlock()
-			if stale {
-				delete(s.peers, id)
-				if p.Addr != 0 {
-					delete(s.byAddr, p.Addr)
-				}
-				s.log.Info("vpn peer expired", "id", id)
-			}
-		}
+		s.sweepOnce(time.Now().UTC().Add(-SessionTimeout))
 		s.mu.Unlock()
+	}
+}
+
+// sweepOnce drops the peers that stopped talking before the cutoff.  The
+// caller holds the server lock.
+//
+// The address and the endpoint of a peer are written by the handshake and by
+// the read loop, both of which hold the peer lock; reading them here without
+// it was a data race for as long as the sweeper ran.  The reservation is kept:
+// the address belongs to the identity, which is what lets a peer that
+// reconnects keep it.
+func (s *Server) sweepOnce(cutoff time.Time) {
+	for id, p := range s.peers {
+		p.mu.Lock()
+		stale := p.lastSeen.Before(cutoff)
+		addr := p.Addr
+		p.mu.Unlock()
+		if !stale {
+			continue
+		}
+		delete(s.peers, id)
+		if addr != 0 && s.byAddr[addr] == p {
+			delete(s.byAddr, addr)
+		}
+		s.log.Info("vpn peer expired", "id", id)
 	}
 }
 
@@ -713,10 +765,15 @@ func respMAC(key []byte, id string, ts uint64, eph, respEph []byte, now uint64) 
 func (p *Peer) acceptCounter(counter uint64) bool {
 	if counter > p.highest {
 		shift := counter - p.highest
+		// Bit zero is the counter that is now the highest, and it has to
+		// be *set*: it was just seen.  The old code shifted the bitmap
+		// and returned, so the newest counter was never marked, and a
+		// captured packet could be replayed the moment a later one
+		// arrived -- which on a tunnel carrying traffic is immediately.
 		if shift >= ReplayWindow {
-			p.replay = 0
+			p.replay = 1
 		} else {
-			p.replay <<= shift
+			p.replay = (p.replay << shift) | 1
 		}
 		p.highest = counter
 		return true
