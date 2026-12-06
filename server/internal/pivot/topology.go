@@ -60,36 +60,83 @@ type DenyRule struct {
 // a rule that names an address is also compared against the address the
 // name resolves to, so a rule for "10.0.0.5" also covers the name that
 // points at it.
+//
+// _And the other direction, as far as it can go._  A rule that names a host is
+// compared against the addresses that host resolves to, so a rule for
+// "fileserver.lab" covers the "10.0.0.5" the beacon asks for -- when this
+// server resolves the name to that address.  Both halves go through
+// `namesOf`, which keeps the two comparisons from drifting apart; before it
+// existed the check was `want == name || want == addr` and it only ever knew
+// the address of the *request*, so a rule written as a name was matched
+// against a name and nothing else.
+//
+// The direction that cannot be closed here: a request that is a literal
+// address carries no name, so a rule written as a name covers it only through
+// forward resolution.  On this machine "localhost" resolves to ::1 and not to
+// 127.0.0.1, so the rule "localhost" does not cover "127.0.0.1".  A deny list
+// that has to be exact should name the address, the network, or both -- and
+// that is what the operator's own documentation says to do.
+//
+// Two spellings of the same name are the same target: the comparison is
+// case-insensitive and a trailing dot is ignored, because "localhost." is how
+// a fully qualified name is written and a name in a configuration file is
+// written by a person.
 func (m *Manager) denied(host string, port int) bool {
-	if host == "" {
+	if strings.TrimSpace(host) == "" {
 		return false
 	}
 	m.mu.Lock()
 	rules := make([]denyRule, len(m.deny))
 	copy(rules, m.deny)
 	m.mu.Unlock()
-	name := strings.ToLower(host)
-	addr := ""
-	if ip := net.ParseIP(host); ip == nil {
-		if resolved, err := net.LookupIP(host); err == nil && len(resolved) > 0 {
-			addr = resolved[0].String()
-		}
-	} else {
-		addr = host
-	}
+	names, addrs := namesOf(host)
 	for _, rule := range rules {
 		if rule.port != 0 && rule.port != port {
 			continue
 		}
 		want := strings.ToLower(rule.host)
-		if want == name || (addr != "" && want == addr) {
+		if _, network, err := net.ParseCIDR(want); err == nil {
+			// A rule that names a network refuses every address in it.
+			for _, addr := range addrs {
+				if ip := net.ParseIP(addr); ip != nil && network.Contains(ip) {
+					return true
+				}
+			}
+			continue
+		}
+		if containsName(names, want) || containsName(addrs, want) {
 			return true
 		}
-		// A rule that names a network refuses every address in it.
-		if _, network, err := net.ParseCIDR(want); err == nil {
-			if ip := net.ParseIP(addr); ip != nil && network.Contains(ip) {
-				return true
-			}
+	}
+	return false
+}
+
+// namesOf returns the spellings of a target: the names and the addresses.
+//
+// The host is lower-cased and a trailing dot is dropped, which is the form a
+// DNS name is compared in.  A literal address is its own address and no name;
+// a name that does not resolve still has a name, because a rule written as a
+// name has to match a request written as the same name even when this server
+// cannot resolve it (an internal zone, a host that is down).
+func namesOf(host string) (names, addrs []string) {
+	name := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if ip := net.ParseIP(name); ip != nil {
+		return nil, []string{name}
+	}
+	names = []string{name}
+	if resolved, err := net.LookupIP(name); err == nil {
+		for _, ip := range resolved {
+			addrs = append(addrs, ip.String())
+		}
+	}
+	return names, addrs
+}
+
+// containsName reports whether the list holds the wanted string.
+func containsName(list []string, want string) bool {
+	for _, item := range list {
+		if item == want {
+			return true
 		}
 	}
 	return false
