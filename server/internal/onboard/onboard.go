@@ -64,6 +64,8 @@ var (
 	// ErrDuplicate says the name is taken: a team that cannot tell two
 	// packs apart will run the wrong one on a bad day.
 	ErrDuplicate = errors.New("onboard: a playbook has this name already")
+	// ErrNewerFile says the file was written by a newer build.
+	ErrNewerFile = errors.New("onboard: the shelf was written by a newer build")
 )
 
 // Stage is one task of the welcome pack: the kind, and the arguments
@@ -126,6 +128,9 @@ type Playbook struct {
 // QueueFunc is the way the pack puts its stages into the world: the
 // server's own task queue, so nothing a playbook does is invisible to
 // the queue an operator reads.
+// FileVersion is the shape of the ledger on the disk.
+const FileVersion = 1
+
 type QueueFunc func(agentID, kind string, args map[string]any) (string, error)
 
 // LookupFunc is the way the pack reads the tags of a host.
@@ -135,7 +140,7 @@ type LookupFunc func(agentID string) (tags []string, ok bool)
 type Registry struct {
 	mu    sync.Mutex
 	plays map[string]Playbook
-	fired map[string]map[string]time.Time // playbook → agent → when
+	fired map[string]map[string]fireState // playbook → agent → when
 	seq   int
 	path  string
 
@@ -143,13 +148,26 @@ type Registry struct {
 	// without a queue is silent, and a fire without one is an error.
 	queue  QueueFunc
 	lookup LookupFunc
+
+	// sealed says the file on the disk was written by a newer build: the
+	// packs this build does not understand are not in memory, so a save
+	// would delete them from the disk.
+	sealed bool
+}
+
+// fireState is what the sweep remembers about one pack and one host: when it
+// answered, or that it is answering right now.  The in-flight state keeps two
+// announcements of the same host at once from queueing the welcome twice.
+type fireState struct {
+	at    time.Time
+	doing bool
 }
 
 // New creates an empty registry.
 func New() *Registry {
 	return &Registry{
 		plays: make(map[string]Playbook),
-		fired: make(map[string]map[string]time.Time),
+		fired: make(map[string]map[string]fireState),
 	}
 }
 
@@ -195,9 +213,13 @@ type ledgerFile struct {
 func (r *Registry) Load() error {
 	r.mu.Lock()
 	path := r.path
+	sealed := r.sealed
 	r.mu.Unlock()
 	if path == "" {
 		return nil
+	}
+	if sealed {
+		return fmt.Errorf("onboard: %s: %w", path, ErrNewerFile)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -210,29 +232,62 @@ func (r *Registry) Load() error {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return fmt.Errorf("onboard: parse %s: %w", path, err)
 	}
+	if file.Version > FileVersion {
+		r.mu.Lock()
+		r.sealed = true
+		r.mu.Unlock()
+		return fmt.Errorf("onboard: %s: %w (version %d, this build reads %d)",
+			path, ErrNewerFile, file.Version, FileVersion)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.plays = make(map[string]Playbook, len(file.Plays))
+	// The counter is the shelf's to compute: a file whose seq is behind its
+	// packs would hand the next pack an id that is already here, and the
+	// next pack would replace one nobody removed.
+	r.seq = file.Seq
 	for _, play := range file.Plays {
 		if play.ID == "" {
 			continue
 		}
 		r.plays[play.ID] = clonePlay(play)
+		if n, ok := idNumber(play.ID); ok && n > r.seq {
+			r.seq = n
+		}
 	}
-	r.seq = file.Seq
-	r.fired = make(map[string]map[string]time.Time)
+	r.fired = make(map[string]map[string]fireState)
+	now := time.Now().UTC()
 	for key, agents := range file.Fired {
-		r.fired[key] = make(map[string]time.Time, len(agents))
+		r.fired[key] = make(map[string]fireState, len(agents))
 		for _, agentID := range agents {
 			stamp := key + "/" + agentID
 			if when, ok := file.FiredAt[stamp]; ok {
-				r.fired[key][agentID] = when
+				r.fired[key][agentID] = fireState{at: when}
 			} else {
-				r.fired[key][agentID] = time.Now().UTC()
+				r.fired[key][agentID] = fireState{at: now}
 			}
 		}
 	}
 	return nil
+}
+
+// idNumber reads the number out of an id like "w-0007".
+func idNumber(id string) (int, bool) {
+	if !strings.HasPrefix(id, "w-") {
+		return 0, false
+	}
+	digits := id[len("w-"):]
+	if digits == "" {
+		return 0, false
+	}
+	n := 0
+	for _, ch := range digits {
+		if ch < '0' || ch > '9' {
+			return 0, false
+		}
+		n = n*10 + int(ch-'0')
+	}
+	return n, true
 }
 
 // Save writes the ledger to the disk, atomically and for the server
@@ -240,6 +295,7 @@ func (r *Registry) Load() error {
 func (r *Registry) Save() error {
 	r.mu.Lock()
 	path := r.path
+	sealed := r.sealed
 	plays := make([]Playbook, 0, len(r.plays))
 	for _, play := range r.plays {
 		plays = append(plays, clonePlay(play))
@@ -247,9 +303,9 @@ func (r *Registry) Save() error {
 	fired := make(map[string][]string, len(r.fired))
 	firedAt := make(map[string]time.Time)
 	for key, agents := range r.fired {
-		for agentID, when := range agents {
+		for agentID, state := range agents {
 			fired[key] = append(fired[key], agentID)
-			firedAt[key+"/"+agentID] = when
+			firedAt[key+"/"+agentID] = state.at
 		}
 	}
 	seq := r.seq
@@ -257,12 +313,15 @@ func (r *Registry) Save() error {
 	if path == "" {
 		return nil
 	}
+	if sealed {
+		return fmt.Errorf("onboard: %s: %w", path, ErrNewerFile)
+	}
 	sort.Slice(plays, func(i, j int) bool { return plays[i].ID < plays[j].ID })
 	for _, agents := range fired {
 		sort.Strings(agents)
 	}
 	raw, err := json.MarshalIndent(ledgerFile{
-		Version: 1, Seq: seq, SavedAt: time.Now().UTC(),
+		Version: FileVersion, Seq: seq, SavedAt: time.Now().UTC(),
 		Plays: plays, Fired: fired, FiredAt: firedAt,
 	}, "", "  ")
 	if err != nil {
@@ -462,21 +521,35 @@ func (r *Registry) Event(kind, agentID string) {
 }
 
 // fire runs the matching playbooks over the host.
+//
+// The lock is held to read the shelf and the wiring, and again to write the
+// memory of a fire; the lookup -- which is the hub reading its store -- and the
+// queueing of the stages happen outside it.  A slow store is then one host's
+// arrival being slow, not the whole fleet waiting.
 func (r *Registry) fire(agentID string, newHost bool) {
 	r.mu.Lock()
-	queue := r.queue
-	lookup := r.lookup
+	queue, lookup := r.queue, r.lookup
+	r.mu.Unlock()
+	if queue == nil {
+		return
+	}
+	var tags []string
+	if lookup != nil {
+		tags, _ = lookup(agentID)
+	}
+
 	type job struct {
 		id     string
 		stages []Stage
 	}
 	var jobs []job
-	var tags []string
-	if lookup != nil {
-		tags, _ = lookup(agentID)
-	}
+	r.mu.Lock()
+	now := time.Now().UTC()
 	for id, p := range r.plays {
-		if p.Once && !newHost {
+		state, seen := r.fired[id][agentID]
+		if seen && (state.doing || p.Once) {
+			// Already answering, or already answered and a pack that
+			// answers once: either way this arrival is not the one.
 			continue
 		}
 		if !newHost && !p.Once {
@@ -484,13 +557,7 @@ func (r *Registry) fire(agentID string, newHost bool) {
 			if cooldown <= 0 {
 				cooldown = 3600
 			}
-			if when, ok := r.fired[id][agentID]; ok &&
-				time.Since(when) < time.Duration(cooldown)*time.Second {
-				continue
-			}
-		}
-		if p.Once {
-			if _, ok := r.fired[id][agentID]; ok {
+			if seen && now.Sub(state.at) < time.Duration(cooldown)*time.Second {
 				continue
 			}
 		}
@@ -502,11 +569,15 @@ func (r *Registry) fire(agentID string, newHost bool) {
 			stages = appendStages(stages, stage)
 		}
 		jobs = append(jobs, job{id: id, stages: stages})
+		// Claimed before the work starts: an announcement of the same host
+		// that arrives while this one is queueing finds it claimed.
+		if r.fired[id] == nil {
+			r.fired[id] = make(map[string]fireState)
+		}
+		r.fired[id][agentID] = fireState{doing: true}
 	}
 	r.mu.Unlock()
-	if queue == nil {
-		return
-	}
+
 	for _, j := range jobs {
 		queued := 0
 		failed := 0
@@ -517,6 +588,7 @@ func (r *Registry) fire(agentID string, newHost bool) {
 			}
 			queued++
 		}
+		_ = queued
 		r.mu.Lock()
 		if p, ok := r.plays[j.id]; ok {
 			p.Fires++
@@ -525,9 +597,15 @@ func (r *Registry) fire(agentID string, newHost bool) {
 			p.Failed += failed
 			r.plays[j.id] = p
 			if r.fired[j.id] == nil {
-				r.fired[j.id] = make(map[string]time.Time)
+				r.fired[j.id] = make(map[string]fireState)
 			}
-			r.fired[j.id][agentID] = p.LastFire
+			r.fired[j.id][agentID] = fireState{at: p.LastFire}
+		} else {
+			// The pack was removed while its stages were queueing: the
+			// claim goes with the pack.
+			if set, ok := r.fired[j.id]; ok {
+				delete(set, agentID)
+			}
 		}
 		r.mu.Unlock()
 	}
@@ -566,9 +644,9 @@ func (r *Registry) Run(id, agentID string) (queued int, failed int, err error) {
 		p.Failed += failed
 		r.plays[id] = p
 		if r.fired[id] == nil {
-			r.fired[id] = make(map[string]time.Time)
+			r.fired[id] = make(map[string]fireState)
 		}
-		r.fired[id][agentID] = p.LastFire
+		r.fired[id][agentID] = fireState{at: p.LastFire}
 	}
 	return queued, failed, nil
 }
