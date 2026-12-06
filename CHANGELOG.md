@@ -121,6 +121,20 @@ not.
   both set, and nothing was said: a host whose unit file still carried the old
   key dialled with it, was refused, and never checked in.  The two shapes are
   one key when they agree and an error naming both flags when they do not;
+- **the records a beacon reports** -- the persistence it installed, the posture
+  it sees, the tags of the operator, the routes of the pivot, the vault of the
+  credentials -- had no test at all, and they are the fields the file of a host
+  is built from.  The setters keep a copy now and the getters hand out a copy:
+  a record kept by reference is a record the caller can change after the store
+  has saved it, with no event, no lock and no save.  The store goes from 45% to
+  62% of statements;
+- **a burned host and a quiet window** are the two refusals in front of every
+  task, and neither had a test: the gate that stops work for an agent the
+  operator burned, and the one that stops it during a maintenance window.  Both
+  have one now, beside the capability check and the backlog limit -- including
+  the decision that an agent which declared no capabilities is trusted with
+  every kind, because a beacon built before the hello carried them can still do
+  the work;
 - **the prelude of a frame** was read field by field with one test behind it --
   a concatenated buffer -- and every field of it is a number the sender chose.
   The twelve cleartext bytes in front of every frame are now tested on their
