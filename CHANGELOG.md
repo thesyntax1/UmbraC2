@@ -335,6 +335,23 @@ not.
   asking -- the rule is pinned as it is.  The package goes from 62% to 66% of
   statements, with `Wipe`, `Stats` and `MarkOffline` at 100%, and four
   mutations are caught;
+- **the frame framing of a chained pivot had no test**: the pivot package
+  cannot import the link package, so it reads and writes umbra frames itself,
+  and `wireStream` -- the twelve bytes of prelude and the body behind them --
+  was covered at zero.  A reader there that disagreed with the writer by one
+  byte would turn every chained tunnel into a stream of garbage and no test
+  would have said so.  Pinned now: a frame survives the stream whole and in
+  order, including an empty body, a one byte body and a body of `MaxBody`; a
+  frame cut at any of five places is an error and not a frame with the bytes
+  that arrived; a wrong magic is refused in both of its bytes; a frame that
+  claims to be over the bound is refused from the prelude alone, without
+  waiting for a body it will never read; the bound is inclusive; eight writers
+  of one tunnel lose no frame and share none; and the write is one critical
+  section -- the test holds the first write inside the writer and shows that
+  the second one has not reached the writer yet, which the race detector
+  cannot see because the interleaving is legal and the format is what breaks.
+  The four mutations -- a short read, a lax bound, an unchecked magic, a
+  dropped lock -- are each caught, the last one only by the held-writer test;
 - **a burned host and a quiet window** are the two refusals in front of every
   task, and neither had a test: the gate that stops work for an agent the
   operator burned, and the one that stops it during a maintenance window.  Both
