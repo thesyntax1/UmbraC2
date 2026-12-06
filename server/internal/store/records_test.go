@@ -484,3 +484,78 @@ func newQueuedTask(t *testing.T, st *store.Store) string {
 	t.Helper()
 	return st.AddTask(&store.Task{AgentID: "a-1", Kind: "triage"}).ID
 }
+
+// TestTheMergeIsByTechniqueAndNotAUnionOfEveryReport proves the four rules of
+// the merge, which is the one place where two writers -- the beacon and the
+// operator -- meet in the same record.
+//
+// The report is the truth: it is the only side that knows what is on the
+// machine.  The label is the operator's: the beacon does not know it and would
+// erase it with every check-in.  A technique the report no longer names is
+// gone, or an uninstalled entry lives for ever in the coverage the operator
+// reads.  And a report that names one technique twice is one entry.
+func TestTheMergeIsByTechniqueAndNotAUnionOfEveryReport(t *testing.T) {
+	st := openTestStore(t)
+	// The beacon reports two techniques and the record carries the label
+	// the operator gave one of them.  The label travels in the record: the
+	// store has no separate field for it, which is why a report that
+	// overwrote the entry would overwrite the label with it.
+	st.SetPersistence("a-1", []store.PersistEntry{
+		{Technique: "systemd.user", Name: "the service of the beacon",
+			State: "installed", Location: "~/.config/systemd/user/x.service"},
+		{Technique: "cron.d", State: "installed", Location: "/etc/cron.d/x"},
+	})
+
+	// The next report carries the same two techniques with new facts and no
+	// labels at all: the facts are the beacon's, the label stays.
+	if !st.SetPersistence("a-1", []store.PersistEntry{
+		{Technique: "systemd.user", State: "broken", Location: "~/.config/systemd/user/x.service"},
+		{Technique: "cron.d", State: "installed", Location: "/etc/cron.d/x", Detail: "changed"},
+	}) {
+		t.Fatal("the second report was refused")
+	}
+	got := st.Persistence("a-1")
+	if len(got) != 2 {
+		t.Fatalf("the record holds %d entries", len(got))
+	}
+	if got[0].Name != "the service of the beacon" {
+		t.Fatalf("the label of the operator was erased by a report: %+v", got[0])
+	}
+	if got[0].State != "broken" {
+		t.Fatalf("the state of the beacon was overruled by the label: %+v", got[0])
+	}
+
+	// A report that no longer names the cron entry means the entry is gone:
+	// the merge is by technique within the report and not a union across
+	// reports.
+	st.SetPersistence("a-1", []store.PersistEntry{
+		{Technique: "systemd.user", State: "installed", Location: "~/.config/systemd/user/x.service"},
+	})
+	got = st.Persistence("a-1")
+	if len(got) != 1 || got[0].Technique != "systemd.user" {
+		t.Fatalf("an entry the beacon stopped reporting stayed in the record: %+v", got)
+	}
+
+	// One technique twice in one report is one entry, and the first one is
+	// the one that was reported first.
+	st.SetPersistence("a-1", []store.PersistEntry{
+		{Technique: "registry.run", State: "installed", Location: "HKCU\\...\\Run"},
+		{Technique: "registry.run", State: "broken", Location: "HKCU\\...\\RunElsewhere"},
+	})
+	got = st.Persistence("a-1")
+	if len(got) != 1 {
+		t.Fatalf("a report that named one technique twice became %d entries", len(got))
+	}
+	if got[0].State != "installed" || got[0].Location != "HKCU\\...\\Run" {
+		t.Fatalf("the second copy of a technique won: %+v", got[0])
+	}
+
+	// An empty report is an empty record and not a refusal: a host with no
+	// persistence is a host the operator has to install one on.
+	if !st.SetPersistence("a-1", nil) {
+		t.Fatal("an empty report was refused")
+	}
+	if got := st.Persistence("a-1"); len(got) != 0 {
+		t.Fatalf("an empty report left %d entries behind", len(got))
+	}
+}

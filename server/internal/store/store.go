@@ -1251,7 +1251,22 @@ func (s *Store) SetPanicked(agentID string, panicked bool) bool {
 // The record comes from the beacon: it is the only side that knows what is
 // really on the machine.  The operator may add notes to the entries later,
 // so the entries are merged instead of replaced when they carry the same
-// technique.
+// technique:
+//
+//   - a field the beacon reports is the beacon's, because the host is the
+//     truth and a note cannot overrule it;
+//   - the label of the operator -- the Name of an entry -- survives a report
+//     that does not carry one, because the beacon does not know the name the
+//     operator gave the technique and would otherwise erase it with every
+//     check-in;
+//   - an entry the beacon no longer reports is gone.  This is what keeps an
+//     uninstalled or an erased entry from living for ever in the inventory:
+//     the merge is by technique within one report, and not a union across
+//     reports.  A host that lost its start-up entry has to show that, or the
+//     coverage the operator reads is a list of things that may not be there;
+//   - two entries of one report with the same technique are one entry: the
+//     first one wins, because the order of a report is the beacon's and the
+//     second copy of a technique is a beacon that repeated itself.
 func (s *Store) SetPersistence(agentID string, entries []PersistEntry) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1259,8 +1274,22 @@ func (s *Store) SetPersistence(agentID string, entries []PersistEntry) bool {
 	if !ok {
 		return false
 	}
+	previous := make(map[string]PersistEntry, len(a.Persist))
+	for _, entry := range a.Persist {
+		previous[entry.Technique] = entry
+	}
 	merged := make([]PersistEntry, 0, len(entries))
+	seen := make(map[string]bool, len(entries))
 	for _, entry := range entries {
+		if seen[entry.Technique] {
+			continue
+		}
+		seen[entry.Technique] = true
+		if entry.Name == "" {
+			if held, ok := previous[entry.Technique]; ok {
+				entry.Name = held.Name
+			}
+		}
 		merged = append(merged, entry)
 	}
 	a.Persist = merged

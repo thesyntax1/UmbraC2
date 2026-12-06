@@ -267,6 +267,20 @@ not.
   list `Operators()` gives the server its own view *with* the tokens in it; a
   caller that answers a console has to drop them, which `tokens.list` does,
   and the comment on the method says so now;
+- **the persistence record was replaced while its own comment said it was
+  merged**: `SetPersistence` copied the report over the record, so a beacon
+  that reported one technique erased the label the operator had given another,
+  and the `persist.updated` event counted a record that was the report and not
+  the coverage.  The merge is real now, and it is by technique: a field the
+  beacon reports is the beacon's, because the host is the truth; the label the
+  operator gave an entry survives a report that does not carry one, because the
+  beacon does not know it and would erase it with every check-in; a technique
+  the report no longer names is gone, because the merge is within one report
+  and not a union across them, and an erased entry that lived for ever would
+  make the coverage a list of things that may not be there; and a report that
+  names one technique twice is one entry, the first one winning.  Four
+  mutations -- a label not carried, a union of reports, a repeated technique
+  kept, a record that is the report again -- are each caught;
 - **a burned host and a quiet window** are the two refusals in front of every
   task, and neither had a test: the gate that stops work for an agent the
   operator burned, and the one that stops it during a maintenance window.  Both
