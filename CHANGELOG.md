@@ -180,6 +180,33 @@ not.
   package goes from 30% to 85% of statements.  Three mutations -- dropping the
   read-only check, passing an admin role to the dispatcher, dropping the HELP
   lines of the metrics -- are each caught;
+- **the life of a task had no test past its submission**: `NextTasks`,
+  `CompleteTask`, `CancelTask` and the two gates in front of them are what
+  every beacon calls every cycle, and nothing here asked them a question.  The
+  rules are pinned now.  A task is delivered exactly once, and a check-in for
+  two gets two and leaves the rest; a check-in for zero gets one, because a
+  beacon that asks and is given nothing looks like an idle server.  A quiet
+  server hands out nothing, refuses new work with the reason, keeps what was
+  already queued, and its window closes by itself.  A hold stops the queue of
+  one host and not the submission, expires by itself, and is lifted once --
+  the sweep is what removes it from the list, and the queue does not wait for
+  the sweep.  An open breaker hands out nothing, and one success closes it.
+  A cancellation of a delivered task queues the frame the beacon reads and
+  takes once; a cancellation of a task that was never delivered queues
+  nothing, because the beacon never saw it; a cancellation of an id nobody
+  knows answers false.  A result or a chunk for an unknown task is dropped
+  without inventing one, and the hub keeps working after it.  A stream is
+  appended in order with the running size, a chunk that is not UTF-8 is
+  flagged instead of mangled, and a cadence outside 1..86400 or 0..90 is
+  refused.  The dead letter queue is reached the only way the server reaches
+  it -- a delivered task the beacon never answered, swept after its bound --
+  and what is parked keeps its kind, its attempts and the reason.  One thing
+  the test found and did not change: `store.DeadLetter` refuses a task in the
+  `done` state, so the `max_attempts` branch of `CompleteTask` never fires
+  for a failed result; the policy is enforced by the sweep and by
+  `task.retry`, which makes a new task, and a task that fails in the beacon's
+  own retry loop is not parked by the queue.  The package goes from 13% to
+  34% of statements and the four rules above are each caught by a mutation;
 - **a burned host and a quiet window** are the two refusals in front of every
   task, and neither had a test: the gate that stops work for an agent the
   operator burned, and the one that stops it during a maintenance window.  Both
