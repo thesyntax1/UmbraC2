@@ -63,6 +63,13 @@ var (
 	ErrNoLabel = errors.New("canary: a canary needs a label")
 	// ErrNoAgent is the answer when a canary names no host.
 	ErrNoAgent = errors.New("canary: a canary needs the host it was planted on")
+	// ErrIDTaken says a canary with this id is already in the ledger: the
+	// id is what the operator types and what the implant writes, and two
+	// tripwires cannot be one.
+	ErrIDTaken = errors.New("canary: a canary with this id is already in the ledger")
+	// ErrNewerFile says the ledger was written by a newer build.  Reading
+	// it in part would drop the canaries this build does not know.
+	ErrNewerFile = errors.New("canary: the ledger was written by a newer build")
 )
 
 // Canary is one tripwire of the engagement.
@@ -105,6 +112,11 @@ type Registry struct {
 	// The ledger outlives the engagement: a canary that was planted
 	// last week is still a canary.
 	path string
+	// sealed says the file on the disk was written by a newer build.  The
+	// tripwires this build does not understand are not in memory, so a
+	// save would delete them from the disk: while it is sealed the registry
+	// refuses to write.
+	sealed bool
 }
 
 // New creates an empty registry.
@@ -148,18 +160,55 @@ func (r *Registry) Load() error {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return fmt.Errorf("canary: parse %s: %w", path, err)
 	}
+	if file.Version > FileVersion {
+		r.mu.Lock()
+		r.sealed = true
+		r.mu.Unlock()
+		return fmt.Errorf("canary: %s: %w (version %d, this build reads %d)",
+			path, ErrNewerFile, file.Version, FileVersion)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.byID = make(map[string]Canary, len(file.Canaries))
+	// The counter is the ledger's to compute, not the file's to claim: a
+	// file whose seq is behind its canaries would hand the next plant an id
+	// that is already here, and the next plant would replace a tripwire
+	// nobody removed.
+	r.seq = file.Seq
 	for _, c := range file.Canaries {
 		if c.ID == "" {
 			continue
 		}
 		r.byID[c.ID] = c
+		if n, ok := idNumber(c.ID); ok && n > r.seq {
+			r.seq = n
+		}
 	}
-	r.seq = file.Seq
 	return nil
 }
+
+// idNumber reads the number out of an id like "c-0007".  An id this build did
+// not write is still a canary; it just does not raise the counter.
+func idNumber(id string) (int, bool) {
+	if !strings.HasPrefix(id, "c-") {
+		return 0, false
+	}
+	digits := id[len("c-"):]
+	if digits == "" {
+		return 0, false
+	}
+	n := 0
+	for _, ch := range digits {
+		if ch < '0' || ch > '9' {
+			return 0, false
+		}
+		n = n*10 + int(ch-'0')
+	}
+	return n, true
+}
+
+// FileVersion is the shape of the ledger on the disk.
+const FileVersion = 1
 
 // ledgerFile is what the ledger looks like on the disk.
 type ledgerFile struct {
@@ -176,6 +225,7 @@ type ledgerFile struct {
 func (r *Registry) Save() error {
 	r.mu.RLock()
 	path := r.path
+	sealed := r.sealed
 	list := make([]Canary, 0, len(r.byID))
 	for _, c := range r.byID {
 		list = append(list, c.Clone())
@@ -185,9 +235,12 @@ func (r *Registry) Save() error {
 	if path == "" {
 		return nil
 	}
+	if sealed {
+		return fmt.Errorf("canary: %s: %w", path, ErrNewerFile)
+	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	raw, err := json.MarshalIndent(ledgerFile{
-		Version:  1,
+		Version:  FileVersion,
 		Seq:      seq,
 		SavedAt:  time.Now().UTC(),
 		Canaries: list,
@@ -240,6 +293,11 @@ func (r *Registry) Plant(c Canary) (Canary, error) {
 	defer r.mu.Unlock()
 	if len(r.byID) >= MaxCanaries {
 		return Canary{}, fmt.Errorf("canary: there are at most %d canaries", MaxCanaries)
+	}
+	if c.ID != "" {
+		if _, taken := r.byID[c.ID]; taken {
+			return Canary{}, ErrIDTaken
+		}
 	}
 	r.seq++
 	if c.ID == "" {
