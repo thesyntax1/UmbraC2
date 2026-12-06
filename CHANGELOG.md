@@ -247,6 +247,26 @@ not.
   35% of statements and three mutations -- a key of sixteen bytes, a version
   without the protocol, an empty flag that clears the log level -- are each
   caught;
+- **the runtime keyring had no test between the configuration and the
+  handshake**: the rotation and the overlap were pinned, and the keyring that
+  is built out of a configuration was not.  It is now: the fleet key, the
+  per-agent keys in the order of their ids, the role, the scopes and the
+  expiry of every operator, and the copy that keeps the keyring from changing
+  under the server when the caller edits the configuration it was built from.
+  An expired operator is not a candidate and does not authenticate; a
+  per-agent key is bound to its id, refuses a short key and an empty id,
+  replaces one host's key and not another's, and a removal is a removal.  A
+  new analyst is created by `tokens.rotate` only when it brings a token, and a
+  typo in the role or in a scope leaves no operator behind.  The scopes and
+  the expiry are replaced with the token in one call, the old token keeps
+  working for the overlap and the new one works at once, `Touch` moves the
+  last use of one operator and of no other, and `RemoveOperator` is not a
+  refusal that may pass.  The package goes from 50% to 92% of statements and
+  four mutations -- a shared slice, an expired candidate, a creation that
+  silently succeeds, a removal that leaves the entry -- are each caught.  The
+  list `Operators()` gives the server its own view *with* the tokens in it; a
+  caller that answers a console has to drop them, which `tokens.list` does,
+  and the comment on the method says so now;
 - **a burned host and a quiet window** are the two refusals in front of every
   task, and neither had a test: the gate that stops work for an agent the
   operator burned, and the one that stops it during a maintenance window.  Both

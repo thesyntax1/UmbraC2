@@ -332,7 +332,13 @@ func (k *Keyring) Operator(name string) (Operator, bool) {
 	return *op, true
 }
 
-// Operators returns a copy of every operator's credentials.
+// Operators returns every operator's credentials, with the tokens in them.
+//
+// The caller holds the secrets: every use of this list must drop the Token
+// and the Previous before the answer leaves the server, which is what
+// `tokens.list` does and what the test beside it pins.  The list exists for
+// the server's own checks -- who is an admin, who has rotated, who is stale --
+// and not for an answer to a console.
 func (k *Keyring) Operators() []Operator {
 	k.mu.RLock()
 	defer k.mu.RUnlock()
