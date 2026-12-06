@@ -103,6 +103,19 @@ type Rule struct {
 // clone copies the rule, so a caller cannot reach the ledger.
 func (r Rule) clone() Rule { return r }
 
+// fireState is what the hat remembers about one rule and one host: when it
+// answered, or that it is answering right now.
+//
+// The in-flight state is the point.  A host announces itself more than once
+// (a reconnect, a duplicate hello on two transports), and two announcements
+// that both read "this rule has not answered this host" would both hang the
+// tag: two audit lines, two events, one label.  The rule claims the host
+// before the work starts and gives it back if the work failed.
+type fireState struct {
+	at    time.Time
+	doing bool
+}
+
 // matches says whether the rule fires.  tags is what the host already
 // carries: a host that already wears the tag is not told twice.
 func (r Rule) matches(facts map[string]string, tags map[string]bool) bool {
@@ -146,7 +159,7 @@ type Registry struct {
 
 	// fired remembers who each rule already coloured, so the hat does
 	// not loop on a returning host.
-	fired map[string]map[string]time.Time
+	fired map[string]map[string]fireState
 
 	lookup LookupFunc
 	tag    TagFunc
@@ -156,7 +169,7 @@ type Registry struct {
 func New() *Registry {
 	return &Registry{
 		rules: make(map[string]Rule),
-		fired: make(map[string]map[string]time.Time),
+		fired: make(map[string]map[string]fireState),
 	}
 }
 
@@ -226,10 +239,11 @@ func (r *Registry) Load() error {
 		}
 	}
 	r.seq = maxSeq
+	now := time.Now().UTC()
 	for id, hosts := range row.Fired {
-		set := map[string]time.Time{}
+		set := map[string]fireState{}
 		for _, host := range hosts {
-			set[host] = time.Now().UTC()
+			set[host] = fireState{at: now}
 		}
 		r.fired[id] = set
 	}
@@ -384,49 +398,67 @@ func (r *Registry) Event(kind, agentID string) {
 	r.Dispatch(hubEvent{Kind: kind, AgentID: agentID})
 }
 
-// fire fits the rules on the host.  The tags are hung outside the lock,
-// because a tag is work (it has its own event and its own audit line)
-// and no lock in the world wants work done under it.
+// fire fits the rules on the host.
+//
+// The lock is held to read the shelf and the wiring, and then again to note
+// what happened; the work itself -- the lookup, which is the hub reading its
+// store, and the tag, which has an audit line and an event of its own -- is
+// done outside it.  A slow store is then one host's arrival being slow, not
+// the whole fleet waiting, and the console that is drawing the rules keeps
+// drawing them.
 func (r *Registry) fire(agentID string) {
 	r.mu.Lock()
 	lookup, tag := r.lookup, r.tag
+	r.mu.Unlock()
 	if lookup == nil || tag == nil {
-		r.mu.Unlock()
 		return
 	}
+	// The facts of the host are the hub's, not the shelf's.
 	facts, tags, ok := lookup(agentID)
 	if !ok {
-		r.mu.Unlock()
 		return
 	}
 	worn := map[string]bool{}
 	for _, t := range tags {
 		worn[strings.ToLower(t)] = true
 	}
+
 	type job struct {
 		id  string
 		tag string
 	}
 	var jobs []job
+	r.mu.Lock()
 	for id, rule := range r.rules {
-		if r.fired[id] != nil {
-			if _, done := r.fired[id][agentID]; done {
-				continue
-			}
+		if state, done := r.fired[id][agentID]; done && (state.doing || !state.at.IsZero()) {
+			continue
 		}
 		if !rule.matches(facts, worn) {
 			continue
 		}
 		jobs = append(jobs, job{id: id, tag: rule.Tag})
 		worn[strings.ToLower(rule.Tag)] = true // two rules, one tag: one hang
+		// Claimed before the work starts: an announcement that arrives
+		// while this one is still hanging the tag finds it claimed.
+		if r.fired[id] == nil {
+			r.fired[id] = make(map[string]fireState)
+		}
+		r.fired[id][agentID] = fireState{doing: true}
 	}
 	r.mu.Unlock()
+
 	for _, j := range jobs {
-		if err := tag(agentID, []string{j.tag}, "add"); err != nil {
-			continue
-		}
+		err := tag(agentID, []string{j.tag}, "add")
 		now := time.Now().UTC()
 		r.mu.Lock()
+		if err != nil {
+			// Not answered: the next announcement asks again.
+			if set, ok := r.fired[j.id]; ok {
+				delete(set, agentID)
+			}
+			r.mu.Unlock()
+			continue
+		}
 		if rule, ok := r.rules[j.id]; ok {
 			rule.Fires++
 			rule.LastFire = now
@@ -434,9 +466,9 @@ func (r *Registry) fire(agentID string) {
 			r.rules[j.id] = rule
 		}
 		if r.fired[j.id] == nil {
-			r.fired[j.id] = make(map[string]time.Time)
+			r.fired[j.id] = make(map[string]fireState)
 		}
-		r.fired[j.id][agentID] = now
+		r.fired[j.id][agentID] = fireState{at: now}
 		r.mu.Unlock()
 	}
 }
