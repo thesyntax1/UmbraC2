@@ -121,6 +121,16 @@ not.
   both set, and nothing was said: a host whose unit file still carried the old
   key dialled with it, was refused, and never checked in.  The two shapes are
   one key when they agree and an error naming both flags when they do not;
+- **the peer link of a chained pivot** refused a handshake and left the stream
+  open: the other server, holding a legitimate key and a beacon that answered
+  the callback, waited on its read for its own timeout -- the hop was taken over
+  by the server eventually, but the refusal was silent until it was.  The
+  refusing side closes the stream now;
+- **a SOCKS5 reply with no listener behind it** carried the address `0.0.0.0`,
+  which is the SOCKS5 way of saying "no address" and also a true statement about
+  every interface of the proxy: the reply of a *refused* connection was telling
+  the client where the proxy was bound on the whole network.  It says the
+  loopback now, which is the only thing a server can be sure of;
 - **the dashboard's role** was read from a different operator than its token:
   the token was the first operator by name and the role whichever the map
   handed over first, so a viewer `alice` beside an admin `bob` gave the

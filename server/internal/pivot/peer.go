@@ -184,7 +184,24 @@ func peerDial(rw io.ReadWriter, psk []byte, id string) (*session.Session, error)
 // peerAccept plays the responder of a peer link over an open byte stream.
 //
 // A beacon uses it when another beacon (or the server) dials in.
+//
+// A refusal closes the stream.  The initiator is waiting for an answer, and an
+// answer it will never get is an initiator that sits on its read until a timeout
+// of its own -- in the server's case `openChain`, which sees a failed peer link
+// and takes the hop over.  A closed stream says "no" at once; the error says it
+// too, for the log.
 func peerAccept(rw io.ReadWriter, psk []byte, id string) (*session.Session, error) {
+	sess, err := peerAcceptOn(rw, psk, id)
+	if err != nil {
+		if closer, ok := rw.(io.Closer); ok {
+			_ = closer.Close()
+		}
+	}
+	return sess, err
+}
+
+// peerAcceptOn is the body of peerAccept, without the close on failure.
+func peerAcceptOn(rw io.ReadWriter, psk []byte, id string) (*session.Session, error) {
 	raw, err := peerRead(rw)
 	if err != nil {
 		return nil, err

@@ -2201,6 +2201,17 @@ is the place where the operator has to go and look.
 **The files are sorted weakest first**, so the host that needs
 attention comes before the host that does not.
 
+**A chained pivot is two links, not one.**  The server reaches the second host
+through the first: it asks the agent of the first for a stream to the second and
+speaks the peer link on it.  A peer link that is refused is not a failed pivot --
+the server takes the hop over -- and the refusal closes the stream, so the
+caller learns at once instead of waiting for a timeout of its own.
+
+**A SOCKS5 answer of a refused connection carries the loopback**, and not
+`0.0.0.0`: the address in the reply is where the proxy is bound, and a proxy
+that could not reach the target is not in a position to say it is bound
+everywhere.
+
 ## 5q. The second factor of the operator
 
 The token of an operator is a secret that lives in the configuration of

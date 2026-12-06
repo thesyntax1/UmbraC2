@@ -493,17 +493,24 @@ func (m *Manager) openChain(tun *tunnel, sess *tunnelSession, host string, port 
 //
 // It is the address the SOCKS5 reply carries: a proxy that listens on the
 // IPv6 loopback answers with an IPv6 address.
+//
+// A tunnel with no listener answers with the loopback.  0.0.0.0 is the SOCKS5
+// way of saying "no address", but it is also a true statement about the whole
+// network, and the reply that carries it is the reply of a refused connection:
+// a client that logs the answer of a proxy that could not reach the target was
+// reading "bound on every interface of the proxy", which is a claim about its
+// reach that the refusal is exactly not making.
 func bindAddress(tun *tunnel) string {
 	if tun == nil || tun.listener == nil {
-		return "0.0.0.0"
+		return "127.0.0.1"
 	}
 	addr := tun.listener.Addr()
 	if addr == nil {
-		return "0.0.0.0"
+		return "127.0.0.1"
 	}
 	host, _, err := net.SplitHostPort(addr.String())
 	if err != nil {
-		return "0.0.0.0"
+		return "127.0.0.1"
 	}
 	return host
 }
