@@ -163,6 +163,23 @@ not.
   to 75% of statements and `Load` to 100%.  Three mutations -- dropping the
   environment key, joining the scopes by comma again, and removing the admin
   rule -- are each caught by a test;
+- **the dashboard had no test of its endpoints**: the token, the policy and the
+  hash of the page were covered, and the seventeen panels that show the
+  engagement were not.  They are covered now, over the real hub and an
+  in-memory store: every panel answers 200 with a list and a count that
+  matches it; read-only still reads and refuses every write as forbidden;
+  every write is a POST; a body that is not JSON, that is missing its field or
+  that is larger than the endpoint promised to read is refused before it is
+  used; a command runs with the role of the dashboard and not with a role of
+  its own; a command the role table refuses keeps the reason in the answer; a
+  submission really queues the task and names it; `/metrics` is a format a
+  scraper accepts, line by line; and every path that carries a fact about the
+  engagement is refused without the token, including one that does not exist.
+  `Serve` itself is covered too -- the token guard, the bind error, the
+  listener answering, and the socket being gone when the context ends.  The
+  package goes from 30% to 85% of statements.  Three mutations -- dropping the
+  read-only check, passing an admin role to the dispatcher, dropping the HELP
+  lines of the metrics -- are each caught;
 - **a burned host and a quiet window** are the two refusals in front of every
   task, and neither had a test: the gate that stops work for an agent the
   operator burned, and the one that stops it during a maintenance window.  Both
