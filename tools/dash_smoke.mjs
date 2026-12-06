@@ -124,6 +124,10 @@ const dom = new JSDOM(page, {
       });
     };
     window.setInterval = () => 0; // the page polls; the test does not
+    // No stream: this test is about the *fallback* path, and jsdom has no
+    // EventSource.  The page must behave exactly as it did before the stream
+    // existed, and step 5 below asserts that it does.
+    delete window.EventSource;
   },
 });
 
@@ -173,6 +177,18 @@ if (reach) {
 for (const path of ["/api/agents", "/api/tasks", "/api/events", "/api/pivot", "/api/queue"]) {
   check(calls.includes(path), `the page never asked for ${path}`);
 }
+
+// 5. The live stream is an addition, not a replacement.
+//
+//    The first pass over the panels happens on load whether the stream is
+//    there or not, because the page has nothing on screen yet.  The stream
+//    only takes over the *later* refreshes -- so with no EventSource the page
+//    is the page it always was, and this test is the proof that the fallback
+//    is still wired.
+check(
+  calls.filter((p) => p === "/api/agents").length === 1,
+  "the first pass ran more than once without a stream"
+);
 
 // 5. The connection state is honest: with no token the page says so.
 const note = document.getElementById("state");

@@ -123,6 +123,7 @@ func New(cfg Config, h *hub.Hub, log *slog.Logger) *Server {
 	s.mux.HandleFunc("/api/agents", s.handleAgents)
 	s.mux.HandleFunc("/api/tasks", s.handleTasks)
 	s.mux.HandleFunc("/api/events", s.handleEvents)
+	s.mux.HandleFunc("/api/stream", s.handleStream)
 	s.mux.HandleFunc("/api/stats", s.handleStats)
 	s.mux.HandleFunc("/api/task", s.handleSubmit)
 	s.mux.HandleFunc("/api/pivot", s.handlePivot)

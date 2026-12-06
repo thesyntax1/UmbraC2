@@ -687,6 +687,36 @@ def test_the_dashboard_runs_in_a_dom_and_escapes_what_the_hosts_say():
     assert "ok: the dashboard renders" in result.stdout, result.stdout
 
 
+def test_the_dashboard_uses_the_live_stream_and_keeps_its_fallback():
+    """The stream is a replacement for the timer, on the page's own terms.
+
+    The Go tests prove the server sends events and that they arrive; they
+    cannot prove the *page* uses them.  A page that opens a stream and polls
+    anyway is slower than it was and right about nothing; a page that opens a
+    stream and stops polling with no fallback is blind the moment a proxy
+    buffers the response.  `tools/dash_stream.mjs` loads the page's script
+    with a fake EventSource and asserts both halves:
+
+      * with a stream up: no timer, one event refreshes the two panels it
+        makes stale, a burst of twenty-five refreshes them once, an event
+        kind the page does not know still refreshes something, and no named
+        listener is registered (a named frame would be dropped for any kind
+        the page has no listener for);
+      * when the stream fails twice: the timer comes back.
+
+    It needs Node and nothing else -- no jsdom, no browser.
+    """
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    result = subprocess.run(
+        [node, os.path.join(ROOT, "tools", "dash_stream.mjs")],
+        capture_output=True, text=True, timeout=120, cwd=ROOT,
+    )
+    assert result.returncode == 0, (result.stdout + result.stderr)[-4000:]
+    assert "ok: the stream replaces the timer" in result.stdout, result.stdout
+
+
 def test_the_harness_never_hands_out_one_port_twice(monkeypatch):
     """Two listeners on one port start a server that lies about being up.
 

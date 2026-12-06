@@ -190,7 +190,7 @@ A package is not a command: its evidence is its own test tree. A package with no
 | `server/internal/coff` | 1 | 0 | 0 |
 | `server/internal/config` | 1 | 1 | 2 |
 | `server/internal/crypt` | 1 | 1 | 7 |
-| `server/internal/dash` | 1 | 1 | 4 |
+| `server/internal/dash` | 2 | 2 | 10 |
 | `server/internal/dnstun` | 1 | 0 | 0 |
 | `server/internal/dossier` | 1 | 0 | 0 |
 | `server/internal/health` | 1 | 1 | 8 |
@@ -222,7 +222,7 @@ A package is not a command: its evidence is its own test tree. A package with no
 | `implant/go/internal/upk` | 1 | 1 | 6 |
 | `implant/go/internal/wire` | 1 | 1 | 1 |
 
-44 packages, 283 test functions, 12 without one.
+44 packages, 289 test functions, 12 without one.
 
 Without a test: `server/cmd/umbra-server`, `server/internal/alias`, `server/internal/baseline`, `server/internal/canary`, `server/internal/coff`, `server/internal/dnstun`, `server/internal/dossier`, `server/internal/note`, `server/internal/stager`, `server/internal/tagrule`, `server/internal/vpn`, `implant/go/cmd/umbra-beacon`.
 
@@ -230,11 +230,11 @@ Without a test: `server/cmd/umbra-server`, `server/internal/alias`, `server/inte
 
 | Component | Path | Test functions | The command |
 |---|---|---|---|
-| The Python suite: the console, the mock and the contract | `tests` | 337 | `.venv/bin/pytest tests/ -q` |
+| The Python suite: the console, the mock and the contract | `tests` | 338 | `.venv/bin/pytest tests/ -q` |
 | The Rust beacon | `implant/rust` | 212 | `cargo test --all-targets` |
 | The Android beacon | `implant/android` | 15 | `gradlew testDebugUnitTest (JVM unit tests) + assembleDebug` |
 | The Go beacon | `implant/go` | 41 | `go test ./... -race` |
-| The Go server | `server` | 242 | `go test ./... -race` |
+| The Go server | `server` | 248 | `go test ./... -race` |
 
 A test *function* is not a test *case*: pytest counts each parametrised case of a function separately, so the number of cases the suite reports is larger than the number of functions here.
 

@@ -437,6 +437,7 @@
   function refreshAgents() {
     return api("/api/agents").then(function (data) {
       var body = document.querySelector("#agents tbody");
+      if (!body) { return data.agents || []; }
       body.textContent = "";
       var picker = document.getElementById("agent");
       var chosen = picker.value;
@@ -521,19 +522,21 @@
     });
   }
 
+  // The fallback reader of the journal.  It shares appendFeed with the
+  // stream, and it uses the same `seq`, so an event that arrived over the
+  // stream is never written twice: the query asks for what came *after* the
+  // last number this page has seen.
   function refreshEvents() {
     return api("/api/events?after=" + seq + "&limit=200").then(function (data) {
-      (data.events || []).forEach(function (ev) {
+      var events = data.events || [];
+      // The server sends the oldest of the window first; the feed is
+      // newest-first, so they go in backwards and land in order.
+      for (var i = events.length - 1; i >= 0; i--) {
+        var ev = events[i];
         seq = Math.max(seq, parseInt(ev.seq || 0, 10));
-        var line = el("div");
-        line.appendChild(el("span", ev.at ? new Date(ev.at * 1000).toLocaleTimeString() : "", "t"));
-        line.appendChild(document.createTextNode(" "));
-        line.appendChild(el("span", ev.kind, "k"));
-        if (ev.agent_id) { line.appendChild(document.createTextNode(" " + ev.agent_id)); }
-        if (ev.task_id) { line.appendChild(document.createTextNode(" " + ev.task_id)); }
-        feed.insertBefore(line, feed.firstChild);
-      });
-      while (feed.childNodes.length > 300) { feed.removeChild(feed.lastChild); }
+        appendFeed({ at: ev.at, kind: ev.kind,
+          agent_id: ev.agent_id, task_id: ev.task_id });
+      }
     });
   }
 
@@ -1050,8 +1053,20 @@
     });
   }
 
+  // One pass over every panel.
+  //
+  // This is the *fallback*, not the normal path: when the event stream is
+  // up, a pass only runs for the panels the event names, and only when
+  // something happened.  See startStream() below for why.
+  //
+  // The order of the middle of this chain is not arbitrary: `refreshReach`
+  // and `refreshPivotMap` are the two that read the pivot, and until the
+  // promise started being *returned* the reach panel was drawn after the
+  // chain's `.catch` -- which meant a page whose reach panel was always one
+  // tick behind, and a smoke test that saw it empty because the tick it read
+  // had not finished yet.
   function tick() {
-    refreshAgents().then(refreshTasks).then(refreshStats).then(refreshEvents)
+    return refreshAgents().then(refreshTasks).then(refreshStats).then(refreshEvents)
       .then(refreshReach).then(refreshPersistence).then(refreshCredentials)
       .then(refreshOperators).then(refreshWorkflows).then(refreshAlerts)
       .then(refreshCanaries).then(refreshBaseline).then(refreshApprovals)
@@ -1062,6 +1077,190 @@
         state.textContent = "error: " + err.message;
         state.className = "off";
       });
+  }
+
+  // The panels a kind of event makes stale.
+  //
+  // A "task" event means the task list and the output changed; an "agent"
+  // event means the inventory, the reach and the stats changed.  Anything
+  // not named here still refreshes the cheap panels (stats, tasks, agents)
+  // after a short delay, so an event kind this page has never heard of is
+  // never silently ignored.
+  var STALE = {
+    task: ["tasks", "queue"],
+    result: ["tasks", "output", "queue"],
+    agent: ["agents", "reach", "stats", "output"],
+    operator: ["operators", "output"],
+    audit: ["output"],
+    schedule: ["tasks"],
+    alert: ["alerts", "output"],
+    pivot: ["reach", "pivot"],
+    session: ["reach"]
+  };
+
+  function refreshSome(names) {
+    var jobs = [];
+    names.forEach(function (name) {
+      var fn = REFRESHERS[name];
+      if (fn) { jobs.push(fn); }
+    });
+    if (!jobs.length) { return Promise.resolve(); }
+    // Sequential, like tick(): the endpoints share a rate budget on the
+    // server, and a burst of parallel calls is the one way to exhaust it
+    // from a page that is behaving.
+    return jobs.reduce(function (chain, fn) {
+      return chain.then(fn);
+    }, Promise.resolve());
+  }
+
+  var REFRESHERS = {
+    agents: refreshAgents, tasks: refreshTasks, stats: refreshStats,
+    events: refreshEvents, reach: refreshReach, persistence: refreshPersistence,
+    credentials: refreshCredentials, operators: refreshOperators,
+    workflows: refreshWorkflows, alerts: refreshAlerts, canaries: refreshCanaries,
+    baseline: refreshBaseline, approvals: refreshApprovals, attack: refreshAttack,
+    hooks: refreshHooks, rhythm: refreshRhythm, silences: refreshSilences,
+    reuse: refreshReuse, onboards: refreshOnboards, pivot: refreshPivotMap,
+    otp: refreshOTP, queue: refreshQueue, output: refreshOutput
+  };
+
+  var stream = null;
+  var streamTimer = null;
+
+  // The live stream replaces the polling; it does not replace the fallback.
+  //
+  // Three things can be true of a deployment: the server has the stream, the
+  // server is older and does not, or a proxy between them buffers the
+  // response so the stream connects and never delivers.  The first case is
+  // the normal one.  The second is handled by `onerror`: EventSource reports
+  // a 404 or a 501 as a failure, and the page falls back to the timer it
+  // always had.  The third is handled by `armed`: if no event has arrived
+  // within twelve seconds the page stops trusting the stream and starts
+  // polling again -- a buffered stream looks exactly like a quiet engagement
+  // otherwise.
+  function startStream() {
+    if (!window.EventSource || !token) { return false; }
+    var base = "/api/stream?after=" + seq;
+    try {
+      stream = new EventSource(base + "&token=" + encodeURIComponent(token));
+    } catch (e) {
+      return false;
+    }
+    var quiet = setTimeout(function () {
+      if (stream && stream.readyState === 1) {
+        // Connected, but silent for twelve seconds.  That is either a very
+        // quiet engagement or a proxy holding the bytes; only one of the two
+        // is safe to assume.
+        stopStream();
+        tick();
+        streamTimer = setInterval(tick, 3000);
+      }
+    }, 12000);
+
+    stream.onopen = function () {
+      clearTimeout(quiet);
+      state.textContent = "live";
+      state.className = "on";
+      if (streamTimer) { clearInterval(streamTimer); streamTimer = null; }
+    };
+    stream.onerror = function () {
+      // EventSource reconnects by itself; if it cannot, the page must not
+      // sit on a dead stream.  Two failures in a row is the point to stop.
+      failures += 1;
+      if (failures >= 2) {
+        stopStream();
+        if (!streamTimer) {
+          tick();
+          streamTimer = setInterval(tick, 3000);
+        }
+      }
+    };
+    stream.onmessage = function (ev) {
+      failures = 0;
+      clearTimeout(quiet);
+      onEvent(JSON.parse(ev.data || "{}"));
+    };
+    // Every frame is the default type and arrives here.
+    //
+    // An earlier version named each frame (`event: task`) so the page could
+    // subscribe per panel.  It was removed: `EventSource` delivers a named
+    // event only to a listener for that exact name, a page cannot enumerate
+    // the names a server might send, and the first unfamiliar kind would have
+    // been dropped without a trace.  `onmessage` above is the whole
+    // subscription, and `onEvent` routes on `kind` -- which is a field the
+    // page has to read anyway.
+    //
+    // No `addEventListener` here on purpose.  `tools/dash_stream.mjs` asserts
+    // that this page registers none, because a named listener is dead code at
+    // best and a dropped event at worst.
+    return true;
+  }
+
+  function stopStream() {
+    if (stream) {
+      try { stream.close(); } catch (e) { /* already closed */ }
+      stream = null;
+    }
+  }
+
+  var failures = 0;
+  var pending = {};
+  var pendingTimer = null;
+
+  // onEvent collapses a burst of events into one refresh.
+  //
+  // A batch of a hundred results arrives as a hundred events; refreshing the
+  // task list a hundred times would be the polling this replaced, only
+  // faster.  The panels are marked stale and refreshed once, after 150 ms.
+  function onEvent(ev) {
+    seq = Math.max(seq, parseInt(ev.seq || 0, 10));
+    appendFeed(ev);
+    // The kind is looked up whole, then by its first word (`task.queued`
+    // is what `STALE.task` was written for), then the cheap panels.  The
+    // stream also names each event by its first word and the page listens
+    // by that name, so an event kind this table has never heard of still
+    // arrives -- and an event that arrives and refreshes nothing is an
+    // event the operator never sees.
+    var names = STALE[ev.kind] ||
+      STALE[String(ev.kind || "").split(".")[0]] ||
+      ["tasks", "agents", "stats"];
+    names.forEach(function (name) { pending[name] = true; });
+    if (pendingTimer) { return; }
+    pendingTimer = setTimeout(function () {
+      var names = Object.keys(pending);
+      pending = {};
+      pendingTimer = null;
+      refreshSome(names).catch(function (err) {
+        state.textContent = "error: " + err.message;
+        state.className = "off";
+      });
+    }, 150);
+  }
+
+  // appendFeed writes one line of the event feed.  The stream and the
+  // fallback share it, so the feed reads the same whichever is running.
+  //
+  // `at` arrives in two shapes.  The journal endpoint sends unix seconds (a
+  // JSON number); the stream sends the `time.Time` of the event, which the
+  // server encodes as RFC 3339.  Both are accepted here, and *only* here:
+  // the conversion that used to live in the fallback turned a string into
+  // `NaN`, and `new Date(NaN).toISOString()` throws, which killed the whole
+  // refresh chain -- one bad timestamp and the page stopped updating.
+  function stamp(at) {
+    if (!at) { return ""; }
+    var d = typeof at === "number" ? new Date(at * 1000) : new Date(at);
+    return isNaN(d.getTime()) ? "" : d.toLocaleTimeString();
+  }
+
+  function appendFeed(ev) {
+    var line = el("div");
+    line.appendChild(el("span", stamp(ev.at), "t"));
+    line.appendChild(document.createTextNode(" "));
+    line.appendChild(el("span", ev.kind, "k"));
+    if (ev.agent_id) { line.appendChild(document.createTextNode(" " + ev.agent_id)); }
+    if (ev.task_id) { line.appendChild(document.createTextNode(" " + ev.task_id)); }
+    feed.insertBefore(line, feed.firstChild);
+    while (feed.childNodes.length > 300) { feed.removeChild(feed.lastChild); }
   }
 
   document.getElementById("connect").addEventListener("click", function () {
@@ -1186,9 +1385,23 @@
     });
   });
 
+  // The page starts with one full pass (it has nothing on screen yet) and
+  // then hands over to the stream.  `startStream` returns false when the
+  // browser has no EventSource; the timer is the answer in that case.
+  //
+  // `tick()` is used as `tick().catch(...)` and not `tick().then(...)`: it
+  // returns the promise of its chain *when the chain starts*, and the chain
+  // ends in `.catch`, so a `.then` after it would be a second consumer of a
+  // promise that is already settled.  The catch here is the one thing that
+  // has to happen after the first pass, so it carries the handover.
   if (token) { state.textContent = "connected"; state.className = "on"; }
-  tick();
-  setInterval(tick, 3000);
+  tick().catch(function () {
+    // tick() already writes the error into the state line; nothing to add.
+  }).then(function () {
+    if (!startStream()) {
+      streamTimer = setInterval(tick, 3000);
+    }
+  });
 })();
 </script>
 </body>
