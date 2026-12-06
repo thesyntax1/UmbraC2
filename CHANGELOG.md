@@ -121,6 +121,13 @@ not.
   both set, and nothing was said: a host whose unit file still carried the old
   key dialled with it, was refused, and never checked in.  The two shapes are
   one key when they agree and an error naming both flags when they do not;
+- **the prelude of a frame** was read field by field with one test behind it --
+  a concatenated buffer -- and every field of it is a number the sender chose.
+  The twelve cleartext bytes in front of every frame are now tested on their
+  own: the length is bounded before it is allocated, a reserved byte that is set
+  is refused, a suite this build does not have is named in the error, and the
+  names of the types and the suites are pinned to the numbers of
+  `docs/PROTOCOL.md`.  The package goes from 41.9% to 98.8% of statements;
 - **the peer link of a chained pivot** refused a handshake and left the stream
   open: the other server, holding a legitimate key and a beacon that answered
   the callback, waited on its read for its own timeout -- the hop was taken over
