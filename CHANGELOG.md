@@ -1,0 +1,139 @@
+# Changelog
+
+Every line here is a commit in this repository, and nothing here is a promise
+about a version that has not been built: the project has no tag yet, and the
+release gate in [`docs/RELEASE-PROCESS.md`](docs/RELEASE-PROCESS.md) is **closed**.
+So the entry below is `Unreleased`, and the heading will become `0.1.0` on the
+day the gate opens and a tag is made — not before.
+
+The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
+versioning is semver with `0.x` until the gate has been open for a full cycle
+(§2 of the release process). "Added" and "Changed" are the commands an operator
+can type, "Fixed" is a fault that was found and closed by a test, "Security" is
+a decision about the threat model, and "Known issues" points at the matrix row
+rather than repeating it.
+
+## [Unreleased]
+
+The tree is at `0.1.0` in `implant/rust/Cargo.toml` and has never been tagged.
+There is no released version, no published artefact and no supported platform;
+this section is the record of what the tree does today.
+
+### Added
+
+**The server.** A C2 server that speaks one protocol to three implants over
+several transports, with the state of an engagement in one file.
+
+- the protocol: capability negotiation, a heartbeat, a version in every frame,
+  and a conformance matrix the three implants are checked against
+  (`docs/PROTOCOL.md`, `docs/SCHEMA-CONFORMANCE.md`);
+- the transports: HTTP, DNS, mail, an object store, the layer-3 tunnel, the
+  named pipe of the pivot, and IPv6 end to end for the transports, the pivot,
+  the scan and the peer link (`docs/TRANSPORTS.md`);
+- the pivot: relays, proxies, the chain of beacons, the peer handshake and its
+  rekey, and the map of the doors a host can reach
+  (`docs/PIVOTING.md`, `docs/EXTENSIONS.md`);
+- the queue that can be trusted: limits, breakers, dead letters, the traces of
+  a delivery, and a submit that is idempotent
+  (`docs/OPERATIONS.md`, `docs/BACKUP-RECOVERY.md`);
+- the team: presence that expires, the lease of a claim, the handover of an
+  engagement, and the two-person rule on an approval
+  (`docs/OPERATIONS.md` §5);
+- the record: the audit log, the dossier of a host, the case file, the
+  evidence files and the digest of each
+  (`docs/OPERATIONS.md`, `docs/SCHEMA-CONFORMANCE.md`);
+- the modules: the ABI of an extension, the sandboxed loaders, the migration of
+  an old module and the stagers that carry one
+  (`docs/EXTENSIONS.md`);
+- the ledgers that outlive a run: the notes of the team, the baseline of the
+  watched paths and its drift, the tripwires of the canaries, the sorting rules
+  of new hosts, the welcome of a host, the silences and the wires
+  (`docs/OPERATIONS.md`);
+- the console: the shell, the workflow, the plan, the notebook, the dashboard
+  that hears the events instead of asking for them, and the second factor
+  before a session (`docs/RUNBOOK.md`, `docs/OPERATIONS.md`).
+
+**The implants.** Three implementations of the same protocol, each in the
+language that fits its host: Go (`implant/go`), Rust with the Windows and macOS
+targets (`implant/rust`), and Kotlin for Android (`implant/android`).
+
+**The repository itself.** A Go server that installs without root
+(`tools/get_go.py`), a verification matrix that is generated rather than typed
+(`tools/audit_matrix.py`), a release gate that is a table of nine conditions
+rather than a green CI run (`tools/release_gate.py`), and eleven CI jobs plus
+an emulator run.
+
+### Changed
+
+- The verification matrix is generated: `docs/VERIFICATION-MATRIX.md` and
+  `docs/VERIFICATION.md` are written by `tools/audit_matrix.py --write` and CI
+  fails when they are stale.
+- The release process is a gate of nine conditions, seven of which CI cannot
+  answer; a green matrix is one row (`docs/RELEASE-PROCESS.md`).
+
+### Fixed
+
+The faults below were each found by a test written before the fix, and each
+fix is a commit whose message says what the test saw. They are listed because a
+`0.1.0` that carries the first of them is a different thing from one that does
+not.
+
+- **the Windows stager** started a beacon that could not work: the arguments
+  were quoted as one literal argument, so every Windows stager exited at once;
+- **the digest of a stager** was printed rather than checked, `sha256sum` was
+  assumed on macOS where it does not exist, and the payload was deleted before
+  the shell had read it, which failed six times in ten;
+- **a template argument** changed type after a restart: a number written as
+  `int` came back as `float64`, and the beacon silently ran with its own
+  default;
+- **the sorting hat** held the shelf still under its lock while one host's store
+  was read, and could hang the same tag on one host four times;
+- **a watched path that was still missing** reported a drift on every look, and
+  a watch could be replaced by an entry carrying its id;
+- **five more ledgers** believed the counter in their file, and five of them
+  read a file from a newer build in part and wrote it back without the entries
+  they did not understand;
+- **the Windows beacon** could do nothing at all: every command went to
+  `/bin/sh`, which does not exist on the host it was compiled for, so the shell
+  task, the senses and the forensics all answered "cannot find the file";
+- **`wipe.self`** left the binary on the host: the line that removes it was
+  written for a POSIX shell and handed to `cmd.exe`, which has no `sleep`;
+- **the layer-3 tunnel** forgot the newest replay counter and could hand out an
+  address outside its own network;
+- **the DNS tunnel** lost an answer, closed a channel twice, accepted an empty
+  agent and grew a buffer without a bound;
+- **the COFF loader** had three rules a test now pins: the section it may write,
+  the export it may call, and the armory description built on both;
+- **the dashboard** asked for events on a timer instead of hearing them.
+
+### Security
+
+- The release gate is closed and stays closed in every document that could be
+  read as a claim: no tag, no artefact, no "beta", no supported platform
+  (`docs/RELEASE-PROCESS.md` §1).
+- The threats the project decided about — the state file, the transports, the
+  implants and the console — are recorded with the decision and its cost in
+  `docs/SECURITY-DECISIONS.md`, not inferred from the code.
+- `prompt.md`, the internal specification of the project, was removed from the
+  tree.
+
+### Known issues
+
+The source of truth is [`docs/VERIFICATION-MATRIX.md`](docs/VERIFICATION-MATRIX.md)
+and the gate table; this list is a summary and it is not allowed to disagree
+with them.
+
+- The gate is **closed**: conditions 5 to 9 of `docs/RELEASE-PROCESS.md` are
+  not met (a recorded run of each platform's binary, the Android unit tests, the
+  protocol conformance harness, the persist/transport findings, and the
+  provenance of this file's own sibling — a signed artefact).
+- **No artefact is signed and there is no provenance attestation.** A release
+  without a signature is a download from a stranger; §2 of the release process
+  names exactly what a release must state, and none of it exists yet.
+- The Windows tests in `implant/go/internal/beacon` have never run: there is no
+  Windows host in the build environment, so what is verified is that the package
+  builds, vets and links its test binary for `windows/amd64`.
+- Runtime on macOS and Android is **NOT VERIFIED**; Android is compiled and run
+  on an emulator, which is not a device.
+
+[Unreleased]: https://github.com/thesyntax1/UmbraC2/commits/HEAD

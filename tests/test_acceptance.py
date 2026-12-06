@@ -572,18 +572,22 @@ def test_the_release_gate_is_not_a_green_matrix():
 
     empty = release_gate.unrecorded(ROOT, {})
     assert len(empty) >= len(release_gate.EVIDENCE), empty
-    assert any("CHANGELOG" in line for line in empty), empty
 
     recorded = {key: {"evidence": "run 1"} for key, _ in release_gate.EVIDENCE}
-    left = [line for line in release_gate.unrecorded(ROOT, recorded)
-            if "CHANGELOG" not in line]
-    assert left == [], left
+    with_changelog = [line for line in release_gate.unrecorded(ROOT, recorded)
+                      if "CHANGELOG" not in line]
+    assert with_changelog == [], with_changelog
 
     # ... and the changelog is the one condition that is a file, so a tree
-    # without it keeps the gate closed however much is recorded.
+    # without it keeps the gate closed however much is recorded.  A recorded
+    # signature does not stand in for the changelog, and the changelog does not
+    # stand in for a signature: both are named when both are missing.
     import tempfile
 
     with tempfile.TemporaryDirectory() as directory:
+        assert any("CHANGELOG" in line
+                   for line in release_gate.unrecorded(directory, recorded)), (
+            "a tree without a changelog came back open")
         open(os.path.join(directory, "CHANGELOG.md"), "w").close()
         assert release_gate.unrecorded(directory, recorded) == []
 

@@ -23,7 +23,7 @@ rather than a feeling.
 | 6 | **The Android implant has tests** | `testDebugUnitTest` must not report `NO-SOURCE` | **NOT VERIFIED** — there is no test source set |
 | 7 | **The three implants speak the same protocol**, conformance-tested | a synthetic harness: fixed messages, schema checks, truncated length, missing field, version mismatch — no real command execution | **NOT VERIFIED** |
 | 8 | **The persist and transport findings are closed** | `persist.rs` durable write and file modes, the transport's malformed-input cases | **NOT VERIFIED** — findings 19 and 20 |
-| 9 | **The release has a changelog and signed artefacts** | `CHANGELOG.md`, `release.yml`, signed artefacts, the tag message of §3 | **NOT VERIFIED** — none of the three exists |
+| 9 | **The release has a changelog and signed artefacts** | `CHANGELOG.md`, `release.yml`, signed artefacts, the tag message of §3 | **PARTIAL** — `CHANGELOG.md` exists and `tools/provenance.py` signs a statement; there is no tag, no `release.yml` and no signed *artefact* |
 
 `tools/release_gate.py` reads this table in the two places it can read
 mechanically (1 and the presence of `CHANGELOG.md`) and prints the rest as
@@ -71,6 +71,11 @@ git status --short          # empty
 python3 tools/audit_matrix.py --check --strict
 python3 tools/check_consistency.py
 
+# 0b. the provenance statement of the artefacts, signed
+python3 tools/provenance.py --out provenance.json \
+    --artefact dist/umbra-server --sign --key ~/.umbra/release.key
+python3 tools/provenance.py --verify provenance.json --public release.pub
+
 # 1. the tag, annotated, with the provenance text
 git tag -a v0.x.y -F release-notes/v0.x.y.md
 git push origin v0.x.y
@@ -110,9 +115,12 @@ that has to be written down:
   the implant is set (`0o600` appears nowhere); the transport's malformed
   `Content-Length`, the `content_length.ok()` fallback and the wasm step budget
   are untested.
-* **There is no provenance** (condition 9): `CHANGELOG.md`, `release.yml` and a
-  signed artefact do not exist.  A changelog is one half of that condition, and
-  it is what the previous version of this page mistook for the whole gate.
+* **The provenance is half built** (condition 9): `CHANGELOG.md` now exists and
+  `tools/provenance.py` states and signs the ten fields of §2, but `release.yml`
+  and a signed artefact do not exist.  A changelog is one half of that
+  condition, and it is what the previous version of this page mistook for the
+  whole gate; a statement signed over a build that has not been made is the
+  other half of the same mistake.
 
 Two things are closed and stay closed, for the record:
 
@@ -133,8 +141,11 @@ Python pair that has ever been run.*
 * `release.yml` — the workflow that would build the artefacts from a tag and
   attach them to a GitHub release.  Writing it before the gate opens would be
   a promise the repository cannot keep.
-* A signed artefact and a published digest.  A release without a signature is
-  a release you have to trust the host for.
+* A signed *artefact*.  `tools/provenance.py` writes and signs a statement about
+  a checkout and about files (Ed25519 over the canonical JSON; `--verify` catches
+  a field changed after the signature), but nothing has been built from a tag,
+  so nothing has been signed as a release.  A signature over a statement about
+  a file that does not exist yet closes nothing.
 * A rollback drill: the previous version's snapshot has to be read by the new
   binary — the schema check makes a *downgrade* explicit, but nobody has run
   the drill.  It is listed as **Not Verified** in the matrix.
