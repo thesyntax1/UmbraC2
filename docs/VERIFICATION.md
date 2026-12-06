@@ -179,14 +179,14 @@ A package is not a command: its evidence is its own test tree. A package with no
 |---|---|---|---|
 | `server/cmd/umbra-server` | 1 | 0 | 0 |
 | `server/internal/alias` | 1 | 1 | 16 |
-| `server/internal/approval` | 1 | 1 | 7 |
+| `server/internal/approval` | 1 | 2 | 9 |
 | `server/internal/armory` | 3 | 2 | 38 |
 | `server/internal/artifact` | 1 | 1 | 5 |
 | `server/internal/attack` | 1 | 1 | 2 |
 | `server/internal/audit` | 1 | 1 | 19 |
 | `server/internal/baseline` | 1 | 1 | 21 |
 | `server/internal/canary` | 1 | 1 | 17 |
-| `server/internal/casefile` | 1 | 1 | 7 |
+| `server/internal/casefile` | 1 | 2 | 9 |
 | `server/internal/coff` | 1 | 1 | 24 |
 | `server/internal/config` | 1 | 1 | 2 |
 | `server/internal/crypt` | 1 | 1 | 7 |
@@ -194,9 +194,9 @@ A package is not a command: its evidence is its own test tree. A package with no
 | `server/internal/dnstun` | 1 | 1 | 34 |
 | `server/internal/dossier` | 1 | 0 | 0 |
 | `server/internal/health` | 1 | 1 | 8 |
-| `server/internal/hook` | 1 | 1 | 4 |
+| `server/internal/hook` | 1 | 2 | 6 |
 | `server/internal/hub` | 5 | 1 | 4 |
-| `server/internal/hunt` | 1 | 1 | 8 |
+| `server/internal/hunt` | 1 | 2 | 10 |
 | `server/internal/keyring` | 1 | 1 | 7 |
 | `server/internal/link` | 19 | 13 | 37 |
 | `server/internal/mtls` | 1 | 1 | 7 |
@@ -208,7 +208,7 @@ A package is not a command: its evidence is its own test tree. A package with no
 | `server/internal/rhythm` | 1 | 1 | 3 |
 | `server/internal/search` | 1 | 1 | 4 |
 | `server/internal/session` | 1 | 1 | 7 |
-| `server/internal/silence` | 1 | 1 | 4 |
+| `server/internal/silence` | 1 | 2 | 6 |
 | `server/internal/stager` | 1 | 1 | 18 |
 | `server/internal/store` | 2 | 3 | 21 |
 | `server/internal/tagrule` | 1 | 1 | 18 |
@@ -222,7 +222,7 @@ A package is not a command: its evidence is its own test tree. A package with no
 | `implant/go/internal/upk` | 1 | 1 | 6 |
 | `implant/go/internal/wire` | 1 | 1 | 1 |
 
-44 packages, 489 test functions, 3 without one.
+44 packages, 499 test functions, 3 without one.
 
 Without a test: `server/cmd/umbra-server`, `server/internal/dossier`, `implant/go/cmd/umbra-beacon`.
 
@@ -234,7 +234,7 @@ Without a test: `server/cmd/umbra-server`, `server/internal/dossier`, `implant/g
 | The Rust beacon | `implant/rust` | 212 | `cargo test --all-targets` |
 | The Android beacon | `implant/android` | 15 | `gradlew testDebugUnitTest (JVM unit tests) + assembleDebug` |
 | The Go beacon | `implant/go` | 41 | `go test ./... -race` |
-| The Go server | `server` | 448 | `go test ./... -race` |
+| The Go server | `server` | 458 | `go test ./... -race` |
 
 A test *function* is not a test *case*: pytest counts each parametrised case of a function separately, so the number of cases the suite reports is larger than the number of functions here.
 

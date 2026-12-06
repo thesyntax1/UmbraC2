@@ -59,6 +59,8 @@ var (
 	ErrDuplicate  = errors.New("case: the case already exists")
 	ErrClosed     = errors.New("case: the case is closed")
 	ErrNoTitle    = errors.New("case: a case needs a title")
+	// ErrNewerFile says the file was written by a newer build.
+	ErrNewerFile = errors.New("casefile: the ledger was written by a newer build")
 )
 
 // Artefact is one piece of evidence.
@@ -215,9 +217,13 @@ type File struct {
 
 // Registry holds the cases of one deployment.
 type Registry struct {
-	mu     sync.RWMutex
-	byID   map[string]*Case
-	seq    int
+	mu   sync.RWMutex
+	byID map[string]*Case
+	seq  int
+	// sealed says the file on the disk was written by a newer build: the
+	// entries this build does not understand are not in memory, so a save
+	// would delete them from the disk.
+	sealed bool
 	path   string
 	loaded bool
 }
@@ -242,6 +248,9 @@ func (r *Registry) Path() string {
 }
 
 // registryFile is what the registry looks like on the disk.
+// FileVersion is the shape of the ledger on the disk.
+const FileVersion = 1
+
 type registryFile struct {
 	Version int       `json:"version"`
 	Seq     int       `json:"seq"`
@@ -271,8 +280,16 @@ func (r *Registry) Load() error {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return fmt.Errorf("case: parse %s: %w", path, err)
 	}
+	if file.Version > FileVersion {
+		r.mu.Lock()
+		r.sealed = true
+		r.mu.Unlock()
+		return fmt.Errorf("casefile: %s: %w (version %d, this build reads %d)",
+			path, ErrNewerFile, file.Version, FileVersion)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.seq = file.Seq // a floor; the ids below raise it
 	r.byID = make(map[string]*Case, len(file.Cases))
 	for _, c := range file.Cases {
 		if c == nil || c.ID == "" {
@@ -280,9 +297,32 @@ func (r *Registry) Load() error {
 		}
 		r.byID[c.ID] = c
 	}
-	r.seq = file.Seq
+	// The ids raise the floor: a file whose seq is behind its entries
+	// would otherwise hand the next entry an id that is already here.
+	for id := range r.byID {
+		if n, ok := idNumber(id); ok && n > r.seq {
+			r.seq = n
+		}
+	}
 	r.loaded = true
 	return nil
+}
+
+// idNumber reads the number out of an id like "n-0007" and says nothing about
+// an id this build did not write: such an entry is still an entry, it just does
+// not raise the counter.
+func idNumber(id string) (int, bool) {
+	if len(id) < 3 || id[1] != '-' {
+		return 0, false
+	}
+	n := 0
+	for _, ch := range id[2:] {
+		if ch < '0' || ch > '9' {
+			return 0, false
+		}
+		n = n*10 + int(ch-'0')
+	}
+	return n, true
 }
 
 // Save writes the registry to the disk.
@@ -291,6 +331,7 @@ func (r *Registry) Load() error {
 // crash never leaves half a case file behind.
 func (r *Registry) Save() error {
 	r.mu.RLock()
+	sealed := r.sealed
 	path := r.path
 	list := make([]*Case, 0, len(r.byID))
 	for _, c := range r.byID {
@@ -301,9 +342,12 @@ func (r *Registry) Save() error {
 	if path == "" {
 		return nil
 	}
+	if sealed {
+		return fmt.Errorf("casefile: %s: %w", path, ErrNewerFile)
+	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	raw, err := json.MarshalIndent(registryFile{
-		Version: 1,
+		Version: FileVersion,
 		Seq:     seq,
 		SavedAt: time.Now().UTC(),
 		Cases:   list,

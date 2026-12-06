@@ -78,6 +78,8 @@ var (
 	ErrNoKind = errors.New("approval: a request needs the kind of the operation")
 	// ErrNoOperator is the answer when nobody is named.
 	ErrNoOperator = errors.New("approval: a request needs the name of the operator")
+	// ErrNewerFile says the file was written by a newer build.
+	ErrNewerFile = errors.New("approval: the ledger was written by a newer build")
 )
 
 // Request is one operation that waits for a second pair of eyes.
@@ -131,6 +133,10 @@ type Queue struct {
 	mu   sync.RWMutex
 	byID map[string]Request
 	seq  int
+	// sealed says the file on the disk was written by a newer build: the
+	// entries this build does not understand are not in memory, so a save
+	// would delete them from the disk.
+	sealed bool
 	// path is where the queue is kept between two runs of the server.
 	// The queue is shared by the team: the request of one operator is
 	// the request of the others.
@@ -200,8 +206,16 @@ func (q *Queue) Load() error {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return fmt.Errorf("approval: parse %s: %w", path, err)
 	}
+	if file.Version > FileVersion {
+		q.mu.Lock()
+		q.sealed = true
+		q.mu.Unlock()
+		return fmt.Errorf("approval: %s: %w (version %d, this build reads %d)",
+			path, ErrNewerFile, file.Version, FileVersion)
+	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	q.seq = file.Seq // a floor; the ids below raise it
 	q.byID = make(map[string]Request, len(file.Requests))
 	for _, req := range file.Requests {
 		if req.ID == "" {
@@ -209,11 +223,37 @@ func (q *Queue) Load() error {
 		}
 		q.byID[req.ID] = req
 	}
-	q.seq = file.Seq
+	// The ids raise the floor: a file whose seq is behind its entries
+	// would otherwise hand the next entry an id that is already here.
+	for id := range q.byID {
+		if n, ok := idNumber(id); ok && n > q.seq {
+			q.seq = n
+		}
+	}
 	return nil
 }
 
+// idNumber reads the number out of an id like "n-0007" and says nothing about
+// an id this build did not write: such an entry is still an entry, it just does
+// not raise the counter.
+func idNumber(id string) (int, bool) {
+	if len(id) < 3 || id[1] != '-' {
+		return 0, false
+	}
+	n := 0
+	for _, ch := range id[2:] {
+		if ch < '0' || ch > '9' {
+			return 0, false
+		}
+		n = n*10 + int(ch-'0')
+	}
+	return n, true
+}
+
 // queueFile is what the queue looks like on the disk.
+// FileVersion is the shape of the ledger on the disk.
+const FileVersion = 1
+
 type queueFile struct {
 	Version  int       `json:"version"`
 	Seq      int       `json:"seq"`
@@ -227,6 +267,7 @@ type queueFile struct {
 // crash never leaves a queue that is half written.
 func (q *Queue) Save() error {
 	q.mu.RLock()
+	sealed := q.sealed
 	path := q.path
 	list := make([]Request, 0, len(q.byID))
 	for _, req := range q.byID {
@@ -236,6 +277,9 @@ func (q *Queue) Save() error {
 	q.mu.RUnlock()
 	if path == "" {
 		return nil
+	}
+	if sealed {
+		return fmt.Errorf("approval: %s: %w", path, ErrNewerFile)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	raw, err := json.MarshalIndent(queueFile{

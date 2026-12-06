@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -85,6 +86,8 @@ var (
 	ErrDuplicate       = errors.New("hunt: the indicator is already in the catalogue")
 	ErrUnknownKind     = errors.New("hunt: unknown kind of indicator")
 	ErrNoValue         = errors.New("hunt: an indicator needs a value")
+	// ErrNewerFile says the file was written by a newer build.
+	ErrNewerFile = errors.New("hunt: the ledger was written by a newer build")
 )
 
 // Indicator is one thing the team looks for.
@@ -120,9 +123,13 @@ func (i Indicator) Clone() Indicator { return i }
 
 // Catalogue holds the indicators of one team.
 type Catalogue struct {
-	mu     sync.RWMutex
-	byID   map[string]Indicator
-	seq    int
+	mu   sync.RWMutex
+	byID map[string]Indicator
+	seq  int
+	// sealed says the file on the disk was written by a newer build: the
+	// entries this build does not understand are not in memory, so a save
+	// would delete them from the disk.
+	sealed bool
 	path   string
 	loaded bool
 }
@@ -172,8 +179,16 @@ func (c *Catalogue) Load() error {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return fmt.Errorf("hunt: parse %s: %w", path, err)
 	}
+	if file.Version > FileVersion {
+		c.mu.Lock()
+		c.sealed = true
+		c.mu.Unlock()
+		return fmt.Errorf("hunt: %s: %w (version %d, this build reads %d)",
+			path, ErrNewerFile, file.Version, FileVersion)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.seq = file.Seq // a floor; the ids below raise it
 	c.byID = make(map[string]Indicator, len(file.Indicators))
 	for _, ind := range file.Indicators {
 		if ind.ID == "" {
@@ -181,15 +196,34 @@ func (c *Catalogue) Load() error {
 		}
 		c.byID[ind.ID] = ind
 	}
-	c.seq = file.Seq
+	// The ids raise the floor: a file whose seq is behind its entries
+	// would otherwise hand the next entry an id that is already here.
+	for id := range c.byID {
+		if n, ok := idNumber(id); ok && n > c.seq {
+			c.seq = n
+		}
+	}
 	c.loaded = true
 	return nil
+}
+
+// idNumber reads the number out of an id like "i-3f7a", whose tail is written
+// in hexadecimal, and says nothing about an id this build did not write.
+func idNumber(id string) (int, bool) {
+	if len(id) < 3 || id[1] != '-' {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(id[2:], 16, 32)
+	return int(n), err == nil
 }
 
 // catalogueFile is what the catalogue looks like on the disk.
 //
 // The version guards against a downgrade: a file written by a newer
 // build may hold fields this one would silently drop.
+// FileVersion is the shape of the ledger on the disk.
+const FileVersion = 1
+
 type catalogueFile struct {
 	Version    int         `json:"version"`
 	Seq        int         `json:"seq"`
@@ -203,6 +237,7 @@ type catalogueFile struct {
 // crash never leaves a catalogue that is half written.
 func (c *Catalogue) Save() error {
 	c.mu.RLock()
+	sealed := c.sealed
 	path := c.path
 	list := make([]Indicator, 0, len(c.byID))
 	for _, ind := range c.byID {
@@ -212,6 +247,9 @@ func (c *Catalogue) Save() error {
 	c.mu.RUnlock()
 	if path == "" {
 		return nil
+	}
+	if sealed {
+		return fmt.Errorf("hunt: %s: %w", path, ErrNewerFile)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	raw, err := json.MarshalIndent(catalogueFile{

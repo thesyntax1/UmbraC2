@@ -58,6 +58,8 @@ var (
 	// already: one promise per host, so nobody wonders which of the
 	// two is the real one.
 	ErrTwiceWatched = errors.New("silence: the silence of this host is watched already")
+	// ErrNewerFile says the file was written by a newer build.
+	ErrNewerFile = errors.New("silence: the ledger was written by a newer build")
 )
 
 // Watch is one promise to worry: the host, the pause that is news,
@@ -89,7 +91,11 @@ type Registry struct {
 	mu   sync.Mutex
 	byID map[string]Watch
 	seq  int
-	path string
+	// sealed says the file on the disk was written by a newer build: the
+	// entries this build does not understand are not in memory, so a save
+	// would delete them from the disk.
+	sealed bool
+	path   string
 }
 
 // New creates an empty registry.
@@ -112,6 +118,9 @@ func (r *Registry) Path() string {
 }
 
 // ledgerFile is what the registry looks like on the disk.
+// FileVersion is the shape of the ledger on the disk.
+const FileVersion = 1
+
 type ledgerFile struct {
 	Version int       `json:"version"`
 	Seq     int       `json:"seq"`
@@ -138,8 +147,16 @@ func (r *Registry) Load() error {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return fmt.Errorf("silence: parse %s: %w", path, err)
 	}
+	if file.Version > FileVersion {
+		r.mu.Lock()
+		r.sealed = true
+		r.mu.Unlock()
+		return fmt.Errorf("silence: %s: %w (version %d, this build reads %d)",
+			path, ErrNewerFile, file.Version, FileVersion)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.seq = file.Seq // a floor; the ids below raise it
 	r.byID = make(map[string]Watch, len(file.Watches))
 	for _, w := range file.Watches {
 		if w.ID == "" {
@@ -147,14 +164,38 @@ func (r *Registry) Load() error {
 		}
 		r.byID[w.ID] = w.Clone()
 	}
-	r.seq = file.Seq
+	// The ids raise the floor: a file whose seq is behind its entries
+	// would otherwise hand the next entry an id that is already here.
+	for id := range r.byID {
+		if n, ok := idNumber(id); ok && n > r.seq {
+			r.seq = n
+		}
+	}
 	return nil
+}
+
+// idNumber reads the number out of an id like "n-0007" and says nothing about
+// an id this build did not write: such an entry is still an entry, it just does
+// not raise the counter.
+func idNumber(id string) (int, bool) {
+	if len(id) < 3 || id[1] != '-' {
+		return 0, false
+	}
+	n := 0
+	for _, ch := range id[2:] {
+		if ch < '0' || ch > '9' {
+			return 0, false
+		}
+		n = n*10 + int(ch-'0')
+	}
+	return n, true
 }
 
 // Save writes the ledger to the disk, atomically and for the server
 // alone.
 func (r *Registry) Save() error {
 	r.mu.Lock()
+	sealed := r.sealed
 	path := r.path
 	watches := make([]Watch, 0, len(r.byID))
 	for _, w := range r.byID {
@@ -165,9 +206,12 @@ func (r *Registry) Save() error {
 	if path == "" {
 		return nil
 	}
+	if sealed {
+		return fmt.Errorf("silence: %s: %w", path, ErrNewerFile)
+	}
 	sort.Slice(watches, func(i, j int) bool { return watches[i].ID < watches[j].ID })
 	raw, err := json.MarshalIndent(ledgerFile{
-		Version: 1,
+		Version: FileVersion,
 		Seq:     seq,
 		SavedAt: time.Now().UTC(),
 		Watches: watches,

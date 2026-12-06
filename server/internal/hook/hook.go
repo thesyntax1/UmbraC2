@@ -76,6 +76,8 @@ var (
 	ErrTooMany = errors.New("hook: the team writes down too many wires")
 	// ErrNoSuchHook says that the wire is not in the ledger.
 	ErrNoSuchHook = errors.New("hook: no such wire")
+	// ErrNewerFile says the file was written by a newer build.
+	ErrNewerFile = errors.New("hook: the ledger was written by a newer build")
 )
 
 // Hook is one wire: the address the server posts to, the kinds of the
@@ -148,9 +150,13 @@ type envelope struct {
 
 // Registry holds the wires of the team and the book of the deliveries.
 type Registry struct {
-	mu         sync.Mutex
-	byID       map[string]Hook
-	seq        int
+	mu   sync.Mutex
+	byID map[string]Hook
+	seq  int
+	// sealed says the file on the disk was written by a newer build: the
+	// entries this build does not understand are not in memory, so a save
+	// would delete them from the disk.
+	sealed     bool
 	path       string
 	deliveries []Delivery
 	sem        chan struct{}
@@ -188,6 +194,9 @@ func (r *Registry) Path() string {
 }
 
 // ledgerFile is what the registry looks like on the disk.
+// FileVersion is the shape of the ledger on the disk.
+const FileVersion = 1
+
 type ledgerFile struct {
 	Version int       `json:"version"`
 	Seq     int       `json:"seq"`
@@ -218,8 +227,16 @@ func (r *Registry) Load() error {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return fmt.Errorf("hook: parse %s: %w", path, err)
 	}
+	if file.Version > FileVersion {
+		r.mu.Lock()
+		r.sealed = true
+		r.mu.Unlock()
+		return fmt.Errorf("hook: %s: %w (version %d, this build reads %d)",
+			path, ErrNewerFile, file.Version, FileVersion)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.seq = file.Seq // a floor; the ids below raise it
 	r.byID = make(map[string]Hook, len(file.Hooks))
 	for _, h := range file.Hooks {
 		if h.ID == "" {
@@ -227,8 +244,31 @@ func (r *Registry) Load() error {
 		}
 		r.byID[h.ID] = h.Clone()
 	}
-	r.seq = file.Seq
+	// The ids raise the floor: a file whose seq is behind its entries
+	// would otherwise hand the next entry an id that is already here.
+	for id := range r.byID {
+		if n, ok := idNumber(id); ok && n > r.seq {
+			r.seq = n
+		}
+	}
 	return nil
+}
+
+// idNumber reads the number out of an id like "n-0007" and says nothing about
+// an id this build did not write: such an entry is still an entry, it just does
+// not raise the counter.
+func idNumber(id string) (int, bool) {
+	if len(id) < 3 || id[1] != '-' {
+		return 0, false
+	}
+	n := 0
+	for _, ch := range id[2:] {
+		if ch < '0' || ch > '9' {
+			return 0, false
+		}
+		n = n*10 + int(ch-'0')
+	}
+	return n, true
 }
 
 // Save writes the ledger to the disk.
@@ -237,6 +277,7 @@ func (r *Registry) Load() error {
 // atomic and belongs to the server alone.
 func (r *Registry) Save() error {
 	r.mu.Lock()
+	sealed := r.sealed
 	path := r.path
 	hooks := make([]Hook, 0, len(r.byID))
 	for _, h := range r.byID {
@@ -247,9 +288,12 @@ func (r *Registry) Save() error {
 	if path == "" {
 		return nil
 	}
+	if sealed {
+		return fmt.Errorf("hook: %s: %w", path, ErrNewerFile)
+	}
 	sort.Slice(hooks, func(i, j int) bool { return hooks[i].ID < hooks[j].ID })
 	raw, err := json.MarshalIndent(ledgerFile{
-		Version: 1,
+		Version: FileVersion,
 		Seq:     seq,
 		SavedAt: time.Now().UTC(),
 		Hooks:   hooks,
