@@ -229,6 +229,24 @@ not.
   statements and four mutations -- an unchecked offset, a recovered blob, a
   name check dropped from `Begin`, a `Put` that forgets its creation -- are
   each caught;
+- **the command line had no test of its own**: `-version`, `-gen-psk`,
+  `-gen-token`, `-gen-config`, `-gen-spki` and the overrides of the listeners
+  are the first thing an operator runs, and none of them was asked a question.
+  They are pinned now: the version names the protocol as well as the server; a
+  generated key is 32 bytes of hex and two calls are two keys; the
+  configuration `-gen-config` prints is a file `config.Load` accepts; a file
+  that is missing, is not JSON or does not validate is an error and not a
+  panic; `-gen-spki` prints the hex SHA-256 of the SubjectPublicKeyInfo, it is
+  the value the validator of the configuration accepts, and a path that is not
+  a certificate is refused instead of printing a fingerprint of nothing; the
+  overrides win over the file and an empty flag leaves the file alone; and the
+  artifact store is opened where the state file says, sealed when the
+  configuration has a key.  `run` is `runWith(fs, out)` so that a test can give
+  it its own flags and a buffer -- the process flags parse once, and half of
+  these flags are answered by what they print.  The package goes from 28% to
+  35% of statements and three mutations -- a key of sixteen bytes, a version
+  without the protocol, an empty flag that clears the log level -- are each
+  caught;
 - **a burned host and a quiet window** are the two refusals in front of every
   task, and neither had a test: the gate that stops work for an agent the
   operator burned, and the one that stops it during a maintenance window.  Both
