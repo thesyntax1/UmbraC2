@@ -177,7 +177,7 @@ A package is not a command: its evidence is its own test tree. A package with no
 
 | Package | Go files | Test files | Test functions |
 |---|---|---|---|
-| `server/cmd/umbra-server` | 1 | 0 | 0 |
+| `server/cmd/umbra-server` | 1 | 1 | 12 |
 | `server/internal/alias` | 1 | 1 | 16 |
 | `server/internal/approval` | 1 | 2 | 9 |
 | `server/internal/armory` | 3 | 2 | 38 |
@@ -222,9 +222,7 @@ A package is not a command: its evidence is its own test tree. A package with no
 | `implant/go/internal/upk` | 1 | 1 | 6 |
 | `implant/go/internal/wire` | 1 | 1 | 1 |
 
-44 packages, 543 test functions, 1 without one.
-
-Without a test: `server/cmd/umbra-server`.
+44 packages, 555 test functions, and none of them without one.
 
 ## The components in the other languages
 
@@ -234,7 +232,7 @@ Without a test: `server/cmd/umbra-server`.
 | The Rust beacon | `implant/rust` | 212 | `cargo test --all-targets` |
 | The Android beacon | `implant/android` | 15 | `gradlew testDebugUnitTest (JVM unit tests) + assembleDebug` |
 | The Go beacon | `implant/go` | 66 | `go test ./... -race` |
-| The Go server | `server` | 477 | `go test ./... -race` |
+| The Go server | `server` | 489 | `go test ./... -race` |
 
 A test *function* is not a test *case*: pytest counts each parametrised case of a function separately, so the number of cases the suite reports is larger than the number of functions here.
 

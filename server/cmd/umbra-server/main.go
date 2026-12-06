@@ -573,12 +573,15 @@ func run() error {
 	return nil
 }
 
-// firstOperatorToken returns the token of the first operator.
+// firstOperator returns the name of the operator the dashboard belongs to: the
+// first one by name that has a token.
 //
-// The dashboard uses one token: the one of the first operator in the
-// keyring.  A deployment that wants a token of its own can give the
-// dashboard the token of a dedicated operator identity.
-func firstOperatorToken(cfg *config.Config) string {
+// It is a name and not a token because the dashboard needs two things from one
+// operator -- the token it accepts and the role it runs with -- and reading them
+// from two walks of a map is how a dashboard comes to accept alice's token and
+// run with bob's role.  The walk is over sorted names, so two starts of the same
+// server pick the same operator.
+func firstOperator(cfg *config.Config) string {
 	names := make([]string, 0, len(cfg.Keyring.Operators))
 	for name := range cfg.Keyring.Operators {
 		names = append(names, name)
@@ -586,10 +589,23 @@ func firstOperatorToken(cfg *config.Config) string {
 	sort.Strings(names)
 	for _, name := range names {
 		if len(cfg.Keyring.Operators[name]) > 0 {
-			return string(cfg.Keyring.Operators[name])
+			return name
 		}
 	}
 	return ""
+}
+
+// firstOperatorToken returns the token of the first operator.
+//
+// The dashboard uses one token: the one of the first operator in the
+// keyring.  A deployment that wants a token of its own can give the
+// dashboard the token of a dedicated operator identity.
+func firstOperatorToken(cfg *config.Config) string {
+	name := firstOperator(cfg)
+	if name == "" {
+		return ""
+	}
+	return string(cfg.Keyring.Operators[name])
 }
 
 // operatorKeys returns every operator token as a tunnel credential.
@@ -606,15 +622,17 @@ func operatorKeys(cfg *config.Config) [][]byte {
 // dashboardRole is the role the dashboard runs the operator commands with.
 //
 // The dashboard uses the token of the first operator, so it runs with the
-// role of that operator: a viewer token on the dashboard is a viewer
-// everywhere, and the role table is checked by the server.
+// role of *that* operator: a viewer token on the dashboard is a viewer
+// everywhere, and the role table is checked by the server.  The name comes from
+// the same function as the token; while this walked the map on its own, a
+// deployment with a viewer `alice` and an admin `bob` gave the dashboard
+// alice's token with bob's role, and the dashboard could do what alice cannot.
 func dashboardRole(cfg *config.Config) string {
-	for name := range cfg.Keyring.Operators {
-		if len(cfg.Keyring.Operators[name]) > 0 {
-			return cfg.Keyring.Role(name)
-		}
+	name := firstOperator(cfg)
+	if name == "" {
+		return rbac.Viewer
 	}
-	return rbac.Viewer
+	return cfg.Keyring.Role(name)
 }
 
 // openArtifactStore opens the artifact store, sealed when the

@@ -120,7 +120,12 @@ not.
 - **the beacon's key** was read from the file when `-psk` and `-psk-file` were
   both set, and nothing was said: a host whose unit file still carried the old
   key dialled with it, was refused, and never checked in.  The two shapes are
-  one key when they agree and an error naming both flags when they do not.
+  one key when they agree and an error naming both flags when they do not;
+- **the dashboard's role** was read from a different operator than its token:
+  the token was the first operator by name and the role whichever the map
+  handed over first, so a viewer `alice` beside an admin `bob` gave the
+  dashboard alice's token with bob's authority.  Both come from one function
+  now, and an operator with no token is skipped by both.
 
 ### Security
 
