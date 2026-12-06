@@ -316,6 +316,25 @@ not.
   file do I hand over".  The package goes from 69% to 84% of statements and
   four mutations -- a duplicated number, an unchecked link, a missing
   separator, a `Touch` that writes nothing -- are each caught;
+- **the end of an engagement had no test**: `Wipe` is the one call that
+  destroys the record of every machine that was touched -- the agents, the
+  tasks, the schedules and the vault -- and nothing asked it a question.
+  Pinned now: the four are gone and the three numbers it returns are what it
+  really removed; a second wipe is three zeroes and not an error; the store is
+  usable afterwards and the next task gets an id that the wiped file cannot
+  still hold; and the wipe is on the disk, so a restart does not bring the
+  engagement back.  The five counters every panel is built out of are pinned
+  too, including the boundary that a cancelled task is neither pending nor
+  done and that an empty store answers five zeroes of the type the console
+  reads.  `MarkOffline` has its own test, because the difference it makes is
+  the one that keeps a sleeping fleet out of the alerting: a host that just
+  checked in is not offline, an unknown host is not marked, and the state the
+  store set itself is the one it honours.  One thing the tests found and did
+  not change: `UpsertAgent` overwrites the `State` of an agent it has never
+  seen with "online", so a report cannot take a host out of the inventory by
+  asking -- the rule is pinned as it is.  The package goes from 62% to 66% of
+  statements, with `Wipe`, `Stats` and `MarkOffline` at 100%, and four
+  mutations are caught;
 - **a burned host and a quiet window** are the two refusals in front of every
   task, and neither had a test: the gate that stops work for an agent the
   operator burned, and the one that stops it during a maintenance window.  Both
