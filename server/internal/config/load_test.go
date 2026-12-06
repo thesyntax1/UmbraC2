@@ -439,3 +439,32 @@ func TestTwoScopesAreNotTwoOperators(t *testing.T) {
 		t.Fatalf("the token is %q, so the scopes ate it", cfg.Keyring.Operators["alice"])
 	}
 }
+
+// TestTheRefusalOfAnEntryKeepsItsFirstTwoShapes proves the wording of the one
+// message a deployment is likely to grep.
+//
+// The four shapes were named in the message when there were two of them, and
+// a script -- this repository's own end-to-end suite is one -- looks for the
+// first half of that sentence to tell "the entry has the wrong shape" from
+// "the token is short".
+func TestTheRefusalOfAnEntryKeepsItsFirstTwoShapes(t *testing.T) {
+	anEnvironment(t, map[string]string{
+		"UMBRA_AGENT_PSK":       aFleetKey,
+		"UMBRA_OPERATOR_TOKENS": "alice=not-a-keyring-line",
+	})
+	_, err := Load("")
+	if err == nil {
+		t.Fatal("an entry that is not a keyring line was accepted")
+	}
+	for _, want := range []string{
+		"name:token or name:role:token",
+		"name:role:scopes:token",
+		"name:role:scopes:expiry:token",
+		"joined by '+'",
+		"alice=not-a-keyring-line",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("the refusal does not say %q: %v", want, err)
+		}
+	}
+}

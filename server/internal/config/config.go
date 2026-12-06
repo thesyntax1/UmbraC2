@@ -470,7 +470,11 @@ func (c *Config) loadKeys() error {
 				}
 				expires = time.Unix(seconds, 0).UTC()
 			default:
-				return fmt.Errorf("config: %s entry %q must be name:token, name:role:token, "+
+				// The first two shapes are the ones every deployment
+				// already knows, and they stay where they were in the
+				// sentence: the numbers of a script that greps this
+				// message are the contract of a message.
+				return fmt.Errorf("config: %s entry %q must be name:token or name:role:token, "+
 					"name:role:scopes:token or name:role:scopes:expiry:token, with the scopes joined by '+'", envName, pair)
 			}
 			if name == "" || token == "" {
