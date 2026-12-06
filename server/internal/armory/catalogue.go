@@ -378,15 +378,22 @@ func entryKey(m Manifest) string {
 // The comparison is numeric per part, so "1.10.0" is newer than "1.9.0".
 // A part that is not a number compares as text, which keeps a pre-release
 // tag ("1.0.0-rc1") below the release it belongs to.
+//
+// A part that neither side wrote is zero, so "1.0" and "1.0.0" are the same
+// version.  Reading them as different is what this function used to do: the
+// missing part was the empty string, the empty string is not a number, and the
+// text branch said "" is smaller than "0" -- so a catalogue that held "1.0"
+// and a lookup that asked for "1.0.0" were two different modules, and the
+// operator holding both in their head was holding a contradiction.
 func compareVersions(a, b string) int {
 	left := strings.Split(strings.TrimSpace(a), ".")
 	right := strings.Split(strings.TrimSpace(b), ".")
 	for i := 0; i < len(left) || i < len(right); i++ {
-		var l, r string
-		if i < len(left) {
+		l, r := "0", "0"
+		if i < len(left) && left[i] != "" {
 			l = left[i]
 		}
-		if i < len(right) {
+		if i < len(right) && right[i] != "" {
 			r = right[i]
 		}
 		ln, lerr := strconv.Atoi(l)
