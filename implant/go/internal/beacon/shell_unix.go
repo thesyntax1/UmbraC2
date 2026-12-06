@@ -4,7 +4,9 @@ package beacon
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
+	"strings"
 )
 
 // The shell of the host the implant runs on.
@@ -27,3 +29,14 @@ func shellCommand(ctx context.Context, line string) *exec.Cmd {
 
 // shellName is how the platform is described in a report.
 const shellName = "/bin/sh"
+
+// deletionLine is the line that removes a path after this process ends.
+//
+// The quoting is the POSIX one: a single quote inside a single-quoted string
+// is written by closing the string, escaping a quote and opening it again.  A
+// path with a quote in it is a path a shell would otherwise read as the end of
+// the string and the start of a command.
+func deletionLine(path string) string {
+	quoted := "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
+	return fmt.Sprintf("(sleep 2; rm -f %s) >/dev/null 2>&1 &", quoted)
+}

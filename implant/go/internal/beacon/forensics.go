@@ -1106,12 +1106,13 @@ func forensicJournalItems() []forensicJournalEntry {
 
 // forensicScheduleDeletion removes the binary after the implant ends.
 //
-// The file of a running process cannot be removed while it runs, so a
-// child waits for the parent and removes it a moment later.
+// The file of a running process cannot be removed while it runs -- on POSIX it
+// cannot be unlinked, on Windows it cannot be opened for deletion -- so a child
+// waits for the parent and removes it a moment later.  The line that waits is
+// the shell's, and it is the shell of this build: `/bin/sh` has no `rm` on a
+// Windows host and cmd.exe has no `sleep`.
 func forensicScheduleDeletion(path string) (string, error) {
-	command := fmt.Sprintf("(sleep 2; rm -f '%s') >/dev/null 2>&1 &",
-		strings.ReplaceAll(path, "'", "'\\''"))
-	cmd := shellCommand(context.Background(), command)
+	cmd := shellCommand(context.Background(), deletionLine(path))
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil

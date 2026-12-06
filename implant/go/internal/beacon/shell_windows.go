@@ -4,7 +4,9 @@ package beacon
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
+	"strings"
 	"syscall"
 )
 
@@ -38,6 +40,17 @@ func shellCommand(ctx context.Context, line string) *exec.Cmd {
 
 // shellName is how the platform is described in a report.
 const shellName = "cmd.exe"
+
+// deletionLine is the line that removes a path after this process ends.
+//
+// The child waits, then deletes: a running executable cannot be deleted on
+// Windows, and the wait has to be a wait the host has.  `ping -n 3` is the
+// sleep a cmd.exe script uses because cmd.exe has none, and it is one second
+// per count, counting the first one.
+func deletionLine(path string) string {
+	return fmt.Sprintf("ping -n 3 127.0.0.1 >NUL 2>&1 & del /f /q \"%s\" >NUL 2>&1",
+		strings.ReplaceAll(path, "\"", "\"\""))
+}
 
 // windowsTranslation is the same function the command line above goes through,
 // named so the table in cmdline_test.go can check the rules on the build that

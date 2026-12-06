@@ -16,8 +16,11 @@ package beacon
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestTheTableOfTheTranslation pins the rules.
@@ -60,5 +63,36 @@ func TestTheShellOfThisBuild(t *testing.T) {
 	}
 	if strings.TrimSpace(out) != "umbra-posix-shell" {
 		t.Fatalf("the shell printed %q", out)
+	}
+}
+
+// TestTheDeletionLineOfThisBuild removes a real file.
+//
+// The line `wipe.self` leaves behind is the last thing the implant does on the
+// host, and it is a line of shell: if it is wrong, the binary stays where it is
+// and the engagement leaves its own footprint behind.  The path is quoted for
+// the shell of this build, so a path with a space, a quote or a semicolon in it
+// is still one path.
+func TestTheDeletionLineOfThisBuild(t *testing.T) {
+	dir := t.TempDir()
+	// A path that would be a command in an unquoted line.
+	path := filepath.Join(dir, "a file;touch owned")
+	if err := os.WriteFile(path, []byte("the binary"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := deletionLine(path)
+	// The line waits two seconds before it removes, so the test does too.
+	if err := shellCommand(context.Background(), line).Start(); err != nil {
+		t.Fatalf("the deletion line did not start: %v", err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Fatalf("the file survived the deletion line: %q", line)
 	}
 }
