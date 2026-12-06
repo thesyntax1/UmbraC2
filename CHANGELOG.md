@@ -200,13 +200,14 @@ not.
   flagged instead of mangled, and a cadence outside 1..86400 or 0..90 is
   refused.  The dead letter queue is reached the only way the server reaches
   it -- a delivered task the beacon never answered, swept after its bound --
-  and what is parked keeps its kind, its attempts and the reason.  One thing
-  the test found and did not change: `store.DeadLetter` refuses a task in the
-  `done` state, so the `max_attempts` branch of `CompleteTask` never fires
-  for a failed result; the policy is enforced by the sweep and by
-  `task.retry`, which makes a new task, and a task that fails in the beacon's
-  own retry loop is not parked by the queue.  The package goes from 13% to
-  34% of statements and the four rules above are each caught by a mutation;
+  and what is parked keeps its kind, its attempts and the reason.  The
+  branch of `CompleteTask` that parks a failure as it arrives has its own
+  test too, and its own policy: it fires when the answer that failed arrives
+  after the task has been delivered as many times as `max_attempts` allows,
+  which with the default of three never happens and with a policy of one is
+  every failure -- and that is the policy a deployment that says "no task of
+  mine runs twice" sets.  The package goes from 13% to 34% of statements and
+  the four gates above are each caught by a mutation;
 - **a burned host and a quiet window** are the two refusals in front of every
   task, and neither had a test: the gate that stops work for an agent the
   operator burned, and the one that stops it during a maintenance window.  Both

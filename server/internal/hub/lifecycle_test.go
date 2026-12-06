@@ -614,3 +614,52 @@ func TestACadenceOutOfRangeIsRefused(t *testing.T) {
 		t.Fatal("a cadence for an unknown host was accepted")
 	}
 }
+
+// TestAFailureThatHasSpentItsAttemptsIsParkedAtOnce proves the branch of
+// CompleteTask that parks the task as the answer arrives.
+//
+// It fires only when the answer that failed arrives after the task has been
+// delivered as many times as the policy allows: with the default of three
+// that never happens for a task that is delivered once, and with a policy of
+// one it happens at once.  A deployment that says "no task of mine runs
+// twice" sets exactly that, and the task then has to stop where it failed
+// instead of sitting in the list as a failure somebody has to notice.
+func TestAFailureThatHasSpentItsAttemptsIsParkedAtOnce(t *testing.T) {
+	h := newHub(t)
+	aWorkingAgent(t, h)
+	policy := h.QueuePolicy()
+	policy.MaxAttempts = 1
+	h.SetQueuePolicy(policy)
+
+	task, err := h.SubmitTask("a-1", "shell", nil)
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if got := h.NextTasks("a-1", 1); len(got) != 1 {
+		t.Fatal("the task was not delivered")
+	}
+	h.CompleteTask("a-1", task.ID, 1, nil, "the command failed", nil)
+	parked := queuedTask(t, h, task.ID)
+	if parked.State != store.TaskDead {
+		t.Fatalf("a failure that spent its one attempt is in the state %q, want the dead letter queue",
+			parked.State)
+	}
+	if !strings.Contains(parked.Err, "failed") {
+		t.Fatalf("the parked task carries the reason %q, want the failure of the task", parked.Err)
+	}
+	// The same answer under the default policy is a failure and not a
+	// park: one bad answer is not a task that keeps failing.
+	h2 := newHub(t)
+	aWorkingAgent(t, h2)
+	second, err := h2.SubmitTask("a-1", "shell", nil)
+	if err != nil {
+		t.Fatalf("submit the second task: %v", err)
+	}
+	if got := h2.NextTasks("a-1", 1); len(got) != 1 {
+		t.Fatal("the second task was not delivered")
+	}
+	h2.CompleteTask("a-1", second.ID, 1, nil, "the command failed", nil)
+	if failed := queuedTask(t, h2, second.ID); failed.State != store.TaskFailed {
+		t.Fatalf("one failure under the default policy is in the state %q", failed.State)
+	}
+}
