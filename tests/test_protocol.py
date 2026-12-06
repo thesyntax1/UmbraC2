@@ -10733,6 +10733,42 @@ def test_the_file_of_a_host_is_one_page():
         assert ghost.get("gaps"), ghost
         assert any("never answered" in gap for gap in ghost["gaps"]), ghost
 
+        # A task that stopped is not a task that waits.  An operator who
+        # reads "waiting" plans for an answer that is never coming.
+        with server._lock:
+            server.tasks["t-3"] = {
+                "id": "t-3", "agent_id": "web-01", "kind": "forensics.wipe",
+                "state": "cancelled", "created": now - 20, "completed": now - 10,
+                "args": {}, "out": b"", "err": "the operator stopped it",
+            }
+            server.tasks["t-4"] = {
+                "id": "t-4", "agent_id": "web-01", "kind": "hunt.scan",
+                "state": "dead", "created": now - 15, "completed": now - 5,
+                "args": {}, "out": b"", "err": "three attempts failed",
+            }
+            server.baseline["b-0007"] = {
+                "id": "b-0007", "agent_id": "web-01", "path": "/etc/passwd",
+                "label": "the login file", "state": "changed", "sha256": "aa",
+                "size": 10, "seen": now - 30, "changed": now - 30, "changes": 2,
+                "last_note": "",
+            }
+        stopped = client.dossier_get("web-01")
+        assert stopped.get("tasks_stopped") == 2, stopped
+        assert stopped.get("tasks_pending") == 0, stopped
+        assert any("2 stopped" in line for line in stopped["summary"]), stopped
+        watched = stopped.get("watches") or []
+        assert len(watched) == 1 and watched[0]["path"] == "/etc/passwd", stopped
+
+        # The console prints them.  The wire carried the paths before and
+        # no page showed them, which is the same as not carrying them.
+        from umbra_cli import cli  # noqa: WPS433
+        out = io.StringIO()
+        cli.print_dossier(stopped, out)
+        page = out.getvalue()
+        assert "the watched paths:" in page, page
+        assert "b-0007" in page and "/etc/passwd" in page, page
+        assert "the login file" in page, page
+
         # The list of the files, the weakest host first.
         listed = client.dossier_list()
         assert listed["count"] == 2, listed

@@ -548,14 +548,7 @@ func (s *Server) Dossier(agentID string) (dossier.Dossier, bool) {
 	records := s.Hub.Store().FilteredTasksFor(agentID, "", "", "", 0)
 	tasks := make([]dossier.Task, 0, len(records))
 	for _, t := range records {
-		switch t.State {
-		case store.TaskDone:
-			work.done++
-		case store.TaskFailed:
-			work.failed++
-		case store.TaskQueued, store.TaskDelivered:
-			work.pending++
-		}
+		work.count(t.State)
 		tasks = append(tasks, dossier.Task{
 			ID:        t.ID,
 			Kind:      t.Kind,
@@ -676,14 +669,7 @@ func (s *Server) HealthFleet() health.Fleet {
 			c = &hostWork{}
 			work[t.AgentID] = c
 		}
-		switch t.State {
-		case store.TaskDone:
-			c.done++
-		case store.TaskFailed:
-			c.failed++
-		case store.TaskQueued, store.TaskDelivered:
-			c.pending++
-		}
+		c.count(t.State)
 	}
 	hosts := make([]health.Host, 0, len(agents))
 	for _, a := range agents {
@@ -694,10 +680,30 @@ func (s *Server) HealthFleet() health.Fleet {
 
 // hostWork counts the work of one host: what it did, what it failed
 // and what is still waiting for it.
+//
+// The counting is the dossier's: the page an operator reads and the
+// score that grades the host are two readings of one host, and a score
+// that counted a cancelled task as work still in flight would praise a
+// host for work nobody is waiting for.
 type hostWork struct {
 	done    int
 	failed  int
 	pending int
+}
+
+// count adds one task to the walk.
+func (w *hostWork) count(state string) {
+	switch dossier.Classify(state) {
+	case dossier.StateDone:
+		w.done++
+	case dossier.StateFailed:
+		w.failed++
+	case dossier.StateWaiting:
+		w.pending++
+	}
+	// A stopped task is counted by neither: it is work that ended
+	// without an answer, and neither the health of the host nor the
+	// wait of the operator has anything to say about it.
 }
 
 // healthHost maps the record of an agent onto what the scorer needs.

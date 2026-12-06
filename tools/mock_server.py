@@ -6159,7 +6159,8 @@ class MockServer:
                 tasks = [dict(t) for t in self.tasks.values()]
                 canaries = [dict(c) for c in self.canaries.values()]
                 approvals = [dict(r) for r in self.approvals.values()]
-            rows = _dossiers(agents, tasks, canaries, approvals)
+                watched = [dict(b) for b in self.baseline.values()]
+            rows = _dossiers(agents, tasks, canaries, approvals, watched)
             if cmd == "dossier.list":
                 rows.sort(key=lambda row: (row["score"], row["id"]))
                 return ok({"dossiers": rows, "count": len(rows)})
@@ -7755,13 +7756,15 @@ def _approval_expire(request: Dict[str, Any]) -> None:
 def _dossiers(agents: List[Dict[str, Any]],
               tasks: List[Dict[str, Any]],
               canaries: List[Dict[str, Any]],
-              approvals: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+              approvals: List[Dict[str, Any]],
+              baselines: List[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     """The file of every host: what the server knows and what it did.
 
     The rules mirror the ones of server/internal/dossier: the work is
     counted, a broken thing is named, and what is missing is said as
     well.
     """
+    baselines = baselines or []
     reports = _score_fleet(agents, tasks)
     by_agent = {str(r.get("agent_id", "")): r for r in reports}
     rows: List[Dict[str, Any]] = []
@@ -7771,7 +7774,13 @@ def _dossiers(agents: List[Dict[str, Any]],
         mine = [t for t in tasks if str(t.get("agent_id", "")) == agent_id]
         done = sum(1 for t in mine if t.get("state") == "done")
         failed = sum(1 for t in mine if t.get("state") == "failed")
-        pending = len(mine) - done - failed
+        # A task that ended without an answer -- cancelled, dead in the
+        # queue, or out of time -- is not waiting for one.  The page that
+        # counted it as waiting told an operator to hold a place open for
+        # work that is never coming.
+        stopped = sum(1 for t in mine
+                      if t.get("state") in ("cancelled", "dead", "expired"))
+        pending = len(mine) - done - failed - stopped
         kinds: Dict[str, int] = {}
         for task in mine:
             kind = str(task.get("kind", "") or "")
@@ -7783,6 +7792,7 @@ def _dossiers(agents: List[Dict[str, Any]],
         posture_label = str(posture.get("label", "") or "") if isinstance(posture, dict) else ""
         mine_canaries = [c for c in canaries if str(c.get("agent_id", "")) == agent_id]
         mine_approvals = [a for a in approvals if str(a.get("agent_id", "")) == agent_id]
+        mine_watches = [b for b in baselines if str(b.get("agent_id", "")) == agent_id]
 
         # The lines the operator reads first.
         summary: List[str] = []
@@ -7795,9 +7805,14 @@ def _dossiers(agents: List[Dict[str, Any]],
             summary.append(
                 f"the host answered {int(agent.get('checkins', 0) or 0)} times, "
                 f"the last one at {int(agent.get('last_seen', 0) or 0)}")
-        if done or failed or pending:
-            summary.append(f"the work: {done} done, {failed} failed, {pending} waiting")
+        if done or failed or pending or stopped:
+            work = f"the work: {done} done, {failed} failed, {pending} waiting"
+            if stopped:
+                work += f", {stopped} stopped"
+            summary.append(work)
             summary.append("the kinds of the work: " + _kinds_line(kinds))
+        if stopped:
+            summary.append(f"{stopped} tasks stopped before they answered")
         if broken:
             summary.append(f"{broken} persistence entries are broken")
         for canary in mine_canaries:
@@ -7820,6 +7835,9 @@ def _dossiers(agents: List[Dict[str, Any]],
             gaps.append("the account the implant runs as is unknown")
         if not mine:
             gaps.append("the server never ran a task on this host")
+        if not posture_label:
+            gaps.append(
+                "the posture of the host is unknown: no evasion task has reported it")
 
         row: Dict[str, Any] = {
             "id": agent_id,
@@ -7838,11 +7856,13 @@ def _dossiers(agents: List[Dict[str, Any]],
             "tasks_done": done,
             "tasks_failed": failed,
             "tasks_pending": pending,
+            "tasks_stopped": stopped,
             "persist": persist,
             "persist_broken": broken,
             "posture": posture_label,
             "canaries": mine_canaries,
             "approvals": mine_approvals,
+            "watches": mine_watches,
             "kinds": kinds,
             "summary": summary,
             "gaps": gaps,

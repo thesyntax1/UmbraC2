@@ -2273,6 +2273,17 @@ def print_dossier(payload: Dict[str, Any], stream: Any = None) -> None:
         for c in canaries:
             print(f"    {str(c.get('id', '?')):<10} {str(c.get('state', '?')):<10} "
                   f"{c.get('label', '')}", file=out)
+    watched = payload.get("watches") or []
+    if watched:
+        print("  the watched paths:", file=out)
+        for w in watched:
+            line = (f"    {str(w.get('id', '?')):<10} {str(w.get('state', '?')):<10} "
+                    f"{w.get('path', '')}")
+            if w.get("label"):
+                line += f"  {w['label']}"
+            if w.get("changes"):
+                line += f"  ({int(w['changes'])} changes)"
+            print(line, file=out)
     approvals = payload.get("approvals") or []
     if approvals:
         print("  the requests:", file=out)

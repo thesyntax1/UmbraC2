@@ -268,7 +268,10 @@ reports the other packages produce (the health of the host, the tripwires
 of the host, the requests about the host), and it puts them on one page.
 The rules of the page are the rules of the package: the work is counted
 and not described, a broken thing is named, and what is missing is said
-as well.
+as well.  The counting itself lives in one function, `dossier.Classify`,
+because the health of the host counts the same tasks: a page that says
+"one waiting" beside a score that counted three has told the operator
+two different things about one host.
 
 ### The queue layer
 

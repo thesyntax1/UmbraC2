@@ -104,7 +104,19 @@ not.
   agent and grew a buffer without a bound;
 - **the COFF loader** had three rules a test now pins: the section it may write,
   the export it may call, and the armory description built on both;
-- **the dashboard** asked for events on a timer instead of hearing them.
+- **the dashboard** asked for events on a timer instead of hearing them;
+- **the file of a host** counted a task that stopped as a task that waits: a
+  task the store had cancelled, given up on, or let expire appeared in the
+  "waiting" count, so the page told an operator to plan for answers that were
+  never coming -- and the health of the host graded it on the same count.  The
+  states are now read in one function, `dossier.Classify`, and the page names
+  the work that stopped beside the counts;
+- **the page of a host the server had never seen** printed `(, )` where its
+  operating system should be, a bracket with a comma in it that read as a fact,
+  and an empty state printed as an empty string;
+- **the watched paths** were carried from the baseline into the dossier and out
+  on the wire, and printed on no page: the console showed the tripwires and the
+  requests and never the paths whose drift is work.
 
 ### Security
 

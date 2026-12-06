@@ -5482,6 +5482,7 @@ func dossierMap(d dossier.Dossier) upk.Map {
 		"tasks_done":     int64(d.Done),
 		"tasks_failed":   int64(d.Failed),
 		"tasks_pending":  int64(d.Pending),
+		"tasks_stopped":  int64(d.Stopped),
 		"persist":        persist,
 		"persist_broken": int64(d.PersistBroken),
 		"posture":        d.Posture,

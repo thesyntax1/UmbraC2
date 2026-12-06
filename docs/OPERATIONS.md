@@ -2180,9 +2180,18 @@ umbra dossier show web-01   # one host, on one page
 
 The page carries the identity of the host, the health with the reasons
 of its score, the work that was run (how many tasks finished, how many
-failed, how many are still waiting, and a histogram of the kinds), the
-persistence with the entries that are broken, the tripwires, the
-requests, and the things the server does not know.
+failed, how many are still waiting, how many stopped without an answer,
+and a histogram of the kinds), the persistence with the entries that
+are broken, the tripwires, the watched paths with their drift, the
+requests, and the things the server does not know.  The notes the team
+wrote about the host are on the same page: on a page of counts, the
+sentence an operator wrote is often the one that explains them.
+
+**A task that stopped is not a task that waits.**  The store ends a task
+in `cancelled`, `dead` or `expired` and none of them is waiting for an
+answer.  The page counts them apart and names them under *the work that
+stopped*, because an operator who reads "three waiting" plans for three
+answers that are never coming.
 
 **What is missing is said as well.**  A host that never checked in has
 no posture and no persistence, and the page says *the host has never

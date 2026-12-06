@@ -192,7 +192,7 @@ A package is not a command: its evidence is its own test tree. A package with no
 | `server/internal/crypt` | 1 | 1 | 7 |
 | `server/internal/dash` | 2 | 2 | 10 |
 | `server/internal/dnstun` | 1 | 1 | 34 |
-| `server/internal/dossier` | 1 | 0 | 0 |
+| `server/internal/dossier` | 1 | 1 | 19 |
 | `server/internal/health` | 1 | 1 | 8 |
 | `server/internal/hook` | 1 | 2 | 6 |
 | `server/internal/hub` | 5 | 1 | 4 |
@@ -222,9 +222,9 @@ A package is not a command: its evidence is its own test tree. A package with no
 | `implant/go/internal/upk` | 1 | 1 | 6 |
 | `implant/go/internal/wire` | 1 | 1 | 1 |
 
-44 packages, 514 test functions, 3 without one.
+44 packages, 533 test functions, 2 without one.
 
-Without a test: `server/cmd/umbra-server`, `server/internal/dossier`, `implant/go/cmd/umbra-beacon`.
+Without a test: `server/cmd/umbra-server`, `implant/go/cmd/umbra-beacon`.
 
 ## The components in the other languages
 
@@ -234,7 +234,7 @@ Without a test: `server/cmd/umbra-server`, `server/internal/dossier`, `implant/g
 | The Rust beacon | `implant/rust` | 212 | `cargo test --all-targets` |
 | The Android beacon | `implant/android` | 15 | `gradlew testDebugUnitTest (JVM unit tests) + assembleDebug` |
 | The Go beacon | `implant/go` | 56 | `go test ./... -race` |
-| The Go server | `server` | 458 | `go test ./... -race` |
+| The Go server | `server` | 477 | `go test ./... -race` |
 
 A test *function* is not a test *case*: pytest counts each parametrised case of a function separately, so the number of cases the suite reports is larger than the number of functions here.
 

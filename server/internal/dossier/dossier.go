@@ -24,8 +24,9 @@
 //     is a line of its own, because a line an operator reads is worth
 //     more than a paragraph;
 //   - what is missing is said as well: a host that never checked in
-//     has no posture and no persistence, and the dossier says so
-//     instead of showing empty tables.
+//     has no identity, no posture and no work, and the dossier says
+//     which of them it does not know instead of showing an empty table
+//     or a bracket with nothing in it.
 package dossier
 
 import (
@@ -142,9 +143,10 @@ type Host struct {
 	// drift of them.  Build copies them into the file the operator
 	// reads.
 	Watches []Watch
-	// Notes are the lines the console wrote about the host.  They live
-	// in the database of the console and not on the server, so they are
-	// not part of the dossier: the server does not read them.
+	// Notes are the lines the team wrote about the host.  They are the
+	// one part of the page that is memory rather than measurement, and
+	// they travel with it: on a page of counts, the sentence an
+	// operator wrote is often the line that explains the counts.
 	Notes []string
 }
 
@@ -187,6 +189,12 @@ type Dossier struct {
 	Done    int `json:"tasks_done"`
 	Failed  int `json:"tasks_failed"`
 	Pending int `json:"tasks_pending"`
+	// Stopped is how many tasks ended in a state that is neither done
+	// nor failed: cancelled, exhausted in the dead-letter queue, or
+	// out of time.  They are not waiting for anything, and a page that
+	// counted them as waiting would tell an operator that work is
+	// still coming that never will.
+	Stopped int `json:"tasks_stopped"`
 	// Persist is the persistence of the host.
 	Persist []Persist `json:"persist,omitempty"`
 	// PersistBroken is how many of the entries are broken.
@@ -208,6 +216,48 @@ type Dossier struct {
 	Summary []string `json:"summary,omitempty"`
 	// Gaps are the things the server does not know.
 	Gaps []string `json:"gaps,omitempty"`
+}
+
+// The four things that can have happened to a task.
+//
+// The store has more states than the page has headings -- queued,
+// delivered, done, failed, cancelled, dead -- and the page has to put
+// every one of them somewhere, because a task that is counted nowhere
+// is work that vanished from the file.
+const (
+	// StateWaiting: the task has been handed to the host and has not
+	// answered yet, or has not even been picked up.
+	StateWaiting = iota
+	// StateDone and StateFailed: the task answered, one way or another.
+	StateDone
+	StateFailed
+	// StateStopped: the task ended without an answer.  Cancelled by an
+	// operator, given up on, or out of time.  It is not waiting for
+	// anything, and saying it is would be a lie the page tells the
+	// operator about work that is never coming.
+	StateStopped
+)
+
+// Classify is the only place that knows which store state is which kind
+// of finished.  It is exported because the health of the host counts the
+// work too, and a page that says "1 waiting" beside a score that counted
+// three has told the operator two different things about one host.
+//
+// An unknown state -- one a newer server writes and this page has not
+// learned -- is counted as waiting.  The page says "waiting" for a thing
+// it does not understand, which is true: nobody knows whether it
+// answered yet.
+func Classify(state string) int {
+	switch state {
+	case "done":
+		return StateDone
+	case "failed":
+		return StateFailed
+	case "cancelled", "dead", "expired":
+		return StateStopped
+	default:
+		return StateWaiting
+	}
 }
 
 // Build gathers the file of one host.
@@ -253,11 +303,13 @@ func Build(h Host) Dossier {
 	})
 	d.Tasks = tasks
 	for _, t := range tasks {
-		switch t.State {
-		case "done":
+		switch Classify(t.State) {
+		case StateDone:
 			d.Done++
-		case "failed":
+		case StateFailed:
 			d.Failed++
+		case StateStopped:
+			d.Stopped++
 		default:
 			d.Pending++
 		}
@@ -293,15 +345,22 @@ func summarise(d Dossier) []string {
 	if state == "" {
 		state = "unknown"
 	}
-	out = append(out, fmt.Sprintf("%s (%s, %s) is %s, score %d (%s)",
-		name, d.OS, d.Arch, state, d.Score, d.Grade))
+	out = append(out, fmt.Sprintf("%s (%s) is %s, score %d (%s)",
+		name, describe(d), state, d.Score, d.Grade))
 	if !d.LastSeen.IsZero() {
 		out = append(out, fmt.Sprintf("the host answered %d times, the last one at %s",
 			d.Checkins, d.LastSeen.UTC().Format(time.RFC3339)))
 	}
-	if d.Done > 0 || d.Failed > 0 || d.Pending > 0 {
-		out = append(out, fmt.Sprintf("the work: %d done, %d failed, %d waiting",
-			d.Done, d.Failed, d.Pending))
+	if d.Done > 0 || d.Failed > 0 || d.Pending > 0 || d.Stopped > 0 {
+		line := fmt.Sprintf("the work: %d done, %d failed, %d waiting",
+			d.Done, d.Failed, d.Pending)
+		// A host that has nothing stopped keeps the shorter line: the
+		// "0 stopped" of a quiet host is a word that costs a line of a
+		// narrow page to say nothing.
+		if d.Stopped > 0 {
+			line += fmt.Sprintf(", %d stopped", d.Stopped)
+		}
+		out = append(out, line)
 		out = append(out, "the kinds of the work: "+kindsLine(d.Kinds))
 	}
 	if d.PersistBroken > 0 {
@@ -321,6 +380,26 @@ func summarise(d Dossier) []string {
 		}
 	}
 	return out
+}
+
+// describe says what the machine is, or says that the server does not
+// know.
+//
+// The os and the arch of a host that never checked in are empty strings,
+// and the plain join of them on the page is "(, )": brackets with a
+// comma in them, which reads as a fact that is present and is not.  A
+// host that has only one of the two says the one it has.
+func describe(d Dossier) string {
+	switch {
+	case d.OS != "" && d.Arch != "":
+		return d.OS + ", " + d.Arch
+	case d.OS != "":
+		return d.OS
+	case d.Arch != "":
+		return d.Arch
+	default:
+		return "what it runs is unknown"
+	}
 }
 
 // kindsLine writes the histogram of the work as one line.
@@ -353,7 +432,7 @@ func kindsLine(kinds map[string]int) string {
 // A gap is not a failure: it is the place where the operator has to go
 // and look.
 func gaps(d Dossier) []string {
-	out := make([]string, 0, 4)
+	out := make([]string, 0, 6)
 	if d.LastSeen.IsZero() {
 		out = append(out, "the host has never answered")
 	}
@@ -365,6 +444,17 @@ func gaps(d Dossier) []string {
 	}
 	if len(d.Tasks) == 0 {
 		out = append(out, "the server never ran a task on this host")
+	}
+	// The posture and the persistence are not the identity of the host:
+	// they are what the implant reported about the machine, and only an
+	// evasion task carries them.  A host that has never run one has no
+	// posture at all, and the page says so rather than letting an
+	// operator read the silence as "nothing to report".
+	if d.Posture == "" {
+		out = append(out, "the posture of the host is unknown: no evasion task has reported it")
+	}
+	if d.Impersonation == "" {
+		out = append(out, "the host has never impersonated an account")
 	}
 	return out
 }
@@ -379,8 +469,12 @@ func (d Dossier) Line() string {
 	if name == "" {
 		name = d.ID
 	}
-	fmt.Fprintf(&sb, "%s  %s/%s  %s  score %d (%s)\n", name, d.OS, d.Arch,
-		d.State, d.Score, d.Grade)
+	state := d.State
+	if state == "" {
+		state = "unknown"
+	}
+	fmt.Fprintf(&sb, "%s  %s  %s  score %d (%s)\n", name, describe(d),
+		state, d.Score, d.Grade)
 	if len(d.Tags) > 0 {
 		fmt.Fprintf(&sb, "  tags: %s\n", strings.Join(d.Tags, ", "))
 	}
@@ -399,6 +493,26 @@ func (d Dossier) Line() string {
 			fmt.Fprintf(&sb, "    %-10s %-10s %s\n", c.ID, c.State, c.Label)
 		}
 	}
+	if stopped := d.stoppedTasks(); len(stopped) > 0 {
+		sb.WriteString("  the work that stopped:\n")
+		for _, t := range stopped {
+			line := fmt.Sprintf("    %-10s %-10s %s", t.ID, t.State, t.Kind)
+			if t.Err != "" {
+				line += "  " + t.Err
+			}
+			fmt.Fprintf(&sb, "%s\n", line)
+		}
+	}
+	if len(d.Watches) > 0 {
+		sb.WriteString("  the watched paths:\n")
+		for _, w := range d.Watches {
+			line := fmt.Sprintf("    %-10s %-10s %s", w.ID, w.State, w.Path)
+			if w.Label != "" {
+				line += "  " + w.Label
+			}
+			fmt.Fprintf(&sb, "%s\n", line)
+		}
+	}
 	if len(d.Notes) > 0 {
 		sb.WriteString("  the notes:\n")
 		for _, n := range d.Notes {
@@ -412,4 +526,16 @@ func (d Dossier) Line() string {
 		}
 	}
 	return sb.String()
+}
+
+// stoppedTasks are the tasks that ended without an answer, newest first,
+// which is the order the tasks of the page are already in.
+func (d Dossier) stoppedTasks() []Task {
+	out := make([]Task, 0, d.Stopped)
+	for _, t := range d.Tasks {
+		if Classify(t.State) == StateStopped {
+			out = append(out, t)
+		}
+	}
+	return out
 }
