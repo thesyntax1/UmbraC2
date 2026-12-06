@@ -830,7 +830,11 @@ what it pushes:
 
 Roles are `viewer` < `operator` < `admin`. Identities come from
 `operator_token_env` entries formatted `name:token` (role defaults to
-`operator`) or `name:role:token`. A command that is not in the table requires
+`operator`), `name:role:token`, `name:role:scopes:token`, or
+`name:role:scopes:expiry:token` with the expiry a unix time. Several entries
+are separated by commas; the scopes of one entry are joined by `+`
+(`alice:operator:agents.list+dossier.get:…`), because the comma already
+separates one operator from the next. A command that is not in the table requires
 `admin`, so a new RPC is closed by default. A refused call returns
 `{ok:false, err:"permission denied: …"}` and is recorded in the audit log.
 

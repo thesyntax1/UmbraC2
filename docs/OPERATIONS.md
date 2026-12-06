@@ -1587,6 +1587,19 @@ UMBRA_OPERATOR_TOKENS=alice:admin:b0a1…,bob:operator:7c2e…,carol:viewer:91fd
 at least one `admin`, or the server refuses to start — otherwise nobody can
 manage the engagement.
 
+A token may carry a list of scopes and an expiry in the same entry:
+`name:role:scopes:token` or `name:role:scopes:expiry:token`, where the expiry
+is a unix time. The scopes are joined by `+` and not by a comma, because the
+comma is what separates one operator from the next in the same variable:
+
+```bash
+# carol may only read the inventory, and only until the end of the week.
+UMBRA_OPERATOR_TOKENS=alice:admin:b0a1…,carol:viewer:agents.list+dossier.get:1767225600:91fd…
+```
+
+An entry written with commas in its scope list is cut at the first comma: the
+first scope is read as the token, and the length rule refuses it at start-up.
+
 | Role | Can |
 |---|---|
 | `viewer` | read agents, tasks, results, audit, operators, chat, schedules, and the artifact store |

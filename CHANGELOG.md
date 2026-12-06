@@ -147,6 +147,22 @@ not.
   a frame, and a `nil` one at that.  The frame the agent pushed with a four-byte
   length in front is the frame the session reads, byte for byte, and a frame
   over `MaxFrame` is refused while the tunnel stays usable for the next one.
+- **the scope list of an operator could not be written at all** through
+  `operator_token_env`: the entries of the variable are separated by commas and
+  so were the scopes, so `name:role:agents.list,dossier.get:token` was cut at
+  the first comma, and the first scope became the token of an operator who had
+  no role of his own.  The scopes of one entry are now joined by `+`, which is
+  one character an operator has to learn and the whole of the bug; a list
+  written with commas still stops the server, because the entry it makes has a
+  three-letter token;
+- **the configuration had no test of its own**: `Load` was 0% covered, so the
+  four shapes of an operator entry, the file that overrides the defaults, the
+  environment that supplies the keys, the per-agent keys bound to their id, the
+  vault and artifact keys, the redacted print and the rule that an engagement
+  needs an admin were all assumed.  They are pinned; the package goes from 28%
+  to 75% of statements and `Load` to 100%.  Three mutations -- dropping the
+  environment key, joining the scopes by comma again, and removing the admin
+  rule -- are each caught by a test;
 - **a burned host and a quiet window** are the two refusals in front of every
   task, and neither had a test: the gate that stops work for an agent the
   operator burned, and the one that stops it during a maintenance window.  Both

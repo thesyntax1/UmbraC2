@@ -443,9 +443,12 @@ func (c *Config) loadKeys() error {
 			//   name:role:scopes:token        the scopes narrow the role
 			//   name:role:scopes:expires:token   and the token may expire
 			//
-			// The scopes are a comma separated list of command names (or
+			// The scopes are a list of command names joined by "+" (or
 			// "*" for "whatever the role allows"), and the expiry is a
-			// unix time in seconds.
+			// unix time in seconds.  A comma may not join them: the comma
+			// is what separates one operator's entry from the next, so
+			// two scopes written with a comma are two entries, and the
+			// second one is refused by name rather than read as a scope.
 			fields := strings.SplitN(pair, ":", 5)
 			name, role, token := "", DefaultOperatorRole, ""
 			var scopes []string
@@ -467,7 +470,8 @@ func (c *Config) loadKeys() error {
 				}
 				expires = time.Unix(seconds, 0).UTC()
 			default:
-				return fmt.Errorf("config: %s entry %q must be name:token or name:role:token", envName, pair)
+				return fmt.Errorf("config: %s entry %q must be name:token, name:role:token, "+
+					"name:role:scopes:token or name:role:scopes:expiry:token, with the scopes joined by '+'", envName, pair)
 			}
 			if name == "" || token == "" {
 				return fmt.Errorf("config: %s entry %q must be name:token or name:role:token", envName, pair)
@@ -498,9 +502,15 @@ func (c *Config) loadKeys() error {
 }
 
 // splitScopes splits a comma separated list of command names.
+// splitScopes reads the scope list of one operator entry.
+//
+// The separator is "+" and not ",": the comma separates one operator's entry
+// from the next in the same variable, and a scope list joined by commas would
+// be read as a second operator whose name is a scope -- which is exactly the
+// bug this comment is here to keep from coming back.
 func splitScopes(raw string) []string {
 	out := make([]string, 0, 4)
-	for _, scope := range strings.Split(raw, ",") {
+	for _, scope := range strings.Split(raw, "+") {
 		scope = strings.TrimSpace(scope)
 		if scope == "" {
 			continue
