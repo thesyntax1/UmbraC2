@@ -105,6 +105,18 @@ type Channel struct {
 	closed    bool
 	lastSeen  time.Time
 	createdAt time.Time
+
+	// The sequence number of the last query whose chunk was taken, and
+	// whether one has been taken at all.  A query that arrives again with
+	// the same number is the same query: see PushSequence.
+	seenSeq uint64
+	seenAny bool
+
+	// The chunks that were filled in for the next query, and which of them
+	// carry new bytes.  They are put in the frame when a *new* query asks
+	// for an answer, so a copy of the query that asked for them gets them
+	// again instead of the bytes that come after them.  See TakeAnswer.
+	pending []string
 }
 
 // NewChannel creates an empty channel.
@@ -117,16 +129,85 @@ func NewChannel() *Channel {
 	}
 }
 
-// Push adds the bytes of a query to the reassembly buffer and hands the
-// frames that became complete to the reader.
+// Push adds bytes to the reassembly buffer and hands the frames that became
+// complete to the reader.
+//
+// It is the transport-free form: it takes whatever it is given and deduplicates
+// nothing, because it has no query to deduplicate.  The tunnel calls
+// PushSequence.
 func (c *Channel) Push(data []byte) {
-	if len(data) == 0 {
-		return
-	}
+	c.push(data, 0, false)
+}
+
+// PushSequence adds the chunk of one query to the reassembly buffer.
+//
+// A DNS query that gets no answer is sent again, by the resolver or by the
+// agent, and DNS has no way to say "I already delivered this".  The sequence
+// number in the name is what tells the copies apart from the next query, and
+// a repeat that carried its chunk again would insert bytes in the middle of a
+// frame: not a lost frame, a corrupt stream.
+//
+// A repeat is detected by its sequence number, which is the *last* accepted
+// one rather than a window: the tunnel carries one query at a time per agent
+// and a client does not move its sequence number on until it has an answer,
+// so the queries that can be in flight together are a repeat of the newest
+// one.  The number is compared with the one that was last seen and not with a
+// clock, so a client that starts its numbering again is accepted.
+//
+// The result is true when the query is a repeat: its chunk was not taken, and
+// the answer has to be the one that was given the first time.
+func (c *Channel) PushSequence(seq uint64, data []byte) bool {
+	return c.push(data, seq, true)
+}
+
+// push adds a chunk; the result is true when it was a repeat and nothing was
+// taken.
+func (c *Channel) push(data []byte, seq uint64, sequenced bool) bool {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		return
+		return false
+	}
+	// A poll carries no chunk, and it is still a query with a sequence
+	// number: the repeat check has to see it, or every repeated poll is
+	// answered with the *next* chunks and the answer the agent missed is
+	// gone.
+	if sequenced && c.seenAny && seq == c.seenSeq {
+		// The same query again: the answer was lost, the bytes were not.
+		c.lastSeen = time.Now()
+		c.mu.Unlock()
+		return true
+	}
+	if sequenced {
+		c.seenSeq = seq
+		c.seenAny = true
+	}
+	if len(data) == 0 {
+		if sequenced {
+			c.lastSeen = time.Now()
+		}
+		c.mu.Unlock()
+		return false
+	}
+	// A query carries at most one label, so a chunk that is larger than a
+	// label is not something an agent sent: it is a probe or a stream that
+	// has lost its place.  Refusing it here is what makes the bound below
+	// meaningful.
+	if len(data) > MaxChunk {
+		c.mu.Unlock()
+		return false
+	}
+	// The length prefix bounds the buffer only once the agent has sent four
+	// bytes.  Before that -- and for a frame that is announced and never
+	// finished -- the buffer grows with every query, at whatever rate the
+	// agent chooses, because nothing in this loop looks at the total.  The
+	// bound is the largest frame plus its prefix: past it the stream cannot
+	// be read correctly, so it is dropped instead of held.
+	if len(c.inBuf)+len(data) > 4+MaxFrame {
+		c.inBuf = nil
+		c.lastSeen = time.Now()
+		c.mu.Unlock()
+		return false
 	}
 	c.inBuf = append(c.inBuf, data...)
 	for len(c.inBuf) >= 4 {
@@ -149,11 +230,12 @@ func (c *Channel) Push(data []byte) {
 			// breaks the session, which is better than a silent stall.
 			c.mu.Unlock()
 			c.Close()
-			return
+			return false
 		}
 	}
 	c.lastSeen = time.Now()
 	c.mu.Unlock()
+	return false
 }
 
 // Next returns the next frame the agent sent.  It blocks until a frame
@@ -232,6 +314,74 @@ func (c *Channel) NextChunk(size int) ([]byte, bool) {
 		c.outOffset = 0
 	}
 	return chunk, true
+}
+
+// Closed reports whether the channel was torn down.
+func (c *Channel) Closed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
+}
+
+// Remaining reports how many bytes of the frame that is being sent are still
+// to come.  It is zero when nothing is queued.
+func (c *Channel) Remaining() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.outFrame == nil {
+		return 0
+	}
+	return len(c.outFrame) - c.outOffset
+}
+
+// BuildAnswer takes up to `texts` chunks from the frame that is being sent and
+// remembers them as the answer to the query that is being handled.  The chunks
+// move the frame; they are delivered by Answer.
+//
+// Anything the previous query was answered with is dropped first: a new query
+// sequence number means the agent moved on, and every client in the tree moves
+// on only after it has read an answer, so the previous answer has arrived.
+func (c *Channel) BuildAnswer(chunkSize, texts int) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pending = nil
+	if c.outFrame == nil || texts <= 0 {
+		return nil
+	}
+	for len(c.pending) < texts {
+		end := c.outOffset + chunkSize
+		if end > len(c.outFrame) {
+			end = len(c.outFrame)
+		}
+		if end <= c.outOffset {
+			break
+		}
+		piece := make([]byte, end-c.outOffset)
+		copy(piece, c.outFrame[c.outOffset:end])
+		c.outOffset = end
+		c.pending = append(c.pending, strings.ToLower(encoding.EncodeToString(piece)))
+		if c.outOffset >= len(c.outFrame) {
+			c.outFrame = nil
+			c.outOffset = 0
+			break
+		}
+	}
+	return append([]string(nil), c.pending...)
+}
+
+// Answer returns the chunks built for the query that is being answered.
+//
+// They are *not* cleared.  The chunks left the frame when they were built, and
+// the only thing that makes them not lost is the query number they were built
+// for: a copy of that query is answered with them here, and the chunks stay
+// until a new query -- which means the answer arrived -- builds the next one.
+func (c *Channel) Answer() ([]string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.pending) == 0 {
+		return nil, false
+	}
+	return append([]string(nil), c.pending...), true
 }
 
 // Pending reports whether a frame waits for the agent.
@@ -349,8 +499,17 @@ func (s *Server) Close() error {
 func (s *Server) Channel(agentID string) *Channel {
 	s.mu.Lock()
 	if ch, ok := s.channels[agentID]; ok {
-		s.mu.Unlock()
-		return ch
+		// A channel is closed when its session ends -- the handshake
+		// failed, the task queue overflowed, the server shut it down.
+		// Keeping it in the map means the agent can never come back:
+		// every later query pushes into a closed channel and is
+		// answered with nothing, and the tunnel is dead for that agent
+		// until the server restarts.  A closed channel is replaced.
+		if !ch.Closed() {
+			s.mu.Unlock()
+			return ch
+		}
+		delete(s.channels, agentID)
 	}
 	ch := NewChannel()
 	s.channels[agentID] = ch
@@ -411,23 +570,58 @@ func (s *Server) Handle(query []byte) []byte {
 	if !s.inDomain(name) {
 		return nil
 	}
-	agentID, _, chunk, ok := s.parseName(name)
+	agentID, seq, chunk, ok := s.parseName(name)
 	if !ok {
 		return nil
 	}
 	ch := s.Channel(agentID)
-	ch.Push(chunk)
+	repeat := ch.PushSequence(seq, chunk)
+	if repeat {
+		// The query was already read and its chunk was already taken.  The
+		// answer it needs is the one that was built for it: the reason it
+		// is here again is that the first answer did not arrive, and the
+		// chunks of that answer left the frame when they were built.
+		// Answering from where the frame is now sends the bytes that come
+		// after them, and the ones the agent is waiting for are gone.
+		texts, _ := ch.Answer()
+		return buildResponse(id, name, qtype, texts, s.cfg.TTL)
+	}
 
 	// The answer carries the frame that waits for the agent, split into
 	// labels.  A frame that is bigger than one label needs several queries.
-	var texts []string
-	for len(texts) < MaxRecords {
-		piece, ok := ch.NextChunk(s.cfg.ChunkSize)
-		if !ok {
-			break
-		}
-		texts = append(texts, strings.ToLower(encoding.EncodeToString(piece)))
+	//
+	// How many chunks fit is decided before any is taken: NextChunk moves
+	// the frame forward, so a chunk that is read and then cannot be put in
+	// the answer is a chunk lost from the middle of the stream.  The answer
+	// has to fit in 512 bytes -- the limit a resolver enforces when the
+	// query carries no EDNS -- and the question is echoed, so the room
+	// depends on the name the agent asked for.
+	question := len(encodeName(name)) + 4
+	room := 512 - 12 - question
+	chunkSize := s.cfg.ChunkSize
+	// The worst case for one record: the two byte owner pointer, the eight
+	// fixed bytes, the two byte rdata length, the one byte text length and
+	// the text.  base32 grows by eight for every five bytes.
+	perRecord := 13 + (chunkSize*8+4)/5
+	fits := 0
+	if perRecord > 0 && room >= perRecord {
+		fits = room / perRecord
 	}
+	if fits > MaxRecords {
+		fits = MaxRecords
+	}
+	remaining := ch.Remaining()
+	if remaining > 0 {
+		if need := (remaining + chunkSize - 1) / chunkSize; fits > need {
+			fits = need
+		}
+	} else {
+		fits = 0
+	}
+	// The chunks are remembered with the query that asked for them, so a
+	// copy of that query is answered with these bytes and the frame does
+	// not move a second time.
+	texts := ch.BuildAnswer(chunkSize, fits)
 	return buildResponse(id, name, qtype, texts, s.cfg.TTL)
 }
 
@@ -463,6 +657,14 @@ func (s *Server) parseName(name string) (agentID string, seq uint64, chunk []byt
 		return "", 0, nil, false
 	}
 	agent := string(decoded)
+	// The agent id is the identity the session is registered under.  An
+	// empty one is what a bare query for the tunnel domain decodes to --
+	// "com", "tunnel" and "example" are all valid base32 -- so without this
+	// check any such query creates a channel for the empty string and is
+	// answered.
+	if agent == "" {
+		return "", 0, nil, false
+	}
 	if chunkLabel != "" && chunkLabel != EmptyLabel {
 		payload, err := encoding.DecodeString(strings.ToUpper(chunkLabel))
 		if err != nil {
