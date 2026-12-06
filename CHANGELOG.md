@@ -281,6 +281,25 @@ not.
   names one technique twice is one entry, the first one winning.  Four
   mutations -- a label not carried, a union of reports, a repeated technique
   kept, a record that is the report again -- are each caught;
+- **the role table had three tests and no test of its contract**: the ordering
+  of the roles and a handful of commands were pinned, and `Known` and
+  `Commands` were not covered at all.  The properties a new command depends on
+  are pinned now.  An unknown command requires an admin -- which is failing
+  closed, and the only reason a new RPC is safe to deploy before its entry is
+  written -- and no operator and no viewer may call it.  Every entry of the
+  table is a name a scope can be written with (`Known`), a role the keyring
+  accepts, and `MinRole` of the entry itself, so the table cannot hold a
+  command of the wrong shape.  The capability list of a role is exactly the
+  table filtered by the role, in both directions: a console cannot be offered a
+  button the server refuses, and a grant the table makes cannot be missing from
+  `whoami`.  The role list is the three the console knows, ordered most
+  privileged first, and a role is not case-insensitive.  The table has 154
+  entries for the 152 commands of the dispatcher -- `agents.exit` and
+  `approval.deny` are handled with a sibling in one `case` -- and no command of
+  the dispatcher is missing from the table.  The package goes from 71% to 96%
+  of statements and four mutations -- an unknown command open to a viewer, a
+  `Known` that answers yes to everything, a capability list that ignores the
+  role, a table that loses an entry -- are each caught;
 - **a burned host and a quiet window** are the two refusals in front of every
   task, and neither had a test: the gate that stops work for an agent the
   operator burned, and the one that stops it during a maintenance window.  Both
