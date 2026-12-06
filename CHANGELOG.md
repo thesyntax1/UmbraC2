@@ -128,6 +128,13 @@ not.
   a record kept by reference is a record the caller can change after the store
   has saved it, with no event, no lock and no save.  The store goes from 45% to
   62% of statements;
+- **the freeze of an engagement** had no test, and it is the one place where a
+  refusal is the feature.  The rules are pinned now: a reading is never refused,
+  or an incident cannot be understood; the command that lifts the lock is never
+  refused, or the lock is final; a lock with no end is not swept by a clock,
+  because the person who set it meant it; and a lock whose moment passed but
+  which no sweep has lifted yet keeps refusing, because the gap between a lock
+  ending and a lock being lifted is a window the lock exists to close;
 - **a burned host and a quiet window** are the two refusals in front of every
   task, and neither had a test: the gate that stops work for an agent the
   operator burned, and the one that stops it during a maintenance window.  Both
