@@ -51,6 +51,10 @@ var (
 	ErrNoText = errors.New("note: the line was not written")
 	// ErrTooLong says that the line is longer than the limit.
 	ErrTooLong = errors.New("note: the line is too long")
+	// ErrIDTaken says a note with this id is already in the ledger.
+	ErrIDTaken = errors.New("note: a note with this id is already in the ledger")
+	// ErrNewerFile says the ledger was written by a newer build.
+	ErrNewerFile = errors.New("note: the ledger was written by a newer build")
 )
 
 // Note is one line the team wrote about a host.
@@ -79,6 +83,10 @@ type Registry struct {
 	byID map[string]Note
 	seq  int
 	path string
+	// sealed says the file on the disk was written by a newer build: the
+	// lines this build does not understand are not in memory, so a save
+	// would delete them from the disk.
+	sealed bool
 }
 
 // New creates an empty registry.
@@ -122,18 +130,53 @@ func (r *Registry) Load() error {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return fmt.Errorf("note: parse %s: %w", path, err)
 	}
+	if file.Version > FileVersion {
+		r.mu.Lock()
+		r.sealed = true
+		r.mu.Unlock()
+		return fmt.Errorf("note: %s: %w (version %d, this build reads %d)",
+			path, ErrNewerFile, file.Version, FileVersion)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.byID = make(map[string]Note, len(file.Notes))
+	// The counter is the ledger's to compute: a file whose seq is behind its
+	// notes would hand the next line an id that is already here, and the
+	// next line would replace words somebody wrote.
+	r.seq = file.Seq
 	for _, note := range file.Notes {
 		if note.ID == "" {
 			continue
 		}
 		r.byID[note.ID] = note
+		if n, ok := idNumber(note.ID); ok && n > r.seq {
+			r.seq = n
+		}
 	}
-	r.seq = file.Seq
 	return nil
 }
+
+// idNumber reads the number out of an id like "n-0007".
+func idNumber(id string) (int, bool) {
+	if !strings.HasPrefix(id, "n-") {
+		return 0, false
+	}
+	digits := id[len("n-"):]
+	if digits == "" {
+		return 0, false
+	}
+	n := 0
+	for _, ch := range digits {
+		if ch < '0' || ch > '9' {
+			return 0, false
+		}
+		n = n*10 + int(ch-'0')
+	}
+	return n, true
+}
+
+// FileVersion is the shape of the ledger on the disk.
+const FileVersion = 1
 
 // ledgerFile is what the registry looks like on the disk.
 type ledgerFile struct {
@@ -149,6 +192,7 @@ type ledgerFile struct {
 func (r *Registry) Save() error {
 	r.mu.RLock()
 	path := r.path
+	sealed := r.sealed
 	notes := make([]Note, 0, len(r.byID))
 	for _, note := range r.byID {
 		notes = append(notes, note)
@@ -157,9 +201,12 @@ func (r *Registry) Save() error {
 	if path == "" {
 		return nil
 	}
+	if sealed {
+		return fmt.Errorf("note: %s: %w", path, ErrNewerFile)
+	}
 	sort.Slice(notes, func(i, j int) bool { return notes[i].ID < notes[j].ID })
 	raw, err := json.MarshalIndent(ledgerFile{
-		Version: 1,
+		Version: FileVersion,
 		Seq:     r.SeqValue(),
 		SavedAt: time.Now().UTC(),
 		Notes:   notes,
@@ -217,6 +264,11 @@ func (r *Registry) Add(note Note) (Note, error) {
 	}
 	if len(r.byID) >= MaxNotes {
 		return Note{}, fmt.Errorf("note: there are at most %d notes", MaxNotes)
+	}
+	if note.ID != "" {
+		if _, taken := r.byID[note.ID]; taken {
+			return Note{}, ErrIDTaken
+		}
 	}
 	r.seq++
 	if note.ID == "" {
