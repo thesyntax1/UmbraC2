@@ -17,6 +17,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -730,3 +731,132 @@ func errorsIs(err, target error) bool {
 // equalfold is strings.EqualFold, written out so the test reads as a
 // comparison of two signatures rather than two strings.
 func equalfold(a, b string) bool { return strings.EqualFold(a, b) }
+
+// TestAnInstalledObjectIsDescribedByWhatItContains.
+//
+// The armory reads a COFF object before it ships it, and stores the read as
+// the operator-facing description: how many sections, how many symbols, where
+// the entry point is, which names it exports.  That description is the only
+// thing an operator sees before a module runs, so it has to be read from the
+// object and not merely non-empty.
+//
+// It was not: the parser's symbol-name rule was inverted, so every name came
+// back empty, Exports() was empty for every module ever installed, and the
+// description said "0 relocation(s)" because relocations were read from the
+// wrong place.  A test that only checked "the install succeeded" would have
+// passed through all of it.
+func TestAnInstalledObjectIsDescribedByWhatItContains(t *testing.T) {
+	_, priv, path := newKey(t)
+	r := newRegistry(t, path)
+	blob := beaconObject()
+	m := module("whoami")
+	m.Format = "coff"
+	m.SHA256 = digest(blob)
+
+	ext, err := r.Install(sign(m, priv), blob)
+	if err != nil {
+		t.Fatalf("installing a well-formed object: %v", err)
+	}
+	if !strings.Contains(ext.Details, "entry go") {
+		t.Errorf("the description does not name the entry point: %q", ext.Details)
+	}
+	if !strings.Contains(ext.Details, "1 relocation") {
+		t.Errorf("the description does not count the relocation: %q", ext.Details)
+	}
+	want := []string{"go", "g_state"}
+	if len(ext.Exports) != len(want) {
+		t.Fatalf("exports: want %v, got %v", want, ext.Exports)
+	}
+	for i := range want {
+		if ext.Exports[i] != want[i] {
+			t.Errorf("exports: want %v, got %v", want, ext.Exports)
+		}
+	}
+}
+
+// beaconObject is a COFF object in the shape of a Beacon Object File: an
+// executable .text with one relocation, a writable .data, an entry point, and
+// an import that is undefined on purpose.  It is built here rather than
+// checked in as a blob so the fields can be read.
+func beaconObject() []byte {
+	const header = 20
+	const sectionEntry = 40
+
+	type section struct {
+		name       string
+		raw        []byte
+		relocs     int
+		character  uint32
+		virtualAdd uint32
+	}
+	sections := []section{
+		{".text", []byte{0x90, 0x90, 0x90, 0xC3}, 1, 0x60000020, 0x1000},
+		{".data", []byte{1, 2, 3, 4}, 0, 0xC0000040, 0x2000},
+	}
+
+	at := uint32(header + sectionEntry*len(sections))
+	rawAt := make([]uint32, len(sections))
+	relocAt := make([]uint32, len(sections))
+	for i, s := range sections {
+		rawAt[i] = at
+		at += uint32(len(s.raw))
+	}
+	for i, s := range sections {
+		if s.relocs > 0 {
+			relocAt[i] = at
+			at += uint32(10 * s.relocs)
+		}
+	}
+
+	type symbol struct {
+		name    string
+		section int16
+		typ     uint16
+	}
+	symbols := []symbol{
+		{"go", 1, 0x20},                   // the entry point, short name
+		{"g_state", 2, 0x00},              // data in .data, defined
+		{"KERNEL32$CreateFileA", 0, 0x00}, // imported, not exported
+	}
+	symbolAt := at
+
+	var out []byte
+	hdr := make([]byte, header)
+	binary.LittleEndian.PutUint16(hdr[0:2], 0x8664)
+	binary.LittleEndian.PutUint16(hdr[2:4], uint16(len(sections)))
+	binary.LittleEndian.PutUint32(hdr[8:12], symbolAt)
+	binary.LittleEndian.PutUint32(hdr[12:16], uint32(len(symbols)))
+	out = append(out, hdr...)
+
+	for i, s := range sections {
+		e := make([]byte, sectionEntry)
+		copy(e[0:8], s.name)
+		binary.LittleEndian.PutUint32(e[8:12], uint32(len(s.raw)))
+		binary.LittleEndian.PutUint32(e[12:16], s.virtualAdd)
+		binary.LittleEndian.PutUint32(e[16:20], uint32(len(s.raw)))
+		binary.LittleEndian.PutUint32(e[20:24], rawAt[i])
+		binary.LittleEndian.PutUint32(e[24:28], relocAt[i])
+		binary.LittleEndian.PutUint16(e[32:34], uint16(s.relocs))
+		binary.LittleEndian.PutUint32(e[36:40], s.character)
+		out = append(out, e...)
+	}
+	for _, s := range sections {
+		out = append(out, s.raw...)
+	}
+	reloc := make([]byte, 10)
+	binary.LittleEndian.PutUint32(reloc[0:4], 0x0C)
+	binary.LittleEndian.PutUint32(reloc[4:8], 2)
+	binary.LittleEndian.PutUint16(reloc[8:10], 0x0001)
+	out = append(out, reloc...)
+
+	for _, s := range symbols {
+		e := make([]byte, 18)
+		copy(e[0:8], s.name)
+		binary.LittleEndian.PutUint16(e[12:14], uint16(s.section))
+		binary.LittleEndian.PutUint16(e[14:16], s.typ)
+		out = append(out, e...)
+	}
+	// A string table with nothing in it but its own size.
+	out = append(out, 0x04, 0x00, 0x00, 0x00)
+	return out
+}
