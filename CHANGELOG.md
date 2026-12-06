@@ -208,6 +208,27 @@ not.
   every failure -- and that is the policy a deployment that says "no task of
   mine runs twice" sets.  The package goes from 13% to 34% of statements and
   the four gates above are each caught by a mutation;
+- **the artifact store had no test of the store**: the clear blob, the sealed
+  blob, the wrong key and the sealed index were covered, and every upload,
+  every download and every removal was not -- which is all of what an operator
+  does with it.  The rules are pinned now.  Two uploads of the same bytes are
+  one blob and both names read it; the index outlives the process and lists by
+  name; a chunked upload arrives in order, is not an artifact until it is
+  finished, refuses a repeated offset, a gap and a chunk over the limit, and a
+  second `Begin` starts over instead of resuming; an abort and a remove drop
+  the pending upload with the file; a chunk for a name that is already stored
+  starts a new version while the old one stays readable until it is finished;
+  a removed name takes the blob only when no other name uses it; `ReadRange`
+  clamps past the end and a review of its five shapes; a restart forgets the
+  half-written uploads; the name rule holds on the chunked path and not only
+  on `Put`; a wipe empties the index, the blobs and the pending buffer and the
+  store works afterwards; a sealed store uploads, downloads and ranges the
+  same way, and a clear store refuses to open a directory whose index is
+  sealed instead of coming up empty over blobs it cannot name; `Put` keeps the
+  creation time of a name it replaces.  The package goes from 48% to 88% of
+  statements and four mutations -- an unchecked offset, a recovered blob, a
+  name check dropped from `Begin`, a `Put` that forgets its creation -- are
+  each caught;
 - **a burned host and a quiet window** are the two refusals in front of every
   task, and neither had a test: the gate that stops work for an agent the
   operator burned, and the one that stops it during a maintenance window.  Both
