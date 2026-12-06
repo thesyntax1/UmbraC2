@@ -135,6 +135,18 @@ not.
   because the person who set it meant it; and a lock whose moment passed but
   which no sweep has lifted yet keeps refusing, because the gap between a lock
   ending and a lock being lifted is a window the lock exists to close;
+- **the tunnel that carries a frame over DNS** had no test in the server: the
+  stream a session writes to was only exercised through the agent's binary, so
+  the rules the server relies on were assumed.  They are pinned now.  A write
+  that finds the agent busy waits instead of dropping the frame -- up to
+  `DNSWriteTimeout`, polling every `DNSWritePoll` -- and gives up with the
+  agent's error when the wait runs out, because the alternative is a command
+  that vanished into a tunnel with nothing said.  Any other error returns at
+  once: a closed tunnel is closed, and waiting on it is waiting for nothing.  A
+  read of a closed tunnel is an error and not zero bytes, because zero bytes is
+  a frame, and a `nil` one at that.  The frame the agent pushed with a four-byte
+  length in front is the frame the session reads, byte for byte, and a frame
+  over `MaxFrame` is refused while the tunnel stays usable for the next one.
 - **a burned host and a quiet window** are the two refusals in front of every
   task, and neither had a test: the gate that stops work for an agent the
   operator burned, and the one that stops it during a maintenance window.  Both
