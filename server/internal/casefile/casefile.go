@@ -150,12 +150,16 @@ func Chain(events []Event) (string, []int) {
 	prev := ""
 	for _, ev := range events {
 		canonical := canonicalEvent(ev)
+		// One number per event, whatever is wrong with it: the list is
+		// what the console shows as "the chain breaks here", and an event
+		// that carries both a wrong link and a wrong hash is one place in
+		// the story and not two.
 		if ev.Prev != prev {
 			broken = append(broken, ev.Seq)
 		}
 		sum := sha256.Sum256([]byte(prev + "|" + canonical))
 		want := hex.EncodeToString(sum[:])
-		if ev.Hash != want {
+		if ev.Hash != want && ev.Prev == prev {
 			broken = append(broken, ev.Seq)
 		}
 		prev = want

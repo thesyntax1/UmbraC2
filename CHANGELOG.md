@@ -300,6 +300,22 @@ not.
   of statements and four mutations -- an unknown command open to a viewer, a
   `Known` that answers yes to everything, a capability list that ignores the
   role, a table that loses an entry -- are each caught;
+- **a broken chain of custody said the same event twice**: `Chain` added the
+  sequence number of an event once for a link that does not fit and again for a
+  hash that does not match, so a chain that broke at one event reported
+  `[1 2 2]`.  The list is what the console prints as "the chain breaks here",
+  and one event is one place in the story; it now holds one number per event.
+  The chain has its own tests as well, from the side of the numbers it returns:
+  which event breaks first, that every event after an edit is broken and none
+  before it, that a removal and an edit are two different breaks, that an empty
+  chain has no head and no break, and that the first event hashes over an empty
+  prefix, a separator and its own canonical bytes -- a third party with the
+  file can recompute it.  `Touch` writes the story of the evidence and refuses
+  a case that is not there and a case that is closed; `HashBytes` is the same
+  hash the case carries; `SetPath` is what makes `Path` the answer to "which
+  file do I hand over".  The package goes from 69% to 84% of statements and
+  four mutations -- a duplicated number, an unchecked link, a missing
+  separator, a `Touch` that writes nothing -- are each caught;
 - **a burned host and a quiet window** are the two refusals in front of every
   task, and neither had a test: the gate that stops work for an agent the
   operator burned, and the one that stops it during a maintenance window.  Both
