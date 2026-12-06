@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"syscall"
 )
 
 // The shell of the host the implant runs on.
@@ -23,8 +24,28 @@ import (
 
 // shellCommand is the shell that runs a line, and the flag that says a line
 // follows.  The context is the operator's time limit, when there is one.
+//
+// The child gets a process group of its own, and the timeout kills the group.
+// Killing only the shell is not enough, and this is the fault the timeout test
+// found: `sh -c "sleep 30"` may run the command in a child of its own, the
+// shell dies at the deadline and the `sleep` keeps running -- and because it
+// still holds the pipe, `CombinedOutput` waits for it.  A one-second timeout
+// took thirty seconds and came back with exit code -1 and no output at all.
+//
+// Killing the group also takes the grandchildren a command started, which is
+// the difference between "the line was stopped" and "the line was asked to
+// stop".
 func shellCommand(ctx context.Context, line string) *exec.Cmd {
-	return exec.CommandContext(ctx, "/bin/sh", "-c", line)
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", line)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A timeout kills the group, not just the shell.
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	return cmd
 }
 
 // shellName is how the platform is described in a report.

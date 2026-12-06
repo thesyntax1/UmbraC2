@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -34,7 +35,22 @@ import (
 // follows.
 func shellCommand(ctx context.Context, line string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "cmd.exe", "/c", cmdLine(line))
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
+		CreationFlags: 0x00000200, // CREATE_NEW_PROCESS_GROUP
+	}
+	// Killing the shell leaves the command it started running: `cmd /c
+	// timeout 30` is a `timeout.exe` with the shell above it.  `taskkill /T`
+	// takes the tree, which is what the deadline means.
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		kill := exec.Command("taskkill", "/T", "/F", "/PID",
+			strconv.Itoa(cmd.Process.Pid))
+		kill.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+		return kill.Run()
+	}
 	return cmd
 }
 

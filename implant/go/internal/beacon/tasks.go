@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -197,9 +196,12 @@ func (b *Beacon) taskShell(args map[string]any) Outcome {
 	if cmdline == "" {
 		return Outcome{Code: 2, Err: "the shell task needs a cmd argument"}
 	}
-	if runtime.GOOS == "windows" {
-		return Outcome{Code: 2, Err: "the shell task of this implant needs a POSIX shell"}
-	}
+	// The shell is the host's, chosen per build: /bin/sh on a POSIX host and
+	// cmd.exe on a Windows one.  It used to be refused here on Windows, which
+	// was true when the shell was "/bin/sh" written into the caller and is not
+	// true now that it is named once, per build, in shell_unix.go and
+	// shell_windows.go.
+	//
 	// The operator may bound the work: the server puts the timeout in the
 	// arguments of the task, and the implant stops the command when it is
 	// out of time.
