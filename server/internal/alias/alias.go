@@ -17,6 +17,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -147,6 +149,11 @@ func (r *Registry) Register(a Alias) error {
 	if a.Created.IsZero() {
 		a.Created = time.Now().UTC()
 	}
+	// A caller may hand a template an int where the file would have given
+	// a float64 and the beacon would have read neither.  The namespace
+	// stores one shape, so a template expands the same before and after a
+	// restart.
+	a.Args = normaliseArgs(a.Args)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(r.byName) >= MaxAliases {
@@ -250,8 +257,24 @@ func (r *Registry) Load() error {
 		return fmt.Errorf("alias: read %s: %w", path, err)
 	}
 	var list []Alias
-	if err := json.Unmarshal(raw, &list); err != nil {
+	// The numbers are decoded as json.Number and then given back as the
+	// integers they were.  `json.Unmarshal` into `map[string]any` produces a
+	// float64 for every number, and the beacon reads a numeric argument with
+	// a type switch over int64 and uint64 -- a float64 falls through to the
+	// default, so a template that says "the last 200 lines" ran with the
+	// beacon's own default after a restart.  And a number past 2^53 cannot
+	// be a float64 at all: 9007199254740993 came back as 9007199254740992.
+	//
+	// Decoding with UseNumber keeps every digit; renumbers then hands each
+	// one back as the narrowest integer that holds it, or as a float64 when
+	// it is a fraction.
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.UseNumber()
+	if err := dec.Decode(&list); err != nil {
 		return fmt.Errorf("alias: parse %s: %w", path, err)
+	}
+	for i := range list {
+		list[i].Args = renumbers(list[i].Args)
 	}
 	for _, a := range list {
 		if a.Name == "" {
@@ -267,6 +290,115 @@ func (r *Registry) Load() error {
 		}
 	}
 	return nil
+}
+
+// normaliseArgs makes every number in a template the type the beacon reads.
+//
+// An `int` written by a caller in this process and an `int64` read from the
+// file are the same number; one type has to win, or a template behaves
+// differently before and after a restart.
+func normaliseArgs(args map[string]any) map[string]any {
+	if args == nil {
+		return nil
+	}
+	out := make(map[string]any, len(args))
+	for k, v := range args {
+		out[k] = normaliseValue(v)
+	}
+	return out
+}
+
+// normaliseValue is normaliseArgs for one value.
+func normaliseValue(v any) any {
+	switch value := v.(type) {
+	case int:
+		return int64(value)
+	case int8:
+		return int64(value)
+	case int16:
+		return int64(value)
+	case int32:
+		return int64(value)
+	case int64:
+		return value
+	case uint:
+		return uint64(value)
+	case uint8:
+		return uint64(value)
+	case uint16:
+		return uint64(value)
+	case uint32:
+		return uint64(value)
+	case uint64:
+		return value
+	case float32:
+		return float64(value)
+	case float64:
+		return value
+	case map[string]any:
+		return normaliseArgs(value)
+	case []any:
+		out := make([]any, len(value))
+		for i, item := range value {
+			out[i] = normaliseValue(item)
+		}
+		return out
+	}
+	return v
+}
+
+// renumbers turns the json.Number values of a decoded argument map into the
+// types the beacon reads.
+//
+// A whole number becomes int64, or uint64 when it is too large for an int64; a
+// fraction stays a float64.  Everything that is not a number is left alone,
+// and a nested map or list is walked, because an argument may be either.
+func renumbers(args map[string]any) map[string]any {
+	if args == nil {
+		return nil
+	}
+	out := make(map[string]any, len(args))
+	for k, v := range args {
+		out[k] = renumber(v)
+	}
+	return out
+}
+
+// renumber is renumbers for one value.
+func renumber(v any) any {
+	switch value := v.(type) {
+	case json.Number:
+		return numberValue(value)
+	case map[string]any:
+		return renumbers(value)
+	case []any:
+		out := make([]any, len(value))
+		for i, item := range value {
+			out[i] = renumber(item)
+		}
+		return out
+	}
+	return v
+}
+
+// numberValue is the narrowest Go type that holds a JSON number without
+// changing its value.
+func numberValue(n json.Number) any {
+	text := n.String()
+	if !strings.ContainsAny(text, ".eE") {
+		if i, err := n.Int64(); err == nil {
+			return i
+		}
+		if u, err := strconv.ParseUint(text, 10, 64); err == nil {
+			return u
+		}
+	}
+	f, err := n.Float64()
+	if err != nil {
+		// A number that is neither: the text is all that is left of it.
+		return text
+	}
+	return f
 }
 
 // Save writes the namespace to the disk.
