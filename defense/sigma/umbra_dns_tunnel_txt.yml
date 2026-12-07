@@ -1,5 +1,6 @@
 title: UmbraC2 DNS Tunnel Query Pattern
 id: 5b1f0e2a-7c3d-4a10-9e55-1a2b3c4d5e66
+name: umbra_dns_tunnel_txt
 status: experimental
 level: medium
 description: >

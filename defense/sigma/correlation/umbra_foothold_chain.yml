@@ -1,5 +1,6 @@
 title: UmbraC2 Foothold — Staged Copy, Then a Run Entry, Then a Check-In
 id: 5b1f0e2a-7c3d-4a10-9e55-1a2b3c4d5e71
+name: umbra_foothold_chain
 status: experimental
 level: critical
 description: >

@@ -1,5 +1,6 @@
 title: UmbraC2 Lateral Session (member rule of a correlation)
 id: 5b1f0e2a-7c3d-4a10-9e55-1a2b3c4d5e73
+name: umbra_lateral_session
 status: experimental
 level: low
 description: >
@@ -46,7 +47,13 @@ detection:
     DestinationIp:
       - '127.0.0.1'
       - '::1'
-  condition: 1 of (selection_smb, selection_winrm, selection_rpc, selection_ssh) and not filter_local
+  # `1 of (a, b, c)` is the form the Sigma spec shows, but pySigma -- the
+  # reference implementation every converter uses -- rejects it: its grammar
+  # accepts `1 of pattern_*` and `1 of them`, not an inline list.  The
+  # disjunction is written out so that the rule converts instead of merely
+  # parsing.  This file shipped in a state that would not convert; the fix is
+  # here and the check that would have caught it is defense/tools/render.py.
+  condition: (selection_smb or selection_winrm or selection_rpc or selection_ssh) and not filter_local
 falsepositives:
   - Every workstation in a domain, all day.  Use this rule only as a member
     of the correlation above, or with a destination allowlist of your own

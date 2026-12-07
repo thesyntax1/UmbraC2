@@ -1,5 +1,6 @@
 title: UmbraC2 Run-Key Value Pointing at a User-Writable Executable
 id: 5b1f0e2a-7c3d-4a10-9e55-1a2b3c4d5e62
+name: umbra_persistence_run_key
 status: experimental
 level: high
 description: >

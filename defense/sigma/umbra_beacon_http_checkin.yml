@@ -1,5 +1,6 @@
 title: UmbraC2 Beacon Check-In Over HTTP or WebSocket
 id: 5b1f0e2a-7c3d-4a10-9e55-1a2b3c4d5e65
+name: umbra_beacon_http_checkin
 status: experimental
 level: medium
 description: >
