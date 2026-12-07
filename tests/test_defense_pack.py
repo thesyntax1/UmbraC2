@@ -45,12 +45,10 @@ def rule_files():
 
 
 def sigma_files():
-    directory = os.path.join(PACK, "sigma")
-    return sorted(
-        os.path.join(directory, name)
-        for name in os.listdir(directory)
-        if name.endswith((".yml", ".yaml"))
-    )
+    out = []
+    for base, _dirs, names in os.walk(os.path.join(PACK, "sigma")):
+        out.extend(os.path.join(base, n) for n in names if n.endswith((".yml", ".yaml")))
+    return sorted(out)
 
 
 def compile_all():
@@ -66,13 +64,27 @@ def test_every_rule_file_compiles(path):
 def test_every_sigma_rule_has_the_fields_sigma_requires(path):
     doc = yaml.safe_load(open(path, encoding="utf-8"))
     assert isinstance(doc, dict), "a Sigma file is one YAML document"
-    for field in ("title", "id", "status", "level", "description", "logsource",
-                  "detection", "falsepositives", "tags"):
+    for field in ("title", "id", "status", "level", "description",
+                  "falsepositives", "tags"):
         assert field in doc, f"{field} is missing"
-    assert "condition" in doc["detection"], "a detection without a condition is prose"
+    if "correlation" in doc:
+        # the correlation schema: no logsource, no detection, members named
+        assert "logsource" not in doc and "detection" not in doc
+        assert {"type", "rules", "group-by", "timespan"} <= set(doc["correlation"])
+    else:
+        assert "condition" in doc["detection"], "a detection without a condition is prose"
+        assert "logsource" in doc
     assert isinstance(doc["falsepositives"], list), "falsepositives must be a list"
     assert len(str(doc["id"]).split("-")) == 5, "the id must be UUID-shaped"
     assert doc["level"] in {"informational", "low", "medium", "high", "critical"}
+
+
+def test_correlation_members_are_rule_files():
+    stems = {os.path.splitext(os.path.basename(p))[0] for p in sigma_files()}
+    for path in sigma_files():
+        doc = yaml.safe_load(open(path, encoding="utf-8"))
+        for member in (doc.get("correlation") or {}).get("rules", []):
+            assert member in stems, f"{path}: member {member!r} is not a rule file"
 
 
 def test_sigma_ids_are_unique():
@@ -163,3 +175,140 @@ def test_the_verifier_passes():
 def test_the_constants_have_not_drifted():
     result = run_tool("check_constants.py")
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+# ---------------------------------------------------------------------------
+# The tools a defender runs, tested as tools
+# ---------------------------------------------------------------------------
+
+def test_scanner_self_test_passes():
+    """The scanner's own claim: the files that carry an artefact trip the rule."""
+    result = subprocess.run(
+        [sys.executable, os.path.join(PACK, "tools", "scan.py"), "--self-test"],
+        cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "self-test passed" in result.stdout
+
+
+def test_scanner_finds_the_implant_in_its_own_source(tmp_path):
+    """A real scan of a real tree: the beacon's sources must produce hits."""
+    report = tmp_path / "report.json"
+    result = subprocess.run(
+        [sys.executable, os.path.join(PACK, "tools", "scan.py"),
+         "--json", str(report), os.path.join(ROOT, "implant", "rust", "src")],
+        cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 1, "a tree that holds the beacon must produce hits\n" + result.stdout
+    doc = json.loads(report.read_text())
+    assert doc["scanned"] > 10
+    rules = {h["rule"] for h in doc["hits"]}
+    assert "UmbraC2_Protocol_Constants" in rules
+    assert "UmbraC2_Behaviour_Credential_Access" in rules
+
+
+def test_scanner_is_quiet_and_exits_zero_on_a_clean_tree(tmp_path):
+    clean = tmp_path / "clean"
+    clean.mkdir()
+    (clean / "notes.txt").write_text("nothing to see here\n")
+    result = subprocess.run(
+        [sys.executable, os.path.join(PACK, "tools", "scan.py"), str(clean)],
+        cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "no hit" in result.stdout
+
+
+def test_scanner_gates_on_severity(tmp_path):
+    """--fail-on turns an exit code into a policy a pipeline can use."""
+    report = tmp_path / "r.json"
+    result = subprocess.run(
+        [sys.executable, os.path.join(PACK, "tools", "scan.py"), "--fail-on", "critical",
+         "--json", str(report), os.path.join(ROOT, "implant", "rust", "src")],
+        cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 3, "a critical hit must fail a --fail-on critical gate\n" + result.stdout
+
+
+def test_audit_ledger_verifies_a_real_chain(tmp_path):
+    """The chain is the framework's; the tool restates it.
+
+    The fixture is written by the tool's own chain_hash, and the test asserts
+    the property that matters: an edit is caught at the first line that lies.
+    The Go implementation is the reference and is exercised by
+    server/internal/audit's own tests; here the question is whether the
+    restatement agrees with itself and reports the truth.
+    """
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "audit_ledger", os.path.join(PACK, "tools", "audit_ledger.py"))
+    ledger = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ledger)
+
+    head = ""
+    lines = []
+    for i, cmd in enumerate(["agent.list", "task.run", "persist"]):
+        entry = {"at": f"2026-01-02T03:04:0{i}Z", "operator": "alice", "cmd": cmd,
+                 "ok": True, "ms": 10 + i}
+        entry["hash"] = ledger.chain_hash(head, entry)
+        head = entry["hash"]
+        lines.append(json.dumps(entry, separators=(",", ":")))
+    path = tmp_path / "audit.log"
+    path.write_text("\n".join(lines) + "\n")
+
+    good = subprocess.run([sys.executable, os.path.join(PACK, "tools", "audit_ledger.py"),
+                           "verify", str(path)], capture_output=True, text=True)
+    assert good.returncode == 0, good.stdout + good.stderr
+    assert head in good.stdout
+
+    tampered = tmp_path / "tampered.log"
+    tampered.write_text(path.read_text().replace('"cmd":"persist"', '"cmd":"wipe.run"'))
+    bad = subprocess.run([sys.executable, os.path.join(PACK, "tools", "audit_ledger.py"),
+                          "verify", str(tampered)], capture_output=True, text=True)
+    assert bad.returncode == 1
+    assert "BROKEN" in bad.stdout and ":3:" in bad.stdout
+
+
+def test_audit_ledger_reads_a_deleted_line_as_a_break(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "audit_ledger2", os.path.join(PACK, "tools", "audit_ledger.py"))
+    ledger = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ledger)
+    head = ""
+    lines = []
+    for i in range(3):
+        entry = {"at": f"2026-01-02T03:04:0{i}Z", "operator": "alice", "cmd": "agent.list",
+                 "ok": True, "ms": 1}
+        entry["hash"] = ledger.chain_hash(head, entry)
+        head = entry["hash"]
+        lines.append(json.dumps(entry, separators=(",", ":")))
+    path = tmp_path / "audit.log"
+    path.write_text("\n".join([lines[0], lines[2]]) + "\n")
+    result = subprocess.run([sys.executable, os.path.join(PACK, "tools", "audit_ledger.py"),
+                             "verify", str(path)], capture_output=True, text=True)
+    assert result.returncode == 1
+
+
+def test_coverage_table_is_current_and_complete():
+    result = subprocess.run(
+        [sys.executable, os.path.join(PACK, "tools", "coverage.py"), "--check"],
+        cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    text = open(os.path.join(PACK, "COVERAGE.md"), encoding="utf-8").read()
+    rows = [l for l in text.splitlines() if l.startswith("| `")]
+    assert len(rows) >= 100, f"only {len(rows)} task rows in the coverage table"
+    for verdict in ("covered", "partial", "blind", "out of scope"):
+        assert f"| {verdict} |" in text or f"**{verdict}**" in text
+
+
+def test_coverage_verdicts_name_rules_that_exist():
+    """A verdict that cites a rule which is not in the pack is a lie about coverage."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "coverage_mod", os.path.join(PACK, "tools", "coverage.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    stems = {os.path.splitext(os.path.basename(p))[0] for p in sigma_files()}
+    prefix_ok = ("umbra_persistence_*",)
+    for kind, (verdict, rule, _source, _why) in mod.COVERED.items():
+        if rule in ("—",) or rule in prefix_ok:
+            continue
+        assert rule in stems or rule.startswith("UmbraC2_"), (
+            f"{kind}: the verdict cites {rule!r}, which is not a rule in the pack")

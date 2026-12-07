@@ -25,21 +25,35 @@ defense/
 │   ├── umbra_process_injection.yml        remote thread
 │   ├── umbra_beacon_http_checkin.yml      proxy / Zeek / NDR
 │   ├── umbra_dns_tunnel_txt.yml           resolver logs
-│   └── umbra_android_install.yml          EMM / package install
+│   ├── umbra_android_install.yml          EMM / package install
+│   ├── umbra_lateral_session.yml          member rule of a correlation
+│   └── correlation/
+│       ├── umbra_foothold_chain.yml       staged copy → Run key → check-in
+│       └── umbra_credential_then_lateral.yml  creds → a session out
 ├── iocs/iocs.json            every indicator, with the source line it came from
 ├── telemetry/telemetry-map.md  which log sees which act, and the gaps
+├── COVERAGE.md               every task kind in the protocol, against this pack
 └── tools/
     ├── verify_pack.py        compiles the rules, checks the positives/negatives
-    └── check_constants.py    the pack against the code: no drift
+    ├── check_constants.py    the pack against the code: no drift
+    ├── coverage.py           generates COVERAGE.md, fails on a kind with no verdict
+    ├── scan.py               scans a tree with the rules; --self-test is a CI gate
+    └── audit_ledger.py       reads a seized team-server ledger, verifies the chain
 ```
+
+`scan.py` and `audit_ledger.py` are the two tools a defender runs rather than
+reads. The first one walks a host with the rules and prints each hit with the
+strings that produced it; the second one takes the operators' own audit ledger
+-- the most complete record of an engagement that exists anywhere -- and says
+whether its hash chain is intact before reading it.
 
 ## Run it
 
 ```
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python defense/tools/verify_pack.py --check
-.venv/bin/python defense/tools/check_constants.py --check
-.venv/bin/python -m pytest tests/test_defense_pack.py -q
+make test-defense                      # all four checks, the same ones CI runs
+.venv/bin/python defense/tools/scan.py /path/to/a/suspect/host
+.venv/bin/python defense/tools/audit_ledger.py verify /seized/audit.log
 ```
 
 The first command is what CI runs. It fails when a rule does not compile,
@@ -94,12 +108,13 @@ muted.
   defender who has the server (a seized host, an image) has its own audit
   trail, which is far better than a rule: `umbra audit --verify` answers
   "was a line edited after the fact".
-* **It does not cover every task in `docs/PROTOCOL.md`.** The pack covers
-  the acts that leave a trace a *stock* host records: persistence, credential
-  access, injection, the transports, the phone install. Tasks that live
-  entirely inside the process (`sysinfo`, `ps`, `ls`) leave nothing a
-  default installation logs, and a rule for them would be a rule about
-  reading files.
+* **It does not cover every task in `docs/PROTOCOL.md`, and it says so per
+  kind.** [`COVERAGE.md`](COVERAGE.md) is generated from the protocol
+  itself: 108 task kinds, each with a verdict (`covered`, `partial`,
+  `blind`, `out of scope`), the rule that covers it and the log that has to
+  be on. The count today is 23 covered, 25 partial, 42 blind, 18 out of
+  scope -- and the blind ones are blind for a reason written next to each,
+  not because nobody looked.
 * **It does not replace the telemetry map.** A rule without the source that
   feeds it is a paragraph. Read `telemetry/telemetry-map.md` section 5
   before deploying: it names the five gaps, including the one that matters

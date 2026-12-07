@@ -66,6 +66,23 @@ exist, the second is a directory that belongs to no package
 
 ---
 
+## 2b. The correlations — three acts, one host
+
+A single event is a fact; three in a row is an engagement. The two correlation
+rules join the single-event rules above and are the ones worth alerting on in
+a SOC with limited analyst time.
+
+| Chain | Members | Window | What it means |
+|---|---|---|---|
+| `umbra_foothold_chain` | staged copy → Run key → HTTP check-in | 1 h | the foothold: a file landed, an entry points at it, and it called home |
+| `umbra_credential_then_lateral` | credential access → a session to another host | 1 h | the host learned a password and used it |
+
+Both are grouped by host, both are `temporal_ordered` — the order is the
+finding, and a Run key from last month paired with a fresh download is not
+the same sentence as a staged copy followed by its entry. The member rules
+stay deployed as single-event rules too, at their own (lower) levels, so that
+a backend without correlation support can still express the join itself.
+
 ## 3. The console and the team server
 
 | Trace | Source | Field | Out of the box | Rule |
@@ -77,9 +94,16 @@ exist, the second is a directory that belongs to no package
 The server is the attacker's infrastructure in this scenario; its own audit
 trail is useful to a defender only after the server is seized, and then it
 is the most complete record of what the operator did. `docs/SECURITY.md`
-describes the trail; nothing in this pack detects the server itself, and
-that is on purpose: an infrastructure rule would be a rule about
-*patterns of a C2 server in general*, which is a different project.
+describes the trail.
+
+There is no *detection* rule for the server, on purpose: a rule about "a C2
+server" is a rule about patterns that ordinary software shares. There is a
+*reader*, though, and it is the one thing that turns a seized server into
+evidence: `defense/tools/audit_ledger.py` recomputes the chain of the ledger
+line by line and reports the first line whose hash does not follow from the
+one before it. That is the difference between "we believe this log" and "we
+can show this log was not edited" — and it is the only place in this pack
+where the thing being verified is the product's own claim.
 
 ---
 

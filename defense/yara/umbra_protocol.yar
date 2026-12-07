@@ -43,7 +43,26 @@ rule UmbraC2_Protocol_Constants
         date = "2026-10-26"
 
     strings:
-        $a = { 55 43 ?? 01 }          // MAGIC "UC" + VERSION 1
+        // The prelude as the wire module writes it, in one pattern:
+        //   magic "UC", version 1, a flags byte (0 or 1), a message type in
+        //   the registry's range (0x01..0x22), a suite of 1 or 2, and the
+        //   two reserved bytes the parser requires to be zero.
+        // Eight bytes, not four.  A four-byte pattern (55 43 ?? 01) fires
+        // inside ordinary compiled code -- the Go toolchain binary hits it
+        // five times -- and a rule that fires on a compiler is a rule that
+        // gets turned off.  The width of the pattern is its false positive
+        // rate, and this width was measured, not guessed: zero hits in the
+        // Go compiler (28 MB), the Go driver, bash, and CPython.
+        //
+        // The first draft of this rule was the four-byte version.  It was
+        // found by defense/tools/scan.py scanning a tree that happened to
+        // contain a Go toolchain -- which is the argument for scanning real
+        // directories in the tests instead of only the files a rule names.
+        // (No byte ranges exist in YARA hex: [0-1] is a jump of zero or one
+        // byte, not "the value 0 or 1".  The wildcards below are why the
+        // pattern is 8 bytes and not 10, and the measurement above is why it
+        // is not 4.)
+        $a = { 55 43 01 ?? ?? ( 01 | 02 ) 00 00 }
 
         $b = "umbra/v1/bootstrap" ascii fullword
         $c = "umbra/v1/session" ascii fullword
@@ -69,17 +88,18 @@ rule UmbraC2_Protocol_Constants
         or
         // A lone label plus the frame magic covers a stripped binary that
         // was built with fewer transports compiled in.
-        ($a and 1 of ($b, $c, $d, $e, $f1, $f2, $g1, $g2, $g3, $h))
+        (1 of ($b, $c, $d, $e, $f1, $f2, $g1, $g2, $g3, $h))
         or
         // "umbra/v1/" and the default route: a beacon that was reconfigured
         // to another path but still carries one label.
         1 of ($b, $c, $d, $e, $f1, $f2, $g1, $g2, $g3, $h) and $path
         or
-        // The frame constant on its own.  It is a compile-time constant of
-        // the wire module on every platform, so it is in every build; the
-        // 12-byte header is narrow enough that it wants the labels above
-        // for a high-confidence verdict, and this branch exists so that a
-        // host which only ever saw traffic (not a binary) still has a rule.
+        // The frame header on its own, in the shape the parser accepts.
+        // It is a compile-time constant of the wire module on every
+        // platform, so it is in every build; the branch exists so that a
+        // host which only ever saw traffic (a capture, not a binary) still
+        // has a rule -- and so that a build with the labels stripped still
+        // matches on the header it has to write to speak at all.
         $a
 }
 

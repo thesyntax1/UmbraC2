@@ -1,0 +1,101 @@
+title: UmbraC2 Lateral Session (member rule of a correlation)
+id: 5b1f0e2a-7c3d-4a10-9e55-1a2b3c4d5e73
+status: experimental
+level: low
+description: >
+  A session started from a workstation-class host to another host over one of
+  the five transports the framework's lateral task kinds use: SMB (445, the
+  carrier of `smb.exec`), WinRM (5985/5986, `winrm.exec`), RPC/DCOM (135,
+  `wmi.exec` and `dcom.exec`), SSH (22, `ssh.exec`) and the named pipe of the
+  pivot over SMB.
+
+  This rule is `low` on its own and is meant to be a member of
+  `umbra_credential_then_lateral.yml`: on its own it alerts on what file
+  servers do, and a standalone deployment of it is a mistake.  It is a
+  separate file so that a backend which only knows single-event rules can
+  still express the correlation in its own query language.
+references:
+  - docs/PROTOCOL.md (wmi.exec, smb.exec, winrm.exec, dcom.exec, ssh.exec)
+  - defense/sigma/correlation/umbra_credential_then_lateral.yml
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.lateral_movement
+  - attack.t1021.002
+  - attack.t1021.003
+  - attack.t1021.004
+logsource:
+  category: network_connection
+  product: windows
+detection:
+  selection_smb:
+    DestinationPort: 445
+    Initiated: true
+  selection_winrm:
+    DestinationPort:
+      - 5985
+      - 5986
+    Initiated: true
+  selection_rpc:
+    DestinationPort: 135
+    Initiated: true
+  selection_ssh:
+    DestinationPort: 22
+    Initiated: true
+  filter_local:
+    DestinationIp:
+      - '127.0.0.1'
+      - '::1'
+  condition: 1 of (selection_smb, selection_winrm, selection_rpc, selection_ssh) and not filter_local
+falsepositives:
+  - Every workstation in a domain, all day.  Use this rule only as a member
+    of the correlation above, or with a destination allowlist of your own
+    domain controllers and file servers.
+fields:
+  - ComputerName
+  - DestinationHostname
+  - DestinationPort
+  - User
+  - Image
+
+# ---- notes --------------------------------------------------------
+
+# # The five task kinds and their transports
+
+
+# | kind | what it reaches | port |
+
+# |---|---|---|
+
+# | `wmi.exec` | WMI over DCOM | 135 (then a dynamic RPC range) |
+
+# | `dcom.exec` | DCOM activation | 135 |
+
+# | `smb.exec` | SMB service control / named pipe | 445 |
+
+# | `winrm.exec` | WinRM / PowerShell remoting | 5985, 5986 |
+
+# | `ssh.exec` | SSH | 22 |
+
+# | `ldap.query` | LDAP — a read, not movement | 389, 636 |
+
+
+# `ldap.query` is deliberately absent: it is reconnaissance of the directory,
+
+# not a session to another host, and including it would make this rule fire on
+
+# every workstation that queries a domain controller, which is all of them.
+
+
+# # Why the level is low
+
+
+# Because the rule is true of a healthy domain.  Its value is entirely in the
+
+# correlation: a `low` connection that follows a `critical` credential read,
+
+# on the same host, within an hour, is the sentence "this host learned a
+
+# password and used it".  Deployed alone, this rule is noise, and the
+
+# `falsepositives` field says so rather than hoping nobody notices.

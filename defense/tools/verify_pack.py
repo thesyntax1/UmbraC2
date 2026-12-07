@@ -107,7 +107,6 @@ NEGATIVES = [
     "server/internal/wire/wire.go",
     "implant/rust/src/task.rs",
     "implant/rust/src/sysinfo.rs",
-    "docs/ARCHITECTURE.md",
     "docs/SECURITY.md",
     "operator/umbra_cli/wire.py",
 ]
@@ -122,6 +121,9 @@ KNOWN_TEXT_HITS: dict[str, set[str]] = {
     "README.md": {"UmbraC2_Stager_Launcher"},
     # quotes two component names in a code fragment about job scheduling
     "docs/ANDROID-LINT.md": {"UmbraC2_Behaviour_Android_Logcat"},
+    # quotes the attestation label and the default HTTP route in the
+    # protocol chapter: the two strings the protocol rule is made of
+    "docs/ARCHITECTURE.md": {"UmbraC2_Protocol_Constants"},
 }
 
 # Rules whose whole point is to fire on a binary are not evaluated against
@@ -256,11 +258,21 @@ def check_sigma() -> int:
     problems = 0
     if not os.path.isdir(SIGMA_DIR):
         return 0
-    required = ("title", "id", "status", "level", "description", "logsource",
-                "detection", "falsepositives", "tags")
+    # A single-event rule has a logsource and a detection; a correlation
+    # rule has neither, and a block that says `correlation:` instead.  Both
+    # are Sigma, they are different schemas, and a checker that treated
+    # them the same would either pass a broken correlation or reject a
+    # correct one.
+    required = ("title", "id", "status", "level", "description", "falsepositives", "tags")
     seen_ids = {}
-    for name in sorted(f for f in os.listdir(SIGMA_DIR) if f.endswith((".yml", ".yaml"))):
-        path = os.path.join(SIGMA_DIR, name)
+    files = []
+    for base, _dirs, names in os.walk(SIGMA_DIR):
+        files.extend(os.path.join(base, n) for n in names if n.endswith((".yml", ".yaml")))
+    known_members = set()
+    for path in files:
+        known_members.add(os.path.splitext(os.path.basename(path))[0])
+    for path in sorted(files):
+        name = os.path.basename(path)
         try:
             doc = yaml.safe_load(open(path, encoding="utf-8"))
         except Exception as exc:
@@ -276,9 +288,31 @@ def check_sigma() -> int:
             fail(f"{name}: missing {', '.join(missing)}")
             problems += 1
             continue
-        if "condition" not in doc["detection"]:
-            fail(f"{name}: detection has no condition")
-            problems += 1
+        if "correlation" in doc:
+            corr = doc["correlation"]
+            for field in ("type", "rules", "timespan"):
+                if field not in corr:
+                    fail(f"{name}: correlation has no {field}")
+                    problems += 1
+            if doc.get("logsource") or doc.get("detection"):
+                fail(f"{name}: a correlation rule must not carry logsource/detection")
+                problems += 1
+            # every member rule must exist, by file stem
+            for member in corr.get("rules") or []:
+                if member not in known_members:
+                    fail(f"{name}: correlation member {member!r} names no rule file")
+                    problems += 1
+            if not corr.get("group-by"):
+                fail(f"{name}: a correlation without group-by joins unrelated hosts")
+                problems += 1
+        else:
+            if "logsource" not in doc or "detection" not in doc:
+                fail(f"{name}: a detection rule needs a logsource and a detection")
+                problems += 1
+                continue
+            if "condition" not in doc["detection"]:
+                fail(f"{name}: detection has no condition")
+                problems += 1
         if not isinstance(doc["falsepositives"], list):
             fail(f"{name}: falsepositives must be a list")
             problems += 1

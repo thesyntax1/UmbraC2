@@ -1,0 +1,106 @@
+title: UmbraC2 Foothold — Staged Copy, Then a Run Entry, Then a Check-In
+id: 5b1f0e2a-7c3d-4a10-9e55-1a2b3c4d5e71
+status: experimental
+level: critical
+description: >
+  The three acts of a foothold, on one host, in order.  Alone, each of them
+  is a medium finding that an analyst has seen before: files land in
+  %LOCALAPPDATA%\Programs, Run keys are written by installers, and small POSTs
+  leave the estate all day.  Together, within an hour, on one machine, they
+  are the engagement starting.
+
+  This is a correlation, not a selection: it is written against the Sigma
+  correlation schema (multi-event, ordered, grouped by host) and it depends on
+  the three member rules being deployed alongside it.
+references:
+  - defense/sigma/umbra_staged_copy.yml
+  - defense/sigma/umbra_persistence_run_key.yml
+  - defense/sigma/umbra_beacon_http_checkin.yml
+  - implant/rust/src/persist.rs (stage_executable, registry_run)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.persistence
+  - attack.t1547.001
+  - attack.command_and_control
+  - attack.t1071.001
+correlation:
+  type: temporal_ordered
+  rules:
+    - umbra_staged_copy
+    - umbra_persistence_run_key
+    - umbra_beacon_http_checkin
+  group-by:
+    - ComputerName
+  timespan: 1h
+falsepositives:
+  - A legitimate per-user installer that also registers a Run key and then
+    calls home.  This is exactly the shape of several real installers, which
+    is why the level is critical only when all three are present and only
+    when the third is the beacon's frame (the member rule checks the body).
+fields:
+  - ComputerName
+  - TargetFilename
+  - TargetObject
+  - uri
+
+# ---- notes --------------------------------------------------------
+
+# # Why ordered, and why an hour
+
+
+# The framework writes the staged copy first (`stage_executable` runs before
+
+# the persistence entry is written -- persist.rs, the body of `install_at`),
+
+# and the first check-in happens on the beacon's own schedule, which the
+
+# operator sets with `--sleep` and `--jitter` and which defaults to a short
+
+# interval during an engagement.  An hour covers the default cadence with room
+
+# for a jitter of 50% and a lost first attempt; an order that is not enforced
+
+# would let a stale Run key from last month pair with a fresh installer
+
+# download and produce a critical alert about nothing.
+
+
+# # What a responder does with it
+
+
+# 1. The `TargetFilename` is the staged copy: hash it, and check whether it was
+
+#    ever signed.
+
+# 2. The `TargetObject` is the Run value: pull its data, and the whole key's
+
+#    value list for the same account.
+
+# 3. The `uri` is the destination: block it at the egress, and pull the last
+
+#    hour of that proxy's logs for every other host that talked to it -- a
+
+#    foothold is rarely one machine.
+
+# 4. Then the artefacts in `defense/iocs/iocs.json` (`path.state_dir`,
+
+#    `path.persist_state`) tell you what the implant *installed*, not just what
+
+#    it ran.
+
+
+# # Why this file is in a subdirectory
+
+
+# Sigma's correlation rules are a different schema from a detection rule: they
+
+# have no `logsource` and no `detection`, and a backend that does not support
+
+# them will either ignore the file or fail on it.  Keeping them in
+
+# `correlation/` lets a deployment copy `sigma/*.yml` and leave the rest, which
+
+# is what most SIEM pipelines do.  `defense/tools/verify_pack.py` parses both
+
+# schemas and checks the shape of each.

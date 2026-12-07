@@ -111,13 +111,13 @@ def check(code: dict) -> int:
     # 1. the magic in the YARA pattern is the magic in the code
     if code["magic_bytes"] != [0x55, 0x43]:
         problems += fail(f"the wire magic moved: code says {code['magic_bytes']}, the pack says 0x55 0x43")
-    elif "{ 55 43 ?? 01 }" not in rule_text:
+    elif "55 43 01" not in rule_text:
         problems += fail("the frame-header pattern is missing from the rules")
     else:
         problems += ok("wire magic 0x55 0x43 and version 1: code, rules and IOC agree")
 
     if code["wire_version"] != 1:
-        problems += fail(f"the wire version moved to {code['wire_version']}; the frame pattern ends in 01")
+        problems += fail(f"the wire version moved to {code['wire_version']}; the frame pattern pins version 01")
     else:
         problems += ok("wire version 1")
 

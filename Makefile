@@ -61,11 +61,15 @@ test-rust: ## cargo test (unit tests + contracts/vectors.json conformance)
 test-py: ## pytest (protocol vectors + end-to-end against the mock server)
 	@$(PYTHON) -m pytest tests -q
 
-test-defense: ## the defence pack: rules compile, constants match the code (needs yara-python + PyYAML)
+test-defense: ## the defence pack: rules, constants, coverage, scanner (needs yara-python + PyYAML)
 	@echo ">> python defense/tools/verify_pack.py --check"
 	@$(PYTHON) defense/tools/verify_pack.py --check
 	@echo ">> python defense/tools/check_constants.py --check"
 	@$(PYTHON) defense/tools/check_constants.py --check
+	@echo ">> python defense/tools/coverage.py --check"
+	@$(PYTHON) defense/tools/coverage.py --check
+	@echo ">> python defense/tools/scan.py --self-test"
+	@$(PYTHON) defense/tools/scan.py --self-test
 
 check-vectors: ## verify every implementation agrees on the wire constants
 	@$(PYTHON) tools/check_consistency.py
