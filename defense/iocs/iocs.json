@@ -1,0 +1,609 @@
+{
+  "$comment": [
+    "UmbraC2 — indicators of compromise, with provenance.",
+    "",
+    "Every entry was read out of this repository and carries the file it was",
+    "read from. Nothing here is inferred, guessed or copied from a threat feed:",
+    "a defender who doubts an indicator can open the source file and see it.",
+    "",
+    "The indicators are of three kinds, and they are NOT equally durable:",
+    "  * protocol / label strings -- survive every rebuild, every transport and",
+    "    every implant language; the strongest indicators in the file.",
+    "  * paths and artefact names -- survive a rebuild of the same source but a",
+    "    determined operator can rename the state directory; medium.",
+    "  * names and banners -- an operator who patches the binary removes them;",
+    "    weak alone, useful when two of them appear on one host.",
+    "The 'confidence' field says which kind an entry is.",
+    "",
+    "Maintained with defense/tools/collect_iocs.py, which re-reads the source",
+    "files and refuses to write a file whose entries no longer exist in them."
+  ],
+  "schema": "umbra-defense-iocs/1",
+  "generated_by": "defense/tools/collect_iocs.py",
+  "source_revision": "working tree (see defense/README.md: the pack is versioned with the code it describes)",
+  "verified_on": "2026-10-26",
+  "indicator_kinds": [
+    "protocol-string",
+    "path",
+    "name",
+    "registry",
+    "android"
+  ],
+  "indicators": [
+    {
+      "id": "proto.magic",
+      "kind": "protocol-string",
+      "confidence": "high",
+      "value": "55 43 ?? 01",
+      "note": "the 12-byte prelude: magic 'UC' then version 1; the last byte is flags and may be 0x01 on a bootstrap frame. See docs/PROTOCOL.md.",
+      "source": "implant/rust/src/wire.rs",
+      "source_literal": "0x55, 0x43",
+      "derivation": "the magic bytes are written as a Rust array; the YARA pattern 55 43 comes from it",
+      "source_ref": ""
+    },
+    {
+      "id": "proto.label.bootstrap",
+      "kind": "protocol-string",
+      "confidence": "high",
+      "value": "umbra/v1/bootstrap",
+      "note": "HKDF info string of the bootstrap key",
+      "source": "implant/rust/src/crypto.rs",
+      "source_literal": "umbra/v1/bootstrap",
+      "source_ref": "19"
+    },
+    {
+      "id": "proto.label.session",
+      "kind": "protocol-string",
+      "confidence": "high",
+      "value": "umbra/v1/session",
+      "source": "implant/rust/src/crypto.rs",
+      "source_literal": "umbra/v1/session",
+      "source_ref": "23"
+    },
+    {
+      "id": "proto.label.rekey",
+      "kind": "protocol-string",
+      "confidence": "high",
+      "value": "umbra/v1/rekey",
+      "source": "implant/rust/src/crypto.rs",
+      "source_literal": "umbra/v1/rekey",
+      "source_ref": "24"
+    },
+    {
+      "id": "proto.label.attest",
+      "kind": "protocol-string",
+      "confidence": "high",
+      "value": "umbra/w1/attest",
+      "note": "note the 'w1', not 'v1': it is in the source like that, and it is a useful way to tell a copy of this framework from a lookalike",
+      "source": "implant/rust/src/crypto.rs",
+      "source_literal": "umbra/w1/attest",
+      "source_ref": "22"
+    },
+    {
+      "id": "proto.p2p.hello",
+      "kind": "protocol-string",
+      "confidence": "high",
+      "value": "umbra/v1/p2p/hello",
+      "note": "peer link between two implants: a pivot chain was built",
+      "source": "implant/rust/src/tunnel.rs",
+      "source_literal": "umbra/v1/p2p/hello",
+      "source_ref": "659"
+    },
+    {
+      "id": "proto.p2p.ack",
+      "kind": "protocol-string",
+      "confidence": "high",
+      "value": "umbra/v1/p2p/ack",
+      "source": "implant/rust/src/tunnel.rs",
+      "source_literal": "umbra/v1/p2p/ack",
+      "source_ref": "688"
+    },
+    {
+      "id": "proto.vpn.init",
+      "kind": "protocol-string",
+      "confidence": "high",
+      "value": "umbra/v1/vpn/init",
+      "source": "implant/rust/src/vpn.rs",
+      "source_literal": "umbra/v1/vpn/init",
+      "source_ref": "45"
+    },
+    {
+      "id": "proto.vpn.resp",
+      "kind": "protocol-string",
+      "confidence": "high",
+      "value": "umbra/v1/vpn/resp",
+      "source": "implant/rust/src/vpn.rs",
+      "source_literal": "umbra/v1/vpn/resp",
+      "source_ref": "47"
+    },
+    {
+      "id": "proto.vpn.dh",
+      "kind": "protocol-string",
+      "confidence": "high",
+      "value": "umbra/v1/vpn/dh",
+      "source": "implant/rust/src/vpn.rs",
+      "source_literal": "umbra/v1/vpn/dh",
+      "source_ref": "49"
+    },
+    {
+      "id": "proto.mail.secret",
+      "kind": "protocol-string",
+      "confidence": "high",
+      "value": "umbra/v1/mail/secret",
+      "note": "the mail transport; the value is what a sinkhole must look for in the subject or body",
+      "source": "implant/rust/src/mail.rs",
+      "source_literal": "umbra/v1/mail/secret",
+      "source_ref": "43"
+    },
+    {
+      "id": "net.iface",
+      "kind": "name",
+      "confidence": "high",
+      "value": "umbra0",
+      "note": "the layer-3 tunnel interface name; visible in `ip link` on a host that joined a tunnel",
+      "source": "implant/rust/src/vpn.rs",
+      "source_literal": "umbra0",
+      "source_ref": "52"
+    },
+    {
+      "id": "path.state_dir",
+      "kind": "path",
+      "confidence": "medium",
+      "value": "~/.umbra/",
+      "note": "state of the implant on Linux and macOS. The directory holds persist.state, journal.state, evade.state, deadman.state and the staged binary.",
+      "source": "implant/rust/src/persist.rs",
+      "source_literal": ".umbra",
+      "derivation": "the source holds STATE_DIR = \".umbra\"; the leading ~/ is how it renders on a host",
+      "source_ref": ""
+    },
+    {
+      "id": "path.persist_state",
+      "kind": "path",
+      "confidence": "medium-high",
+      "value": "~/.umbra/persist.state",
+      "note": "UPK-encoded map: top level 'entries' array, each entry with technique/name/trigger/location/detail/binary/state/installed_at",
+      "source": "implant/rust/src/persist.rs",
+      "source_literal": "persist.state",
+      "derivation": "STATE_FILE = \"persist.state\" joined onto STATE_DIR",
+      "source_ref": ""
+    },
+    {
+      "id": "path.journal",
+      "kind": "path",
+      "confidence": "medium",
+      "value": "~/.umbra/journal.state",
+      "source": "implant/rust/src/forensics.rs",
+      "source_literal": "journal.state",
+      "derivation": "the source holds the artefact path \"$HOME/.umbra/journal.state\"",
+      "source_ref": ""
+    },
+    {
+      "id": "path.log",
+      "kind": "path",
+      "confidence": "medium",
+      "value": "~/.umbra/umbra.log",
+      "source": "implant/rust/src/forensics.rs",
+      "source_literal": "umbra.log",
+      "derivation": "the source holds \"$HOME/.umbra/umbra.log\"",
+      "source_ref": ""
+    },
+    {
+      "id": "path.staged_windows",
+      "kind": "path",
+      "confidence": "medium-high",
+      "value": "%LOCALAPPDATA%\\Programs\\<name>\\<name>.exe",
+      "note": "the staged copy. With no explicit name the file is '<hostname>-svc.exe' (persist.rs default_name).",
+      "source": "implant/rust/src/persist.rs",
+      "source_literal": "Programs",
+      "derivation": "staged_path() builds LOCALAPPDATA/Programs/<safe>/<safe>.exe",
+      "source_ref": ""
+    },
+    {
+      "id": "path.staged_macos",
+      "kind": "path",
+      "confidence": "medium",
+      "value": "~/Library/Application Support/<name>",
+      "source": "implant/rust/src/persist.rs",
+      "source_literal": "Application Support",
+      "derivation": "staged_path() builds ~/Library/Application Support/<safe>",
+      "source_ref": ""
+    },
+    {
+      "id": "path.staged_linux",
+      "kind": "path",
+      "confidence": "medium",
+      "value": "~/.local/bin/<name>",
+      "source": "implant/rust/src/persist.rs",
+      "source_literal": "home().join(\".local\").join(\"bin\")",
+      "derivation": "staged_path() builds ~/.local/bin/<safe>",
+      "source_ref": ""
+    },
+    {
+      "id": "reg.run",
+      "kind": "registry",
+      "confidence": "medium-high",
+      "value": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\<name>",
+      "source": "implant/rust/src/persist.rs",
+      "source_literal": "Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+      "derivation": "the source holds the raw string r\"Software\\Microsoft\\Windows\\CurrentVersion\\Run\"",
+      "source_ref": ""
+    },
+    {
+      "id": "reg.runonce",
+      "kind": "registry",
+      "confidence": "medium",
+      "value": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce\\<name>",
+      "source": "implant/rust/src/persist.rs",
+      "source_literal": "RunOnce",
+      "derivation": "r\"...\\CurrentVersion\\RunOnce\"",
+      "source_ref": ""
+    },
+    {
+      "id": "reg.explorer_run",
+      "kind": "registry",
+      "confidence": "medium",
+      "value": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Run\\<name>",
+      "source": "implant/rust/src/persist.rs",
+      "source_literal": "Explorer\\Run",
+      "derivation": "r\"...\\CurrentVersion\\Explorer\\Run\"",
+      "source_ref": ""
+    },
+    {
+      "id": "sched.task",
+      "kind": "name",
+      "confidence": "medium",
+      "value": "schtasks /Create /SC <schedule> /TN \"<name>\" /TR \"<staged>\" /F",
+      "note": "the exact command line the implant runs; it is also the argv a command-line telemetry rule sees",
+      "source": "implant/rust/src/persist.rs",
+      "source_literal": "schtasks /Create /SC",
+      "derivation": "the source format string is \"schtasks /Create /SC {schedule} /TN \\\"{task}\\\" /TR ... /F\"",
+      "source_ref": ""
+    },
+    {
+      "id": "unit.systemd.user",
+      "kind": "path",
+      "confidence": "medium-high",
+      "value": "~/.config/systemd/user/<name>.service",
+      "note": "body: [Unit] Description=Background service / ExecStart=<staged> / Restart=always / RestartSec=30 / WantedBy=default.target",
+      "source": "implant/rust/src/persist.rs",
+      "source_literal": ".config/systemd/user",
+      "derivation": "home().join(\".config/systemd/user\").join(\"<name>.service\")",
+      "source_ref": ""
+    },
+    {
+      "id": "unit.systemd.system",
+      "kind": "path",
+      "confidence": "medium",
+      "value": "/etc/systemd/system/<name>.service",
+      "source": "implant/rust/src/persist.rs",
+      "source_literal": "/etc/systemd/system",
+      "derivation": "PathBuf::from(\"/etc/systemd/system\")",
+      "source_ref": ""
+    },
+    {
+      "id": "unit.systemd.timer",
+      "kind": "path",
+      "confidence": "medium",
+      "value": "~/.config/systemd/user/<name>.timer",
+      "note": "OnBootSec=5m, OnUnitActiveSec=15m, Persistent=true",
+      "source": "implant/rust/src/persist.rs",
+      "source_literal": ".timer",
+      "derivation": "the timer file is <name>.timer next to the unit",
+      "source_ref": ""
+    },
+    {
+      "id": "unit.cron",
+      "kind": "name",
+      "confidence": "medium",
+      "value": "@reboot <staged>",
+      "note": "written with: (crontab -l 2>/dev/null | grep -v '<staged>'; echo '<line>') | crontab -",
+      "source": "implant/rust/src/persist.rs",
+      "source_literal": "@reboot",
+      "derivation": "let line = format!(\"@reboot {staged}\")",
+      "source_ref": ""
+    },
+    {
+      "id": "unit.cron_d",
+      "kind": "path",
+      "confidence": "medium",
+      "value": "/etc/cron.d/<name>",
+      "source": "implant/rust/src/persist.rs",
+      "source_literal": "/etc/cron.d",
+      "derivation": "PathBuf::from(\"/etc/cron.d\")",
+      "source_ref": ""
+    },
+    {
+      "id": "unit.rc_local",
+      "kind": "path",
+      "confidence": "medium",
+      "value": "/etc/rc.local",
+      "source": "implant/rust/src/persist.rs",
+      "source_literal": "/etc/rc.local",
+      "source_ref": "1360-1365"
+    },
+    {
+      "id": "unit.profile_d",
+      "kind": "path",
+      "confidence": "medium",
+      "value": "/etc/profile.d/<name>.sh",
+      "source": "implant/rust/src/persist.rs",
+      "source_literal": "/etc/profile.d",
+      "derivation": "\"profile.d\" => PathBuf::from(\"/etc/profile.d\")",
+      "source_ref": ""
+    },
+    {
+      "id": "unit.ld_so_preload",
+      "kind": "path",
+      "confidence": "medium",
+      "value": "/etc/ld.so.preload",
+      "note": "a userland persistence technique of the implant; the file should almost never exist on a normal host",
+      "source": "implant/rust/src/persist.rs",
+      "source_literal": "/etc/ld.so.preload",
+      "source_ref": "1423"
+    },
+    {
+      "id": "unit.launch_agent",
+      "kind": "path",
+      "confidence": "medium-high",
+      "value": "~/Library/LaunchAgents/io.umbra.<name>.plist",
+      "note": "the Label inside the plist is io.umbra.<name>; RunAtLoad and KeepAlive are both true",
+      "source": "implant/rust/src/persist.rs",
+      "source_literal": "Library/LaunchAgents",
+      "derivation": "home().join(\"Library/LaunchAgents\").join(\"io.umbra.<name>.plist\")",
+      "source_ref": ""
+    },
+    {
+      "id": "unit.launch_daemon",
+      "kind": "path",
+      "confidence": "medium",
+      "value": "/Library/LaunchDaemons/io.umbra.<name>.plist",
+      "source": "implant/rust/src/persist.rs",
+      "source_literal": "/Library/LaunchDaemons",
+      "derivation": "PathBuf::from(\"/Library/LaunchDaemons\")",
+      "source_ref": ""
+    },
+    {
+      "id": "env.umbra_server",
+      "kind": "name",
+      "confidence": "high",
+      "value": "UMBRA_SERVER",
+      "note": "stager environment; also the variable a launcher script sets before it starts the binary",
+      "source": "server/internal/stager/stager.go",
+      "source_literal": "UMBRA_SERVER",
+      "source_ref": "250"
+    },
+    {
+      "id": "env.umbra_psk",
+      "kind": "name",
+      "confidence": "high",
+      "value": "UMBRA_PSK",
+      "source": "server/internal/stager/stager.go",
+      "source_literal": "UMBRA_PSK",
+      "source_ref": "252"
+    },
+    {
+      "id": "env.umbra_transport",
+      "kind": "name",
+      "confidence": "high",
+      "value": "UMBRA_TRANSPORT",
+      "source": "server/internal/stager/stager.go",
+      "source_literal": "UMBRA_TRANSPORT",
+      "source_ref": "250-255 (the block of variables)"
+    },
+    {
+      "id": "name.beacon_binary",
+      "kind": "name",
+      "confidence": "medium",
+      "value": "umbra-beacon",
+      "note": "the Cargo bin name and the Go build output; visible in /proc/<pid>/comm and in argv",
+      "source": "implant/rust/Cargo.toml",
+      "source_literal": "umbra-beacon",
+      "source_ref": "13-15, implant/go/cmd/umbra-beacon"
+    },
+    {
+      "id": "name.crate",
+      "kind": "name",
+      "confidence": "medium",
+      "value": "umbra_beacon",
+      "note": "the Rust library name; survives in an unstripped symbol table",
+      "source": "implant/rust/Cargo.toml",
+      "source_literal": "umbra_beacon",
+      "source_ref": "9-11"
+    },
+    {
+      "id": "name.go_module",
+      "kind": "name",
+      "confidence": "high",
+      "value": "github.com/thesyntax1/UmbraC2",
+      "note": "survives -trimpath and -ldflags=-s -w inside the Go build info",
+      "source": "implant/go/go.mod",
+      "source_literal": "github.com/thesyntax1/UmbraC2",
+      "source_ref": "1"
+    },
+    {
+      "id": "http.default_path",
+      "kind": "path",
+      "confidence": "medium",
+      "value": "/api/v1/beacon",
+      "note": "the default HTTP and WebSocket route. Configurable per engagement, so it is weak alone -- but it is what a default build sends.",
+      "source": "implant/rust/src/config.rs",
+      "source_literal": "/api/v1/beacon",
+      "source_ref": "23, 51; implant/rust/src/transport.rs:278"
+    },
+    {
+      "id": "http.default_user_agent",
+      "kind": "name",
+      "confidence": "low",
+      "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+      "note": "the implanted User-Agent is a common browser string and is NOT an indicator by itself; listed so a defender knows what a default build sends, and does not chase it",
+      "source": "implant/rust/src/transport.rs",
+      "source_literal": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+      "source_ref": "509"
+    },
+    {
+      "id": "android.package",
+      "kind": "android",
+      "confidence": "high",
+      "value": "io.umbra.beacon",
+      "source": "implant/android/app/build.gradle",
+      "source_literal": "io.umbra.beacon",
+      "source_ref": "50"
+    },
+    {
+      "id": "android.app_name",
+      "kind": "android",
+      "confidence": "high",
+      "value": "Umbra Beacon",
+      "note": "the label on the launcher and in Settings > Apps",
+      "source": "implant/android/app/src/main/res/values/strings.xml",
+      "source_literal": "Umbra Beacon",
+      "source_ref": "2"
+    },
+    {
+      "id": "android.notif_channel",
+      "kind": "android",
+      "confidence": "high",
+      "value": "UmbraC2 beacon",
+      "note": "the notification channel: the user sees it while the service runs",
+      "source": "implant/android/app/src/main/res/values/strings.xml",
+      "source_literal": "UmbraC2 beacon",
+      "source_ref": "3"
+    },
+    {
+      "id": "android.service.beacon",
+      "kind": "android",
+      "confidence": "high",
+      "value": "io.umbra.beacon.BeaconService",
+      "note": "foregroundServiceType dataSync|microphone",
+      "source": "implant/android/app/src/main/AndroidManifest.xml",
+      "source_literal": "BeaconService",
+      "derivation": "the manifest names the component \".BeaconService\" relative to the package io.umbra.beacon",
+      "source_ref": ""
+    },
+    {
+      "id": "android.service.job",
+      "kind": "android",
+      "confidence": "high",
+      "value": "io.umbra.beacon.UmbraJobService",
+      "source": "implant/android/app/src/main/AndroidManifest.xml",
+      "source_literal": "UmbraJobService",
+      "derivation": "\".UmbraJobService\"",
+      "source_ref": ""
+    },
+    {
+      "id": "android.service.a11y",
+      "kind": "android",
+      "confidence": "high",
+      "value": "io.umbra.beacon.UmbraAccessibilityService",
+      "note": "an accessibility service that is not a screen reader is a finding on its own",
+      "source": "implant/android/app/src/main/AndroidManifest.xml",
+      "source_literal": "UmbraAccessibilityService",
+      "derivation": "\".UmbraAccessibilityService\"",
+      "source_ref": ""
+    },
+    {
+      "id": "android.receiver.admin",
+      "kind": "android",
+      "confidence": "high",
+      "value": "io.umbra.beacon.UmbraAdminReceiver",
+      "source": "implant/android/app/src/main/AndroidManifest.xml",
+      "source_literal": "UmbraAdminReceiver",
+      "derivation": "\".UmbraAdminReceiver\"",
+      "source_ref": ""
+    },
+    {
+      "id": "android.receiver.boot",
+      "kind": "android",
+      "confidence": "high",
+      "value": "io.umbra.beacon.BootReceiver",
+      "note": "BOOT_COMPLETED and MY_PACKAGE_REPLACED",
+      "source": "implant/android/app/src/main/AndroidManifest.xml",
+      "source_literal": "BootReceiver",
+      "derivation": "\".BootReceiver\"",
+      "source_ref": ""
+    },
+    {
+      "id": "android.receiver.alarm",
+      "kind": "android",
+      "confidence": "high",
+      "value": "io.umbra.beacon.AlarmReceiver",
+      "source": "implant/android/app/src/main/AndroidManifest.xml",
+      "source_literal": "AlarmReceiver",
+      "derivation": "\".AlarmReceiver\"",
+      "source_ref": ""
+    },
+    {
+      "id": "android.service.projection",
+      "kind": "android",
+      "confidence": "high",
+      "value": "io.umbra.beacon.ProjectionService",
+      "note": "foregroundServiceType mediaProjection: the screen capture",
+      "source": "implant/android/app/src/main/AndroidManifest.xml",
+      "source_literal": "ProjectionService",
+      "derivation": "\".ProjectionService\"",
+      "source_ref": ""
+    },
+    {
+      "id": "android.action.stop",
+      "kind": "android",
+      "confidence": "high",
+      "value": "io.umbra.beacon.STOP",
+      "source": "implant/android/app/src/main/java/io/umbra/beacon/BeaconService.kt",
+      "source_literal": "io.umbra.beacon.STOP",
+      "source_ref": "30"
+    },
+    {
+      "id": "android.action.proj_stop",
+      "kind": "android",
+      "confidence": "high",
+      "value": "io.umbra.beacon.PROJECTION_STOP",
+      "source": "implant/android/app/src/main/java/io/umbra/beacon/Projection.kt",
+      "source_literal": "io.umbra.beacon.PROJECTION_STOP",
+      "source_ref": "164"
+    },
+    {
+      "id": "android.action.uninstall",
+      "kind": "android",
+      "confidence": "high",
+      "value": "io.umbra.beacon.UNINSTALL_STATUS",
+      "source": "implant/android/app/src/main/java/io/umbra/beacon/Forensics.kt",
+      "source_literal": "io.umbra.beacon.UNINSTALL_STATUS",
+      "source_ref": "38"
+    },
+    {
+      "id": "android.logtag",
+      "kind": "android",
+      "confidence": "medium",
+      "value": "umbra",
+      "note": "android.util.Log tag; visible with `adb logcat -d`",
+      "source": "implant/android/app/src/main/java/io/umbra/beacon/Beacon.kt",
+      "source_literal": "umbra",
+      "source_ref": "187"
+    },
+    {
+      "id": "android.state_files",
+      "kind": "android",
+      "confidence": "medium",
+      "value": "/data/data/io.umbra.beacon/files/{persist,evade,journal,deadman}.state",
+      "note": "the state directory is filesDir of the package; on a rooted or imaged device the four files are the evidence that the implant ran",
+      "source": "implant/android/app/src/main/java/io/umbra/beacon/RemoteConfig.kt",
+      "source_literal": "filesDir",
+      "derivation": "stateDir = context?.filesDir?.absolutePath; the file names are in Persistence.kt/Evasion.kt/Wipe.kt",
+      "source_ref": ""
+    }
+  ],
+  "excluded_on_purpose": [
+    {
+      "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+      "why": "listed above as low confidence and should not be alerted on: it is the User-Agent of a very large share of ordinary traffic"
+    },
+    {
+      "value": "the TLS certificate of the server",
+      "why": "the framework pins the key of the console and the server, and no certificate is shipped in the repository; a defender must derive it from their own capture"
+    },
+    {
+      "value": "every domain and IP",
+      "why": "the deployment files (deploy/server.*.json) name no real host, and the beacon's server comes from the build. A threat feed with a domain in it would be a guess."
+    }
+  ]
+}

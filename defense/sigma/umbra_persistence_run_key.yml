@@ -1,0 +1,79 @@
+title: UmbraC2 Run-Key Value Pointing at a User-Writable Executable
+id: 5b1f0e2a-7c3d-4a10-9e55-1a2b3c4d5e62
+status: experimental
+level: high
+description: >
+  The beacon writes itself into one of three per-user Run keys and points the
+  value at the staged copy in %LOCALAPPDATA%\Programs.  The value name is
+  chosen by the operator: with no explicit name it is "<hostname>-svc"
+  (persist.rs default_name).  The rule alerts on a Run-family value whose data
+  is an executable under a user-writable directory, which is the combination
+  that distinguishes this from the ordinary vendor entries that live in the
+  same keys.
+references:
+  - implant/rust/src/persist.rs (registry.run, registry.runonce, registry.explorer_run)
+  - defense/iocs/iocs.json (reg.run, reg.runonce, reg.explorer_run)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.persistence
+  - attack.t1547.001
+logsource:
+  category: registry_set
+  product: windows
+detection:
+  selection_keys:
+    TargetObject|contains:
+      - '\Software\Microsoft\Windows\CurrentVersion\Run\'
+      - '\Software\Microsoft\Windows\CurrentVersion\RunOnce\'
+      - '\Software\Microsoft\Windows\CurrentVersion\Explorer\Run\'
+  selection_value:
+    Details|contains:
+      - '\AppData\Local\Programs\'
+      - '\AppData\Roaming\'
+      - '\Users\Public\'
+      - '\ProgramData\'
+      - '\Temp\'
+    Details|endswith: '.exe'
+  selection_name:
+    # the default value name; a false positive here is a host genuinely
+    # called <something>-svc, which is rare on a workstation
+    TargetObject|endswith: '-svc'
+  condition: selection_keys and (selection_value or selection_name)
+falsepositives:
+  - Enterprise software that registers a per-user updater in HKCU\...\Run
+  - Remote management agents that run from %ProgramData%
+fields:
+  - TargetObject
+  - Details
+  - User
+  - Image
+
+# ---- notes ---------------------------------------------------------
+
+# # The three keys
+
+
+# `registry.run` writes
+
+# `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\<name>`;
+
+# `registry.runonce` the same under `RunOnce`; `registry.explorer_run` the
+
+# same under `Explorer\Run` (persist.rs lines 1131-1151).  The rule lists all
+
+# three in one selection because the three are one behaviour with three
+
+# locations, and splitting them would produce three alerts for one finding.
+
+
+# # The name
+
+
+# `default_name()` builds `<host>-svc` out of the computer name: every
+
+# character that is not `[A-Za-z0-9]` becomes `-`, the result is trimmed, and
+
+# `-svc` is appended (persist.rs 1016-1033).  A value name that ends in `-svc`
+
+# inside a Run key is therefore not a random collision.

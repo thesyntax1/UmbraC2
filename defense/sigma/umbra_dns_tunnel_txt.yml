@@ -1,0 +1,93 @@
+title: UmbraC2 DNS Tunnel Query Pattern
+id: 5b1f0e2a-7c3d-4a10-9e55-1a2b3c4d5e66
+status: experimental
+level: medium
+description: >
+  The DNS transport encodes a frame into the labels of one query name and
+  reads the answer out of TXT records:
+  <seq>.<chunk>.<agent>.<domain> with TXT answers that are base32 slices of
+  the next frame (server/internal/dnstun/dnstun.go, lines 5-13 and the
+  encoder).  The shape a resolver log sees is what this rule keys on: a long
+  name under one domain, a numeric first label, and a TXT answer whose length
+  is a multiple of the base32 slice the server uses.
+references:
+  - server/internal/dnstun/dnstun.go (the query format and the TXT answers)
+  - implant/rust/src/dns.rs (the client half)
+  - docs/TRANSPORTS.md
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.command_and_control
+  - attack.t1071.004
+  - attack.t1048.003
+logsource:
+  category: dns_query
+  product: zeek
+detection:
+  selection_qtype:
+    qtype_name: 'TXT'
+  selection_long:
+    # the encoder packs the frame into several labels; a normal TXT lookup
+    # (SPF, DKIM, a service record) is short
+    query|re: '^[0-9]{1,10}\.[a-z0-9]{20,}\.[a-z0-9\-]{1,64}\.'
+  condition: selection_qtype and selection_long
+falsepositives:
+  - Some CDNs and anti-spam vendors use long TXT names; the numeric first
+    label is what distinguishes this
+  - A DNS-based telemetry product with a similar encoding
+  - A domain that legitimately encodes data in a TXT lookup (rare)
+fields:
+  - id.orig_h
+  - query
+  - answers
+  - qtype_name
+
+# ---- notes --------------------------------------------------------
+
+# # What the query looks like
+
+
+# ```
+
+# seq=17.chunk=<base32 of 200 bytes>.agent=<agent id>.tunnel.example.com  TXT
+
+# ```
+
+
+# The `<seq>` label is the only part that is a number, and it counts up.  The
+
+# `<chunk>` label is base32 and therefore long and lower-case.  A domain that
+
+# sees both, in that order, repeated, is a tunnel; the rule says "a numeric
+
+# label then a long lower-case label then a third label", which is the shape
+
+# and not the domain.
+
+
+# # The answer side
+
+
+# `answer TXT records, each one base32 of a slice of the next frame`
+
+# (dnstun.go:11).  A TXT answer of 200+ characters is unusual for the record
+
+# types that legitimately use TXT (SPF, DKIM, verification tokens), and a TXT
+
+# answer whose length is exactly the slice size, repeated, is the tunnel.
+
+# A resolver that logs answer sizes can alert on that half alone.
+
+
+# # What this rule does not do
+
+
+# It does not name a domain.  The deployment files in this repository name no
+
+# real one (`deploy/server.*.json`), and a threat feed with a domain in it
+
+# would be a guess.  The rate half of the detection -- many queries to one domain,
+
+# seconds apart, each with one TXT answer -- is a correlation and belongs in
+
+# the SIEM query around this rule, not inside it.

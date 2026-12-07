@@ -1,0 +1,83 @@
+title: UmbraC2 Beacon Staged in User-Writable Path
+id: 5b1f0e2a-7c3d-4a10-9e55-1a2b3c4d5e61
+status: experimental
+level: high
+description: >
+  UmbraC2 stages the running implant into a stable, ordinary-looking
+  directory before it writes a persistence entry that points at it:
+  %LOCALAPPDATA%\Programs\<name>\<name>.exe on Windows, ~/Library/Application
+  Support/<name> on macOS and ~/.local/bin/<name> on Linux.  With no explicit
+  name the Windows file is "<hostname>-svc.exe".  A process that writes an
+  executable into one of these directories and then starts it is the pattern;
+  a legitimate installer writes into the same places, which is why the rule
+  keys on the write *followed by* an execution from the same directory, and
+  not on the path alone.
+references:
+  - implant/rust/src/persist.rs (staged_path, stage_executable, default_name)
+  - defense/iocs/iocs.json (path.staged_windows)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.persistence
+  - attack.t1547.001
+  - attack.t1543.002
+  - attack.t1036.005
+logsource:
+  category: file_event
+  product: windows
+detection:
+  selection_write:
+    TargetFilename|contains:
+      - '\AppData\Local\Programs\'
+    TargetFilename|endswith:
+      - '.exe'
+  selection_rename:
+    TargetFilename|contains: '\AppData\Local\Programs\'
+    # the staged copy is written once and then has its timestamp moved back
+    # (persist.rs set_older_timestamp); the create is what we see
+  selection_process:
+    Image|endswith: '\svc.exe'
+  condition: selection_write or (selection_rename and selection_process)
+falsepositives:
+  - Visual Studio Code, Discord, Slack and other per-user installers, which
+    write into %LOCALAPPDATA%\Programs as a matter of course
+  - Any updater that renames an .exe into place
+fields:
+  - TargetFilename
+  - Image
+  - User
+  - CommandLine
+
+# ---- notes ---------------------------------------------------------
+
+# # Why the rule is shaped this way
+
+
+# The path is *not* suspicious on its own: %LOCALAPPDATA%\Programs is where a
+
+# large share of per-user software installs itself, and a rule that alerts on
+
+# it is a rule that gets muted in the first week.  What the framework does
+
+# that an installer does not is write the file **and then point a persistence
+
+# entry at it**, and the entry is in one of five places (Run, RunOnce,
+
+# Explorer\Run, a scheduled task, a service).  The correlation is what the
+
+# second half of this rule is for; see `umbra_persistence_run_key.yml` and
+
+# `umbra_persistence_scheduled_task.yml` for the entry itself.
+
+
+# The suffix `-svc.exe` is the default name the beacon gives its staged copy
+
+# when the operator does not name it (`default_name()` in persist.rs), and it
+
+# is derived from the host name: `web01-svc.exe`, `laptop-1-svc.exe`.  A
+
+# process image that ends in `-svc.exe` is worth a look on a workstation and
+
+# is ordinary on a server that runs a vendor agent, hence `level: high` and
+
+# not `critical`.

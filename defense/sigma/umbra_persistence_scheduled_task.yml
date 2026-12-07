@@ -1,0 +1,80 @@
+title: UmbraC2 Scheduled Task Created with schtasks
+id: 5b1f0e2a-7c3d-4a10-9e55-1a2b3c4d5e63
+status: experimental
+level: medium
+description: >
+  The beacon's scheduled-task technique runs a single command line:
+  schtasks /Create /SC <schedule> /TN "<name>" /TR "\"<staged>\"" /F
+  (persist.rs 1213-1220), or schtasks /Create /XML <file> /TN "<name>" /F for
+  the XML variant (1232).  The task runs an executable from a user-writable
+  directory and is registered "for the current user".
+references:
+  - implant/rust/src/persist.rs (schtasks, the /SC and /XML branches)
+  - defense/iocs/iocs.json (sched.task)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.persistence
+  - attack.t1053.005
+  - attack.t1053.002
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection_img:
+    Image|endswith:
+      - '\schtasks.exe'
+  selection_create:
+    CommandLine|contains: '/Create'
+  selection_userdir:
+    CommandLine|contains:
+      - '\AppData\'
+      - '\Users\Public\'
+      - '\ProgramData\'
+      - '\Temp\'
+  selection_default_name:
+    CommandLine|contains: '\svc.exe'
+  selection_force:
+    CommandLine|endswith: ' /F'
+  condition: selection_img and selection_create and (selection_userdir or selection_default_name or selection_force)
+falsepositives:
+  - Software installers that register a per-user update task at install time
+  - IT scripts that create tasks from a staging directory they control
+fields:
+  - CommandLine
+  - ParentImage
+  - User
+
+# ---- notes ---------------------------------------------------------
+
+# # What the command line looks like
+
+
+# ```
+
+# schtasks /Create /SC onlogon /TN "web01-svc" /TR "\"C:\Users\ali\AppData\Local\Programs\web01-svc\web01-svc.exe\"" /F
+
+# ```
+
+
+# Three parts of that are worth a rule each, and the rule requires the first
+
+# and one of the other two:
+
+
+# * `/Create` -- the task is being made, not listed or run.
+
+# * a path under a user-writable directory -- the target is not a signed
+
+#   program in Program Files.
+
+# * `\svc.exe` or `/F` -- the default staged name, or the force flag the
+
+#   generator always writes (persist.rs 1217: `/F` is unconditional).
+
+
+# The `/XML` variant (`/Create /XML "<path>" /TN "<name>" /F`) also carries
+
+# `/Create` and `/F`, so it is covered; the XML file itself is the second
+
+# signal a responder should pull.

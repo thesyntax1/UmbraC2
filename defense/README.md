@@ -1,0 +1,130 @@
+# Defence pack
+
+Detection content for UmbraC2, written against **the code in this
+repository** rather than against a captured sample.
+
+The framework in the parent directory is a red-team product. This directory
+is the other side of it: the rules, indicators and telemetry a defender needs
+to find it on a host, in a network, or on a phone — and the reasoning behind
+each one, so that a rule can be argued with instead of trusted.
+
+```
+defense/
+├── yara/                     detection rules over files and memory captures
+│   ├── umbra_protocol.yar            wire constants, HKDF labels: every build
+│   ├── umbra_implant.yar             state dir, staged copies, stagers
+│   ├── umbra_build_fingerprints.yar  ELF / PE / Go / Android build metadata
+│   ├── umbra_android.yar             manifest, DEX, permission set
+│   └── umbra_behavior_memory.yar     memory captures: creds, injection, logcat
+├── sigma/                    detection rules over logs
+│   ├── umbra_staged_copy.yml              Sysmon 11
+│   ├── umbra_persistence_run_key.yml      Sysmon 13
+│   ├── umbra_persistence_scheduled_task.yml  schtasks
+│   ├── umbra_persistence_systemd_cron.yml Linux + macOS file events
+│   ├── umbra_credential_access.yml        lsass read, vault enumeration
+│   ├── umbra_process_injection.yml        remote thread
+│   ├── umbra_beacon_http_checkin.yml      proxy / Zeek / NDR
+│   ├── umbra_dns_tunnel_txt.yml           resolver logs
+│   └── umbra_android_install.yml          EMM / package install
+├── iocs/iocs.json            every indicator, with the source line it came from
+├── telemetry/telemetry-map.md  which log sees which act, and the gaps
+└── tools/
+    ├── verify_pack.py        compiles the rules, checks the positives/negatives
+    └── check_constants.py    the pack against the code: no drift
+```
+
+## Run it
+
+```
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python defense/tools/verify_pack.py --check
+.venv/bin/python defense/tools/check_constants.py --check
+.venv/bin/python -m pytest tests/test_defense_pack.py -q
+```
+
+The first command is what CI runs. It fails when a rule does not compile,
+when a rule no longer fires on the file that carries the artefact it
+describes, when a rule fires on a file that only *talks* about the framework,
+or when an indicator in `iocs.json` no longer appears in the source it cites.
+
+## The three layers, and why each exists
+
+**Protocol constants** (`umbra_protocol.yar`) are the strongest indicators in
+the pack and the cheapest to maintain. The frame magic (`55 43`, version
+`01`) and the HKDF label strings (`umbra/v1/bootstrap`,
+`umbra/v1/session`, `umbra/v1/rekey`, `umbra/w1/attest`, the `p2p` and `vpn`
+labels) are compiled into every implant, in every language, for every
+transport. They survive a rebuild, a rename, a recompile with different
+features, and — this is the useful part — they also appear in the **server**
+and the **operator console**, so one rule covers the malware and the
+infrastructure that speaks to it.
+
+**Artefacts** (`umbra_implant.yar`, `umbra_android.yar`) are what the
+implant leaves on a host: `~/.umbra/persist.state`, the staged copy under
+`%LOCALAPPDATA%\Programs\<name>\<name>.exe`, the `io.umbra.` launchd label,
+the Android package `io.umbra.beacon` with its four components and its
+permission set. These are stronger evidence than a protocol string because
+they only exist where the implant *ran*, and weaker evidence in one way: an
+operator who names the artefact by hand hides them.
+
+**Behaviour** (`umbra_behavior_memory.yar`, and all of `sigma/`) is the layer
+that survives a rebuild with every string rotated. It is also the layer with
+the most false positives, which is why every behavioural rule here names its
+`falsepositives` and its `level` honestly, and why the telemetry map says
+which source has to be *on* for the rule to see anything at all.
+
+## Provenance, and why the JSON has a `source` field
+
+Every indicator in `iocs.json` carries the file and the literal it was read
+from, and `verify_pack.py` refuses to pass when the literal is no longer
+there. The point is not bookkeeping: a threat feed tells a defender *what*,
+and a detection engineer has to decide whether to *believe* it. Here the
+answer is one `grep` away.
+
+The file also lists what is deliberately **not** an indicator
+(`excluded_on_purpose`): the browser User-Agent the beacon sends by default,
+the absence of any domain or IP, the certificate. A pack that pads its IOC
+list with strings that are true of a million hosts is a pack that gets
+muted.
+
+## What this pack does not do
+
+* **It does not detect the team server.** The server is the operator's
+  infrastructure; nothing here examines its HTTP responses or its TLS. A
+  defender who has the server (a seized host, an image) has its own audit
+  trail, which is far better than a rule: `umbra audit --verify` answers
+  "was a line edited after the fact".
+* **It does not cover every task in `docs/PROTOCOL.md`.** The pack covers
+  the acts that leave a trace a *stock* host records: persistence, credential
+  access, injection, the transports, the phone install. Tasks that live
+  entirely inside the process (`sysinfo`, `ps`, `ls`) leave nothing a
+  default installation logs, and a rule for them would be a rule about
+  reading files.
+* **It does not replace the telemetry map.** A rule without the source that
+  feeds it is a paragraph. Read `telemetry/telemetry-map.md` section 5
+  before deploying: it names the five gaps, including the one that matters
+  most — a rebuild with every string rotated is caught by behaviour and by
+  nothing in `yara/`.
+
+## The limits, stated as limits
+
+| Claim | Status |
+|---|---|
+| Every rule compiles | verified by `verify_pack.py`, on every run |
+| Every rule fires on the artefact it describes | verified against this repository's own source |
+| Every rule is quiet on the files that are not artefacts | verified, with the two documented text hits pinned by name |
+| Every indicator is still in its source | verified |
+| The pack detects a **deployed, unmodified** build | not verified: no live host was scanned while writing this |
+| The pack detects a **modified** build | not verified, and by design only partly: see the gaps |
+| The Sigma rules have been run against a real SIEM | not verified: they parse, and they follow the Sigma schema, but a field name (`entity_body`, `ComponentName`) is only as right as the exporter's |
+
+The last three rows are the honest part. A detection pack that claims to have
+been validated on real traffic without having been is worse than one that
+says what it has not done.
+
+## Licence and intent
+
+Same licence as the repository (see `LICENSE`). The content is meant to be
+copied into a defender's own rule repository, adapted to their estate, and
+argued with. If a rule here is wrong for your environment, the `source` field
+and the notes are there so that you can see exactly what it assumes.

@@ -63,6 +63,34 @@ targets (`implant/rust`), and Kotlin for Android (`implant/android`).
 rather than a green CI run (`tools/release_gate.py`), and eleven CI jobs plus
 an emulator run.
 
+**The defence pack.** Detection content for the framework, written from this
+tree rather than from a sample, and held to the same gate as the product. It
+lives in `defense/` and is not built into any artefact.
+
+- five YARA rule files — the wire constants and the HKDF labels that survive
+  every rebuild, the staged copy and the state directory, the build metadata of
+  the ELF/PE/Go/Android artefacts, the Android manifest and permission set, and
+  a memory-capture rule set for credential access, injection, persistence and
+  screen capture (`defense/yara/`);
+- nine Sigma rules — staged copy, three persistence families, credential
+  access, injection, the HTTP check-in, the DNS tunnel and the Android install
+  (`defense/sigma/`);
+- `defense/iocs/iocs.json`: 56 indicators, each with the file and the literal it
+  was read from, plus a list of the strings that are deliberately *not*
+  indicators (the default browser User-Agent, every domain, the certificate);
+- `defense/telemetry/telemetry-map.md`: which log sees which act, whether a
+  stock host records it, and the five gaps;
+- `defense/tools/verify_pack.py`: compiles every rule, checks that each rule
+  fires on the file carrying the artefact it describes, that the artefact rules
+  stay quiet on files that only mention the framework, and that every indicator
+  is still in its source. `--check` in CI;
+- `defense/tools/check_constants.py`: reads the magic, the labels, the default
+  path, the state directory, the staged paths, the launchd label and the
+  Android package out of the *code* and fails when the pack names a value the
+  code no longer has;
+- `tests/test_defense_pack.py`: 35 tests that run the same checks inside
+  `make test-py`, so a drifted rule fails the suite and not only the extra job.
+
 ### Changed
 
 - The verification matrix is generated: `docs/VERIFICATION-MATRIX.md` and

@@ -15,7 +15,7 @@ PYTHON    ?= python3
 GRADLE    ?= $(shell test -x implant/android/gradlew && echo ./gradlew || echo gradle)
 
 .DEFAULT_GOAL := help
-.PHONY: help doctor build server beacon operator test test-go test-rust test-py check-vectors check-symbols check vectors \
+.PHONY: help doctor build server beacon operator test test-go test-rust test-py test-defense check-vectors check-symbols check vectors \
         fmt clean dev-mock secrets cross-linux cross-windows cross-macos android-apk android-check
 
 doctor: ## check which toolchains are available (nothing here is fatal)
@@ -60,6 +60,12 @@ test-rust: ## cargo test (unit tests + contracts/vectors.json conformance)
 
 test-py: ## pytest (protocol vectors + end-to-end against the mock server)
 	@$(PYTHON) -m pytest tests -q
+
+test-defense: ## the defence pack: rules compile, constants match the code (needs yara-python + PyYAML)
+	@echo ">> python defense/tools/verify_pack.py --check"
+	@$(PYTHON) defense/tools/verify_pack.py --check
+	@echo ">> python defense/tools/check_constants.py --check"
+	@$(PYTHON) defense/tools/check_constants.py --check
 
 check-vectors: ## verify every implementation agrees on the wire constants
 	@$(PYTHON) tools/check_consistency.py

@@ -1,0 +1,100 @@
+title: UmbraC2 Cross-Process Injection and Migration
+id: 5b1f0e2a-7c3d-4a10-9e55-1a2b3c4d5e69
+status: experimental
+level: high
+description: >
+  Three paths in the beacon move code into another process: `inject` writes
+  a payload into a target and starts a thread in it (post.rs 550-562,
+  632-644), `migrate` moves the beacon itself into a new host process
+  (migrate.rs 219-236, 472), and the reflective loader maps a PE image
+  without touching the disk (post.rs 760-771).  All three call the same
+  three APIs, and the sequence -- allocate, write, create a thread -- is what
+  an EDR sees regardless of which of the three a task asked for.
+references:
+  - implant/rust/src/post.rs (VirtualAllocEx, WriteProcessMemory, CreateRemoteThread)
+  - implant/rust/src/migrate.rs
+  - defense/telemetry/telemetry-map.md (section 2)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.defense_evasion
+  - attack.t1055.002
+  - attack.t1055.012
+  - attack.t1620
+logsource:
+  category: create_remote_thread
+  product: windows
+detection:
+  selection_image:
+    SourceImage|endswith:
+      - '\svc.exe'
+      - '\umbra-beacon.exe'
+  selection_target:
+    TargetImage|endswith:
+      - '\lsass.exe'
+      - '\explorer.exe'
+      - '\svchost.exe'
+      - '\notepad.exe'
+      - '\RuntimeBroker.exe'
+  filter_ms:
+    # the migration target is chosen by the operator; a beacon that moves
+    # into a Microsoft binary is the case the rule is written for, and a
+    # Microsoft-owned source image is not
+    SourceImage|startswith:
+      - 'C:\Windows\System32\'
+      - 'C:\Windows\SysWOW64\'
+  condition: selection_image and not filter_ms
+falsepositives:
+  - Debuggers and profilers, which create threads in other processes with
+    the user's consent (they are not filtered above; they do not run from
+    a staged copy)
+fields:
+  - SourceImage
+  - TargetImage
+  - NewThreadId
+  - StartAddress
+  - User
+
+# ---- notes --------------------------------------------------------
+
+# # The three sequences, in one place
+
+
+# | Task | What it does | The APIs |
+
+# |---|---|---|
+
+# | `inject` | writes a payload into a running process and starts it | VirtualAllocEx, WriteProcessMemory, CreateRemoteThread |
+
+# | `migrate` | moves the beacon's own execution into another process | the same three, then the beacon's loop in the new thread |
+
+# | `reflect` | maps a PE image from memory, without a file | VirtualAllocEx (RWX), WriteProcessMemory, the entry point called in a new thread |
+
+
+# The API trio is the same in all three because the implant does not use
+
+# `NtCreateThreadEx` in the plain paths; the reflective path adds
+
+# `NtUnmapViewOfSection` when it maps a full image over an existing module
+
+# (post.rs, the loader at 760-780).  A rule on the trio alone is broad; the
+
+# narrowing here is the *source*: the staged copy, which the persistence rule
+
+# in `umbra_staged_copy.yml` already names.
+
+
+# # What to pull when this fires
+
+
+# 1. The memory of the target process, if the host is still live.
+
+# 2. The `SourceImage` file: its hash and its signature.
+
+# 3. The user's Run keys and scheduled tasks (the beacon may have written one
+
+#    before it moved).
+
+# 4. The state directory, `~/.umbra/` on Linux and `%LOCALAPPDATA%\Programs`
+
+#    on Windows, for the list of what it installed.

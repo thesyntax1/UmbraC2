@@ -4,4 +4,7 @@
 cryptography==43.0.3
 pytest==8.3.3
 PyYAML==6.0.2
-
+# The defence pack (defense/): YARA compiles the rules, PyYAML parses the
+# Sigma rules.  They are dev/QA dependencies like the rest: the product does
+# not import either of them.
+yara-python==4.5.1

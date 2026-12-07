@@ -60,6 +60,15 @@ jobs:
         run: |
           python tools/gen_vectors.py
           git diff --exit-code -- contracts/vectors.json
+      # The defence pack is detection content for the product in this
+      # repository, and it is held to the same rule as the product: it has to
+      # compile, fire on the artefact it describes, stay quiet on the files
+      # that only mention the framework, and keep naming constants that still
+      # exist.  A rule that has drifted is a rule that fires on an old build.
+      - name: defence pack (rules compile, constants have not drifted)
+        run: |
+          python defense/tools/verify_pack.py --check
+          python defense/tools/check_constants.py --check
 
   go:
     name: go server (${{ matrix.go }})

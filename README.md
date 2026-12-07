@@ -211,8 +211,15 @@ UmbraC2/
 ├── tools/                        # mock server, reference agent, vector generator
 ├── deploy/                       # configs, systemd unit, TLS reverse-proxy example
 ├── scripts/                      # cross-build + secret generation helpers
+├── defense/                      # detection content: YARA, Sigma, IOCs, telemetry map
 └── docs/                         # protocol, architecture, build, operations, security
 ```
+
+The `defense/` tree is the other side of this product: rules for finding it on
+a host, in a network, or on a phone, written from this repository's own source
+rather than from a sample, with the provenance of every indicator. It compiles
+in CI and it is checked against the code (`python defense/tools/verify_pack.py
+--check`). See [defense/README.md](defense/README.md).
 
 ## Documentation
 

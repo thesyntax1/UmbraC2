@@ -1,0 +1,122 @@
+title: UmbraC2 Android Implant Installed With Its Permission Set
+id: 5b1f0e2a-7c3d-4a10-9e55-1a2b3c4d5e68
+status: experimental
+level: high
+description: >
+  The Android implant asks for a combination of permissions that no ordinary
+  application has a reason to hold at once: SMS and MMS read, call log,
+  contacts, fine location, microphone, camera, draw-over-other-apps, a
+  mediaProjection foreground service and -- the two that make it a
+  monitoring tool rather than a messaging app -- an accessibility service and
+  a device administrator (AndroidManifest.xml, lines 22-73).  The manifest
+  also declares the four persistence components and three internal
+  broadcasts.
+references:
+  - implant/android/app/src/main/AndroidManifest.xml
+  - defense/iocs/iocs.json (the android.* entries)
+  - defense/telemetry/telemetry-map.md (section 4)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.collection
+  - attack.t1417
+  - attack.t1429
+  - attack.t1512
+  - attack.t1626
+logsource:
+  product: android
+  service: package_install
+detection:
+  selection_package:
+    PackageName|endswith: '.umbra.beacon'
+  selection_components:
+    # the component set, for a repack that changed the package id but not
+    # the code
+    ComponentName|contains:
+      - 'BeaconService'
+      - 'UmbraJobService'
+      - 'UmbraAccessibilityService'
+      - 'UmbraAdminReceiver'
+      - 'ProjectionService'
+  selection_permissions:
+    Permissions|contains:
+      - 'android.permission.READ_SMS'
+      - 'android.permission.READ_CALL_LOG'
+      - 'android.permission.READ_CONTACTS'
+      - 'android.permission.SYSTEM_ALERT_WINDOW'
+      - 'android.permission.BIND_ACCESSIBILITY_SERVICE'
+      - 'android.permission.BIND_DEVICE_ADMIN'
+  condition: selection_package or (selection_components and selection_permissions)
+falsepositives:
+  - Mobile device management agents and parental-control products hold
+    parts of this combination; they are signed and do not declare
+    BIND_ACCESSIBILITY_SERVICE
+  - A test build of this repository installed on a lab phone.  That is the
+    build this rule will fire on first, and it should fire on it
+fields:
+  - PackageName
+  - ComponentName
+  - Permissions
+  - InstallerPackage
+  - FirstInstallTime
+
+# ---- notes --------------------------------------------------------
+
+# # What to look at on the phone
+
+
+# 1. **Settings > Accessibility.**  The service is listed by name, because
+
+#    Android shows every enabled accessibility service to the user.  An
+
+#    accessibility service whose description says it "reads the screen" is
+
+#    the implant; a screen reader has a different description and a Play
+
+#    listing.
+
+# 2. **Settings > Apps > Umbra Beacon.**  The label and the package id are
+
+#    the ones in `res/values/strings.xml` and `build.gradle`.
+
+# 3. **Settings > Security > Device admin apps.**  An enrolled
+
+#    administrator cannot be removed by the user without first revoking the
+
+#    administration, and `um.umbra.beacon.UmbraAdminReceiver` is the one the
+
+#    implant registers.
+
+# 4. **The notification shade.**  A foreground service must show a
+
+#    notification; the channel is named "UmbraC2 beacon".
+
+# 5. **`adb shell pm list packages | grep umbra`,** then
+
+#    `adb shell dumpsys package io.umbra.beacon` for the granted permissions
+
+#    and the component list.
+
+
+# # Why the rule is not a YARA rule
+
+
+# An APK is a zip of DEX, and a YARA rule over the DEX is what
+
+# `defense/yara/umbra_android.yar` does for an image on disk.  The install
+
+# event is what a fleet sees *before* anyone has the file, which is why it is
+
+# the Sigma rule and the first entry in the response list.
+
+
+# # The one string that survives a repack
+
+
+# The accessibility description and the notification channel name are
+
+# resources, and a repack that renames the package often forgets them:
+
+# `Keeps the UmbraC2 beacon session alive`.  It is in `strings.xml`, in the
+
+# accessibility settings screen, and in the notification shade.

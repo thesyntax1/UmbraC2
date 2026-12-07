@@ -1,0 +1,89 @@
+title: UmbraC2 Beacon Check-In Over HTTP or WebSocket
+id: 5b1f0e2a-7c3d-4a10-9e55-1a2b3c4d5e65
+status: experimental
+level: medium
+description: >
+  The beacon's HTTP and WebSocket transports POST a fixed-size binary frame
+  to a path that defaults to /api/v1/beacon (config.rs, transport.rs).  The
+  body is not JSON, not a form and not a multipart: it is the umbra/v1 frame,
+  and its first two bytes are 0x55 0x43.  A proxy that keeps the first bytes
+  of a POST body (Zeek's http entity data, an NDR, or a TLS-inspected egress
+  log) can see this without decrypting anything, because the prelude is
+  cleartext AAD by design (docs/PROTOCOL.md, section 2).
+references:
+  - implant/rust/src/transport.rs (the POST builder, the default path)
+  - implant/rust/src/config.rs (COMPILED_HTTP_PATH default /api/v1/beacon)
+  - docs/PROTOCOL.md (the prelude is not encrypted)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.command_and_control
+  - attack.t1071.001
+  - attack.t1071.004
+logsource:
+  product: zeek
+  service: http
+detection:
+  selection_uri:
+    uri|endswith:
+      - '/api/v1/beacon'
+  selection_method:
+    method: 'POST'
+  selection_body:
+    # Zeek exposes the first bytes of the request body for small bodies
+    # (c$http.entity_body).  The magic is 0x55 0x43 followed by version 1.
+    entity_body|startswith: 'UC'
+  selection_size:
+    # a beacon frame is small and of a stable size class; an upload is not
+    request_body_len: 162
+  condition: selection_method and (selection_uri or selection_body)
+falsepositives:
+  - Any product that happens to serve /api/v1/beacon (there is no reason
+    for one to exist outside this framework, which is what makes the URI
+    worth a rule)
+  - A security scanner replaying a captured request
+fields:
+  - id.orig_h
+  - uri
+  - host
+  - request_body_len
+  - entity_body
+
+# ---- notes --------------------------------------------------------
+
+# # Why the URI is the rule and the body is the corroboration
+
+
+# The path is configurable per engagement (`transport.set ... http_path`), so a
+
+# rule that only knows the default path misses a careful operator.  The body
+
+# magic is not configurable: it is the frame header, and the frame is what the
+
+# server parses.  A defender who has the body bytes should alert on
+
+# `entity_body|startswith: 'UC'` and version byte `\x01` regardless of the
+
+# path; a defender who only has flow records should alert on the default path
+
+# at a steady interval with a small, repeated body size, which is the other
+
+# half of the beacon.  Both halves are here because almost no one has the
+
+# body bytes.
+
+
+# # What a default check-in looks like
+
+
+# `transport.rs` builds `POST /api/v1/beacon HTTP/1.1` with a browser
+
+# User-Agent (`Mozilla/5.0 (Windows NT 10.0; Win64; x64)`) and a
+
+# `Content-Length` equal to the whole frame.  The User-Agent is deliberately
+
+# listed as a *non*-indicator in `defense/iocs/iocs.json`
+
+# (`http.default_user_agent`, confidence low): alerting on it is alerting on
+
+# the web.

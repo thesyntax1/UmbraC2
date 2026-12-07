@@ -1,0 +1,127 @@
+title: UmbraC2 Linux and macOS Persistence Unit
+id: 5b1f0e2a-7c3d-4a10-9e55-1a2b3c4d5e64
+status: experimental
+level: high
+description: >
+  On Linux the beacon writes a systemd user or system unit, a timer, a
+  crontab line, a file under /etc/cron.d, /etc/profile.d or rc.local, or a
+  line in /etc/ld.so.preload.  On macOS it writes a LaunchAgent or a
+  LaunchDaemon with the label io.umbra.<name>.  Every one of these is a file
+  write, so the rule is a file-event rule with one selection per family.
+  The unit body is always the same (persist.rs write_unit): Description
+  "Background service", ExecStart pointing at the staged copy,
+  Restart=always, RestartSec=30.
+references:
+  - implant/rust/src/persist.rs (write_unit, write_plist, the cron branch)
+  - defense/iocs/iocs.json (unit.systemd.user, unit.cron, unit.ld_so_preload, unit.launch_agent)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.persistence
+  - attack.t1543.002
+  - attack.t1543.001
+  - attack.t1053.003
+  - attack.t1574.006
+logsource:
+  category: file_event
+  product: linux
+detection:
+  selection_unit:
+    TargetFilename|endswith:
+      - '.service'
+      - '.timer'
+    TargetFilename|contains:
+      - '/.config/systemd/user/'
+      - '/etc/systemd/system/'
+  selection_cron:
+    TargetFilename|startswith: '/etc/cron.d/'
+  selection_profile:
+    TargetFilename|contains:
+      - '/etc/profile.d/'
+      - '/etc/rc.local'
+      - '/etc/ld.so.preload'
+  selection_launchd:
+    TargetFilename|contains:
+      - '/Library/LaunchAgents/'
+      - '/Library/LaunchDaemons/'
+    TargetFilename|endswith: '.plist'
+  filter_managed:
+    # a configuration-management agent writing a unit is not the beacon;
+    # filter on the process that writes, so that the rule survives a host
+    # where ansible or chef owns /etc/systemd
+    Image|endswith:
+      - '/ansible'
+      - '/puppet'
+      - '/chef-client'
+      - '/dpkg'
+      - '/rpm'
+  condition: (selection_unit or selection_cron or selection_profile or selection_launchd)
+             and not filter_managed
+falsepositives:
+  - Package post-install scripts that write a unit (they run as dpkg/rpm and
+    are filtered above)
+  - A user who installs a legitimate user service by hand
+fields:
+  - TargetFilename
+  - Image
+  - User
+
+# ---- notes ---------------------------------------------------------
+
+# # The unit the beacon writes
+
+
+# `write_unit()` (persist.rs 1880-1894) writes exactly:
+
+
+# ```ini
+
+# [Unit]
+
+# Description=Background service
+
+
+# [Service]
+
+# ExecStart=<staged>
+
+# Restart=always
+
+# RestartSec=30
+
+
+# [Install]
+
+# WantedBy=default.target     # multi-user.target for the system unit
+
+# ```
+
+
+# The generic description is deliberate on the implant's side and it is the
+
+# thing that makes this rule useful on the defender's side: a unit whose
+
+# description is "Background service" and whose `ExecStart` is under
+
+# `~/.local/bin` is a unit to read.  The timer body adds `OnBootSec=5m`,
+
+# `OnUnitActiveSec=15m`, `Persistent=true` (persist.rs 1336-1342).
+
+
+# The cron branch rewrites the user's crontab in place with
+
+# `(crontab -l | grep -v '<staged>'; echo '@reboot <staged>') | crontab -`,
+
+# which is why the process-creation companion rule keys on that pipeline.
+
+
+# # The launchd label
+
+
+# `write_plist()` writes `Label` `io.umbra.<name>` with `RunAtLoad` and
+
+# `KeepAlive` (persist.rs 1897-1902).  The label prefix is the most durable
+
+# string in this family: it is in the plist, in `launchctl list`, and in the
+
+# unified log.
