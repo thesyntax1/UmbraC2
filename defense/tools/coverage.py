@@ -47,6 +47,12 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PROTOCOL = os.path.join(ROOT, "docs", "PROTOCOL.md")
 OUT = os.path.join(ROOT, "defense", "COVERAGE.md")
+RENDERED = os.path.join(ROOT, "defense", "rendered")
+SIGMA = os.path.join(ROOT, "defense", "sigma")
+# target -> the extension render.py writes (a target is not an extension:
+# the splunk target produces .spl, and guessing was a bug here for exactly
+# one commit).
+TARGETS = {"eql": "eql", "esql": "esql", "lucene": "lucene", "splunk": "spl"}
 
 # kind -> (verdict, rule or rule family, telemetry source, the sentence)
 #
@@ -202,6 +208,41 @@ def counts(verdicts: list[str]) -> dict:
     return out
 
 
+def deployable(rule: str) -> str:
+    """How a rule named by a verdict can be run: sigma targets, YARA, both, or none.
+
+    A coverage verdict is a claim about a log; a rendered query or a rule that
+    compiles is the claim that somebody can *act* on it.  The two are not the
+    same, and this column is where they are allowed to disagree: `—` means the
+    pack sees the act only if the deployment writes its own query.
+    """
+    names = [rule]
+    if rule.endswith("*"):
+        stem = rule.rstrip("*")
+        names = [os.path.splitext(f)[0] for f in sorted(os.listdir(SIGMA))
+                 if f.startswith(stem) and f.endswith(".yml")]
+    if rule == "—":
+        return "—"
+    sigma = [n for n in names if os.path.exists(os.path.join(SIGMA, n + ".yml"))]
+    yara = [n for n in names if n.startswith("UmbraC2_")]
+    parts = []
+    if sigma:
+        have = [target for n in sigma for target, ext in TARGETS.items()
+                if os.path.exists(os.path.join(RENDERED, f"{n}.{ext}"))]
+        missing = [n for n in sigma
+                   if not any(os.path.exists(os.path.join(RENDERED, f"{n}.{ext}"))
+                              for ext in TARGETS.values())]
+        if have:
+            parts.append("sigma: " + ", ".join(sorted(set(have))))
+        if missing:
+            parts.append(f"{len(missing)} sigma rule(s) render nowhere")
+    if yara:
+        parts.append("YARA (files or a capture)")
+    if not parts:
+        return "**no rule file**"
+    return "; ".join(parts)
+
+
 def render() -> str:
     kinds = protocol_kinds()
     rows = []
@@ -233,7 +274,8 @@ def render() -> str:
     out.append(f"| covered | {c.get('covered',0)} | {pct(c.get('covered',0))} | a rule names the act and the source it reads is in the table |")
     out.append(f"| partial | {c.get('partial',0)} | {pct(c.get('partial',0))} | something of the act survives, not enough for an alert alone |")
     out.append(f"| blind | {c.get('blind',0)} | {pct(c.get('blind',0))} | nothing a stock host records, or nothing this pack reads |")
-    out.append(f"| out-of-scope | {c.get('out_of_scope', c.get('out-of-scope',0))} | {pct(c.get('out-of-scope',0))} | not an act on a target |")
+    out.append(f"| out-of-scope | {c.get('out-of-scope', 0)} | "
+               f"{pct(c.get('out-of-scope', 0))} | not an act on a target |")
     out.append(f"| **total** | **{total}** | 100% | |")
     out.append("")
     out.append("The honest reading of the table: the pack covers the acts that touch the")
@@ -245,12 +287,14 @@ def render() -> str:
     out.append("")
     out.append("## The table")
     out.append("")
-    out.append("| task kind | verdict | rule | the log that sees it | why |")
-    out.append("|---|---|---|---|---|")
+    out.append("| task kind | verdict | rule | the log that sees it | runs on | why |")
+    out.append("|---|---|---|---|---|---|")
     for kind, verdict, rule, source, why in rows:
         mark = {"covered": "**covered**", "partial": "partial", "blind": "blind",
                 "out-of-scope": "out of scope", "MISSING": "**MISSING**"}.get(verdict, verdict)
-        out.append(f"| `{kind}` | {mark} | {rule} | {source} | {why} |")
+        out.append(f"| `{kind}` | {mark} | {rule} | {source} | "
+                   f"{deployable(rule) if verdict in ('covered', 'partial') else '—'} "
+                   f"| {why} |")
     out.append("")
     out.append("## What the blind rows mean for a deployment")
     out.append("")

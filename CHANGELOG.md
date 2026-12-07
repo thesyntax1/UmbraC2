@@ -88,11 +88,38 @@ lives in `defense/` and is not built into any artefact.
   path, the state directory, the staged paths, the launchd label and the
   Android package out of the *code* and fails when the pack names a value the
   code no longer has;
-- `tests/test_defense_pack.py`: 35 tests that run the same checks inside
-  `make test-py`, so a drifted rule fails the suite and not only the extra job.
+- `defense/tools/scan.py`: the scanner a defender actually runs. It walks a
+  host, prints each hit with the strings that produced it, and gates on
+  severity with an exit code; `--memory` reads a minidump or a logcat
+  properly (region by region, with the module an address fell in) instead of
+  grepping bytes;
+- `defense/tools/audit_ledger.py`: verifies a seized team-server audit ledger
+  against its hash chain before reading it — `verify`, `summary`, `timeline`,
+  `iocs`;
+- `defense/tools/coverage.py` and `defense/COVERAGE.md`: all 108 task kinds in
+  `docs/PROTOCOL.md`, each with a verdict, a rule and the log that has to be
+  on. 23 covered, 25 partial, 42 blind, 18 out of scope, with the reason for
+  every blind row written next to it;
+- `defense/tools/render.py`, `defense/rendered/` and `defense/RENDERING.md`:
+  every rule converted by pySigma into SPL, Lucene, EQL and ES|QL, plus two
+  correlation rules (foothold chain, credential-then-lateral) that compile to
+  a `multisearch`, a `sequence` and a DSL aggregation;
+- `tests/test_defense_pack.py` (62 tests) and `tests/test_scan_memory.py` (10
+  tests), which run the same checks inside `make test-py`, so a drifted rule
+  fails the suite and not only the extra job. The memory tests build real
+  minidumps (`tests/minidump_builder.py`) and check that fixture against the
+  independent `minidump` library, so the parser is not graded by itself.
 
 ### Changed
 
+- Ten Sigma rules, not nine: `umbra_lateral_session` is a member of the
+  credential-then-lateral correlation, and the two correlation rules live in
+  `defense/sigma/correlation/` because Sigma's correlation schema has no
+  `logsource` and no `detection` — a deployment that copies `sigma/*.yml`
+  must not inherit a file its backend cannot parse.
+- `PyYAML` moves to 6.0.4 and pySigma, its Splunk and Elasticsearch backends
+  and `sigma-cli` are pinned in `requirements-dev.txt`; the hashed lock was
+  regenerated and installed from scratch to check it.
 - The verification matrix is generated: `docs/VERIFICATION-MATRIX.md` and
   `docs/VERIFICATION.md` are written by `tools/audit_matrix.py --write` and CI
   fails when they are stale.
@@ -100,6 +127,22 @@ lives in `defense/` and is not built into any artefact.
   answer; a green matrix is one row (`docs/RELEASE-PROCESS.md`).
 
 ### Fixed
+
+- **Two Rules Could Not Convert, and Nothing Here Could Have Noticed.**
+  `umbra_lateral_session` used `1 of (a, b, c)` — the form the Sigma
+  specification shows and pySigma's grammar rejects — and both correlation
+  rules referenced their members by file name where the schema resolves the
+  rule's `name`, which neither rule had. Both parsed as YAML and passed every
+  validator in this pack. `defense/tools/render.py` is the converter that
+  found them, and `render.py --check` is what keeps them converted.
+- **The protocol rule fired on a Go compiler.** The frame-header pattern was
+  `55 43 ?? 01`, four bytes, which occurs five times in 28 MB of ordinary
+  compiled code. Found by pointing the new `scan.py` at a real directory;
+  the pattern is now the eight-byte header the parser accepts, measured at
+  zero hits across the Go compiler, the Go driver, bash and CPython.
+- **The scanner said nothing on a clean tree**, because `--quiet-clean`
+  defaulted to true and made the summary unreachable — indistinguishable
+  from a crash. The flag is now `--quiet` and the default prints one line.
 
 The faults below were each found by a test written before the fix, and each
 fix is a commit whose message says what the test saw. They are listed because a

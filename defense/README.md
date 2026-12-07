@@ -33,27 +33,61 @@ defense/
 ├── iocs/iocs.json            every indicator, with the source line it came from
 ├── telemetry/telemetry-map.md  which log sees which act, and the gaps
 ├── COVERAGE.md               every task kind in the protocol, against this pack
+├── RENDERING.md              every rule, translated per target, and what is left open
+├── rendered/                 the queries themselves: .spl .lucene .eql .esql
 └── tools/
     ├── verify_pack.py        compiles the rules, checks the positives/negatives
     ├── check_constants.py    the pack against the code: no drift
     ├── coverage.py           generates COVERAGE.md, fails on a kind with no verdict
-    ├── scan.py               scans a tree with the rules; --self-test is a CI gate
+    ├── render.py             generates rendered/ + RENDERING.md through pySigma
+    ├── scan.py               scans a tree, or a memory capture, with the rules
     └── audit_ledger.py       reads a seized team-server ledger, verifies the chain
 ```
 
 `scan.py` and `audit_ledger.py` are the two tools a defender runs rather than
-reads. The first one walks a host with the rules and prints each hit with the
-strings that produced it; the second one takes the operators' own audit ledger
--- the most complete record of an engagement that exists anywhere -- and says
-whether its hash chain is intact before reading it.
+reads. The first one walks a host -- or opens a memory capture -- and prints
+each hit with the strings that produced it; the second one takes the
+operators' own audit ledger, the most complete record of an engagement that
+exists anywhere, and says whether its hash chain is intact before reading it.
+
+## Why the rules were rendered, and what it found
+
+A Sigma rule that nothing converts is a rule that exists only in this
+repository. `defense/tools/render.py` runs every rule through pySigma -- the
+reference implementation -- into SPL, Lucene, EQL and ES|QL, and writes the
+result to `rendered/`. It found two defects that had survived every other
+check in this pack:
+
+* `umbra_lateral_session` used `1 of (a, b, c)`, which is in the Sigma
+  specification and not in pySigma's grammar. It parsed as YAML, so nothing
+  here could have caught it.
+* both correlation rules referenced their members by *file name*, where the
+  collection resolves references by the rule's `name` -- and neither rule had
+  a `name` at all. They could not have run on any backend.
+
+Both are fixed. `--check` is in CI, so the next one is caught the same day,
+and [`RENDERING.md`](RENDERING.md) lists the four rule/target pairs no
+backend can express and the deployment work (field pipelines, index names)
+that no query can do for itself.
+
+## Reading a capture
+
+`scan.py --memory` takes a minidump, a crashpad report or `logcat -d` output
+and runs the behaviour rules over the *capture*: parsed, region by region, so
+that a string split across two memory regions does not match, and with an
+address that names the module it fell in (`ntdll.dll+0xd`) instead of an
+offset in a file. A capture that cannot be parsed is scanned as raw bytes
+with a note, because half a dump is still evidence.
 
 ## Run it
 
 ```
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-make test-defense                      # all four checks, the same ones CI runs
+make test-defense                      # every check, the same ones CI runs
 .venv/bin/python defense/tools/scan.py /path/to/a/suspect/host
+.venv/bin/python defense/tools/scan.py --memory /path/to/host.dmp
 .venv/bin/python defense/tools/audit_ledger.py verify /seized/audit.log
+.venv/bin/python defense/tools/render.py --check
 ```
 
 The first command is what CI runs. It fails when a rule does not compile,

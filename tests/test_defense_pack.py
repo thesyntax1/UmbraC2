@@ -181,6 +181,15 @@ def test_the_constants_have_not_drifted():
 # The tools a defender runs, tested as tools
 # ---------------------------------------------------------------------------
 
+def scan_memory_only():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "scan_mem", os.path.join(PACK, "tools", "scan.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.MEMORY_ONLY
+
+
 def test_scanner_self_test_passes():
     """The scanner's own claim: the files that carry an artefact trip the rule."""
     result = subprocess.run(
@@ -202,7 +211,12 @@ def test_scanner_finds_the_implant_in_its_own_source(tmp_path):
     assert doc["scanned"] > 10
     rules = {h["rule"] for h in doc["hits"]}
     assert "UmbraC2_Protocol_Constants" in rules
-    assert "UmbraC2_Behaviour_Credential_Access" in rules
+    assert "UmbraC2_Peer_And_Tunnel_Strings" in rules
+    # The behaviour rules are written for a *capture* and are not evaluated
+    # over files on disk -- a file scan that reported them would report this
+    # repository's own documentation.  They are asserted through --memory.
+    assert not {r for r in rules if r in scan_memory_only()}, (
+        "a memory-only rule fired on a file scan: the split is broken")
 
 
 def test_scanner_is_quiet_and_exits_zero_on_a_clean_tree(tmp_path):
@@ -312,3 +326,80 @@ def test_coverage_verdicts_name_rules_that_exist():
             continue
         assert rule in stems or rule.startswith("UmbraC2_"), (
             f"{kind}: the verdict cites {rule!r}, which is not a rule in the pack")
+
+
+# ---------------------------------------------------------------------------
+# Every rule converts, and the rendered files are the ones pySigma produced
+# ---------------------------------------------------------------------------
+
+def test_every_sigma_rule_converts_to_every_target():
+    """A rule that will not convert is a rule that does not exist outside
+    this repository.  Two of them did not, before render.py existed."""
+    result = subprocess.run(
+        [sys.executable, os.path.join(PACK, "tools", "render.py"), "--check"],
+        cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "every rendered rule" in result.stdout
+
+
+def test_correlation_rules_reference_rules_by_name_not_filename():
+    """pySigma resolves `correlation.rules` against the rule `name`, and a
+    rule without one cannot be referenced at all."""
+    import yaml
+    names = {}
+    for path in sigma_files():
+        with open(path, encoding="utf-8") as handle:
+            doc = yaml.safe_load(handle)
+        names[doc.get("name")] = path
+    assert None not in names, "a Sigma rule has no `name`, so nothing can reference it"
+    assert len(names) == len(sigma_files()), "two rules share a name"
+    for path in sigma_files():
+        with open(path, encoding="utf-8") as handle:
+            doc = yaml.safe_load(handle)
+        if "correlation" not in doc:
+            continue
+        for member in doc["correlation"]["rules"]:
+            assert member in names, f"{path}: member {member!r} is not a rule name"
+
+
+def test_no_rule_uses_the_condition_form_pysigma_rejects():
+    """`1 of (a, b, c)` is in the Sigma spec and not in pySigma's grammar."""
+    import re
+    pattern = re.compile(r"\b\d+ of\s*\(")
+    for path in sigma_files():
+        text = open(path, encoding="utf-8").read()
+        for line in text.splitlines():
+            if line.lstrip().startswith("#"):
+                continue
+            assert not pattern.search(line), (
+                f"{path}: `{line.strip()}` -- pySigma cannot parse an inline list "
+                f"after `N of`; write the disjunction out")
+
+
+def test_rendered_correlation_inlines_its_members():
+    """The join is the finding, and a backend can only run it if the member
+    queries are inside the correlated one."""
+    text = open(os.path.join(PACK, "rendered", "umbra_foothold_chain.spl"),
+                encoding="utf-8").read()
+    assert "multisearch" in text
+    for member in ("umbra_staged_copy", "umbra_persistence_run_key",
+                   "umbra_beacon_http_checkin"):
+        assert member in text, f"{member} is not one of the rendered subsearches"
+
+
+def test_memory_rules_are_only_ever_run_by_the_memory_mode():
+    """A memory rule over a file is a rule that fires on this repository:
+    defense/README.md and docs quote the same strings.  The scan tool skips
+    them on disk by construction, and this is the assertion that says so."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "scan_mod", os.path.join(PACK, "tools", "scan.py"))
+    scan = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(scan)
+    assert scan.MEMORY_ONLY, "the memory-only rule set is empty; the split is gone"
+    assert not (scan.MEMORY_ONLY & scan.BINARY_ONLY)
+    with open(os.path.join(PACK, "yara", "umbra_behavior_memory.yar"),
+              encoding="utf-8") as handle:
+        rules = handle.read()
+    for name in scan.MEMORY_ONLY:
+        assert f"rule {name}" in rules, f"{name} is listed as memory-only but not in the file"

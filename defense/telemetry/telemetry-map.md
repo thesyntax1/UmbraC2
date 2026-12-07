@@ -83,6 +83,24 @@ the same sentence as a staged copy followed by its entry. The member rules
 stay deployed as single-event rules too, at their own (lower) levels, so that
 a backend without correlation support can still express the join itself.
 
+## 2c. The same acts, on a capture instead of a log
+
+Three of the rules above read a *log*; five read a *capture*. The distinction
+is not cosmetic -- the same act produces a different kind of evidence
+depending on whether the host was instrumented when it happened:
+
+| What you hold | Tool | What it answers |
+|---|---|---|
+| A live or offline host | `scan.py /path` | what is on disk: the staged copy, the build strings, the phone package |
+| A minidump, crashpad report, `logcat -d` | `scan.py --memory path` | what the process was *doing*: the credential read, the injection, the logcat lines, and at which address |
+| A SIEM | `rendered/*.spl`, `*.lucene`, `*.eql`, `*.esql` | the same questions, as queries the product already knows how to run |
+
+The capture rules are not evaluated by a file scan, and this is deliberate:
+running them over files would report this repository's own documentation,
+which quotes the same strings. `scan.py` makes the split at the rule set
+(`MEMORY_ONLY`), and `tests/test_scan_memory.py` asserts the split holds in
+both directions.
+
 ## 3. The console and the team server
 
 | Trace | Source | Field | Out of the box | Rule |

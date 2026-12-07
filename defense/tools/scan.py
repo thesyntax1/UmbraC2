@@ -14,6 +14,25 @@ source of the rule instead of taken on faith.  It also honours the
 `BINARY_ONLY` rules: those are only evaluated against files whose first
 bytes are an ELF or PE image, which is both faster and quieter.
 
+Two modes
+---------
+**Files** (the default) -- the rules run over files as they lie on disk.
+
+**Memory** (`--memory`) -- the input is a capture, not a file: a Windows
+minidump (`.dmp`), a crashpad report, `logcat -d` output, or anything else
+that is a flat byte stream.  The capture is parsed -- minidumps are read
+properly, with the module list and the memory descriptors -- and the rules
+run over the *contents of the capture*, so a hit reports the address inside
+the process rather than an offset in a file, and, when the address falls in
+a module, the module's name.  "Which process held this, and where" is the
+first question a memory hit raises, and a tool that answers it with a file
+offset has answered a different question.
+
+A capture that cannot be parsed falls back to a straight scan of the bytes,
+with a note in the report.  That is deliberate: half a capture is still
+evidence, and a scanner that refuses to look at a truncated dump is a
+scanner that loses the case where the dump was truncated on purpose.
+
 Why the output is boring on a clean tree
 ----------------------------------------
 Because a scanner that shouts about the framework's own source is a scanner
@@ -69,6 +88,20 @@ BINARY_ONLY = {
     "UmbraC2_PE_Beacon_Build",
 }
 
+# Rules that only make sense against a capture.  They are written for a
+# minidump or a logcat, and run over files on disk they are noise at best:
+# this repository's own README and docs quote the same strings, so a file scan
+# would report the defence pack as the beacon.  The split is a property of the
+# rules, not of the file names, and `--memory` uses the same list to say which
+# rules apply to a capture.
+MEMORY_ONLY = {
+    "UmbraC2_Behaviour_Credential_Access",
+    "UmbraC2_Behaviour_Remote_Thread",
+    "UmbraC2_Behaviour_Android_Logcat",
+    "UmbraC2_Behaviour_Persistence_Writers",
+    "UmbraC2_Behaviour_Screen_Capture",
+}
+
 # What a hit means, carried from the rule metadata so that the scanner does
 # not keep a second copy of the truth.  The default is "medium" so that a
 # rule without the field cannot silently rank above a real finding.
@@ -88,11 +121,35 @@ SELF_TEST_POSITIVES = {
     "UmbraC2_Android_Implant_Strings": "implant/android/app/src/main/res/values/strings.xml",
     "UmbraC2_Android_Application_Id": "implant/android/app/build.gradle",
     "UmbraC2_Go_Build_Module": "implant/go/go.mod",
-    "UmbraC2_Behaviour_Credential_Access": "implant/rust/src/post.rs",
-    "UmbraC2_Behaviour_Remote_Thread": "implant/rust/src/migrate.rs",
-    "UmbraC2_Behaviour_Persistence_Writers": "implant/rust/src/persist.rs",
-    "UmbraC2_Behaviour_Screen_Capture": "implant/android/app/src/main/java/io/umbra/beacon/Projection.kt",
-    "UmbraC2_Behaviour_Android_Logcat": "implant/android/app/src/main/java/io/umbra/beacon/Beacon.kt",
+}
+
+# The capture rules are asserted through `--memory`, because a file scan
+# never evaluates them.  Each entry is the strings a capture of the act holds,
+# taken from the source file in the second column: the commit message that
+# introduced this file argued that these rules must be tested through the
+# mode that runs them, and this table is the result.
+SELF_TEST_CAPTURES = {
+    "UmbraC2_Behaviour_Credential_Access": (
+        "implant/rust/src/post.rs",
+        b"lsass.exe\x00OpenProcess\x00PROCESS_VM_READ\x00"
+        b"PROCESS_QUERY_INFORMATION\x00CredEnumerateW\x00"),
+    "UmbraC2_Behaviour_Remote_Thread": (
+        "implant/rust/src/migrate.rs",
+        b"VirtualAllocEx\x00WriteProcessMemory\x00CreateRemoteThread\x00"),
+    "UmbraC2_Behaviour_Persistence_Writers": (
+        "implant/rust/src/persist.rs",
+        # The launchd label is built at run time (`io.umbra.{name}.plist`), so
+        # the shortest string the source and a capture share is the prefix.
+        b"persist.state\x00Description=Background service\x00io.umbra.\x00"),
+    "UmbraC2_Behaviour_Screen_Capture": (
+        "implant/android/app/src/main/java/io/umbra/beacon/Projection.kt",
+        # SYSTEM_ALERT_WINDOW is in the manifest and the overlay, not in
+        # Projection.kt; asserting it here would have made this test pass on
+        # a string that lives somewhere else.
+        b"createScreenCaptureIntent\x00mediaProjection\x00"),
+    "UmbraC2_Behaviour_Android_Logcat": (
+        "implant/android/app/src/main/java/io/umbra/beacon/Beacon.kt",
+        b"umbra\x00native library not loaded\x00"),
 }
 SELF_TEST_QUIET = [
     "server/internal/store/store.go",
@@ -115,6 +172,156 @@ BINARY_MAGIC = {
     b"\xca\xfe\xba\xbe": "Mach-O/Java",
     b"PK\x03\x04": "zip/apk",
 }
+
+
+# ---------------------------------------------------------------------------
+# Memory captures
+# ---------------------------------------------------------------------------
+
+MINIDUMP_MAGIC = b"MDMP"
+MODULE_LIST_STREAM = 4
+MEMORY_LIST_STREAM = 5
+MEMORY_64_LIST_STREAM = 9
+
+
+def read_minidump(data: bytes):
+    """(regions, modules) from a minidump, or raise ValueError.
+
+    regions: [(address, bytes)] -- the readable parts of the address space
+    modules: [(name, base, size)] -- what to attribute an address to
+
+    Only two streams are read, and only the fields a report needs.  The
+    parser is deliberately small: a scan tool that pulls in a full debugger
+    is a tool nobody installs on a host at 02:00.
+    """
+    import struct
+
+    try:
+        return _read_minidump(data, struct)
+    except (struct.error, IndexError, ValueError) as exc:
+        # A truncated stream is a fact about the capture, not a reason to
+        # lose the rest of it.
+        raise ValueError(str(exc) or "truncated stream") from exc
+
+
+def _read_minidump(data: bytes, struct):
+    if len(data) < 32 or data[:4] != MINIDUMP_MAGIC:
+        raise ValueError("not a minidump (no MDMP signature)")
+    streams = struct.unpack_from("<I", data, 8)[0]
+    if streams == 0 or streams > 4096:
+        raise ValueError(f"implausible stream count {streams}")
+    directory_rva = struct.unpack_from("<I", data, 12)[0]
+    if directory_rva + 12 * streams > len(data):
+        raise ValueError("the stream directory runs past the end of the file")
+
+    modules, regions = [], []
+    for index in range(streams):
+        stream_type, size, rva = struct.unpack_from("<III", data, directory_rva + 12 * index)
+        if rva + size > len(data):
+            continue                      # a truncated stream: skip, do not fail the dump
+        if stream_type == MODULE_LIST_STREAM:
+            count = struct.unpack_from("<I", data, rva)[0]
+            for i in range(count):
+                entry = rva + 4 + 108 * i
+                if entry + 108 > rva + size:
+                    break
+                base, image_size = struct.unpack_from("<QI", data, entry)
+                name_rva = struct.unpack_from("<I", data, entry + 20)[0]
+                name = ""
+                if 0 < name_rva < len(data) - 4:
+                    length = struct.unpack_from("<I", data, name_rva)[0]
+                    if 0 < length <= 4096 and name_rva + 4 + length <= len(data):
+                        name = data[name_rva + 4:name_rva + 4 + length].decode(
+                            "utf-16-le", "replace").rstrip("\x00")
+                modules.append((name, base, image_size))
+        elif stream_type in (MEMORY_LIST_STREAM, MEMORY_64_LIST_STREAM):
+            # MEMORY_LIST: count(4) + 16-byte descriptors.
+            # MEMORY_64_LIST: count(8) + 16-byte descriptors.
+            wide = stream_type == MEMORY_64_LIST_STREAM
+            count = struct.unpack_from("<Q" if wide else "<I", data, rva)[0]
+            if count > 1_000_000:
+                continue
+            start = rva + (8 if wide else 4)
+            for i in range(count):
+                entry = start + 16 * i
+                if entry + 16 > rva + size:
+                    break
+                address, length, data_rva = struct.unpack_from("<QII", data, entry)
+                if data_rva + length > len(data):
+                    continue
+                if length == 0 or length > 256 * 1024 * 1024:
+                    continue
+                regions.append((address, data[data_rva:data_rva + length]))
+    if not regions and not modules:
+        raise ValueError("a minidump with no memory and no modules")
+    return regions, modules
+
+
+def describe_address(modules, address: int) -> str:
+    """The module an address falls in, and how far into it."""
+    for name, base, size in modules:
+        if base <= address < base + max(size, 1):
+            short = name.rsplit("\\", 1)[-1].rsplit("/", 1)[-1]
+            return f"{short}+0x{address - base:x}"
+    return f"0x{address:x} (no module)"
+
+
+def scan_memory(rules, path: str):
+    """Scan one capture, returning (hits, parse_note, parsed_as)."""
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read()
+    except OSError as exc:
+        return [], f"unreadable: {exc}", "unreadable"
+
+    note = None
+    parsed_as = "raw"
+    regions, modules = [(0, data)], []
+    if data[:4] == MINIDUMP_MAGIC:
+        try:
+            regions, modules = read_minidump(data)
+            parsed_as = "minidump"
+        except ValueError as exc:
+            note = f"minidump not parsed ({exc}); every byte was scanned instead"
+
+    hits = []
+    for address, blob in regions:
+        if not blob:
+            continue
+        for name, compiled in rules:
+            try:
+                matches = compiled.match(data=blob)
+            except Exception as exc:
+                return hits, f"{name}: {exc}", parsed_as
+            for match in matches:
+                # BINARY_ONLY rules are about executable images on disk; a
+                # memory region is not one, and the behaviour rules are the
+                # ones that were written for this.
+                if match.rule in BINARY_ONLY:
+                    continue
+                strings = []
+                for s in match.strings:
+                    for inst in s.instances:
+                        strings.append({
+                            "id": s.identifier,
+                            # The address inside the captured process, not
+                            # the offset inside the file: that is the number
+                            # an analyst can compare with a module base.
+                            "offset": address + inst.offset,
+                            "data": inst.matched_data[:48].decode("latin-1", "replace"),
+                        })
+                hits.append({
+                    "rule": match.rule,
+                    "file": path,
+                    "kind": parsed_as,
+                    "level": meta_level(match),
+                    # Only a parsed capture has an address space a module can
+                    # be attributed to; on a flat capture this is noise.
+                    "module": (describe_address(modules, strings[0]["offset"])
+                               if parsed_as == "minidump" and strings else ""),
+                    "strings": strings[:16],
+                })
+    return hits, note, parsed_as
 
 
 def load_rules(yara, only: str | None):
@@ -186,6 +393,10 @@ def scan_file(rules, path: str):
         for match in matches:
             if match.rule in BINARY_ONLY and kind not in ("ELF", "PE"):
                 continue
+            # A capture rule over a file on disk is a rule about quoting, and
+            # this repository quotes the beacon in three documents.
+            if match.rule in MEMORY_ONLY:
+                continue
             strings = []
             for s in match.strings:
                 for inst in s.instances:
@@ -214,6 +425,30 @@ def meta_level(match) -> str:
     return value if value in LEVEL_ORDER else "medium"
 
 
+def _write_capture(blob: bytes) -> str:
+    """A real minidump holding `blob`, written to a temporary file.
+
+    Built here rather than shipped as a binary: a fixture in the repository is
+    a file nobody looks at, and the format is eleven lines.
+    """
+    import struct
+    import tempfile
+
+    rva_data = 32 + 12 * 2 + 4 + 16          # header + dir + count + descriptor
+    stream = struct.pack("<I", 1) + struct.pack("<QII", 0x10000000, len(blob), rva_data)
+    directory = (struct.pack("<III", MEMORY_LIST_STREAM, len(stream) + len(blob),
+                             32 + 12 * 2)
+                 + struct.pack("<III", MODULE_LIST_STREAM, 4, 32 + 12 * 2
+                               + len(stream) + len(blob)))
+    header = (b"MDMP" + struct.pack("<IIII", 0xA793, 2, 32, 0)
+              + struct.pack("<II", 0, 0) + struct.pack("<I", 0))
+    body = header + directory + stream + blob + struct.pack("<I", 0)
+    handle = tempfile.NamedTemporaryFile(suffix=".dmp", delete=False)
+    handle.write(body)
+    handle.close()
+    return handle.name
+
+
 def self_test(rules) -> int:
     """The scanner's own claim, checked through the scanner's own code path.
 
@@ -239,6 +474,30 @@ def self_test(rules) -> int:
         else:
             print(f"FAIL  {rel} does not trip {rule}")
             failures += 1
+    for rule, (rel, blob) in sorted(SELF_TEST_CAPTURES.items()):
+        # The bytes come from the source file named beside them, and a stale
+        # blob is caught the same way a stale rule is: by firing on nothing.
+        target = os.path.join(ROOT, rel)
+        if not os.path.isfile(target):
+            print(f"FAIL  {rule}: {rel} does not exist")
+            failures += 1
+            continue
+        source = open(target, "rb").read()
+        # The fixture is a bytes literal and the source is bytes: comparing
+        # them without decoding the escapes compares `\x00` to a backslash.
+        if not all(piece in source for piece in blob.split(b"\x00") if piece):
+            print(f"FAIL  {rule}: the capture fixture names strings {rel} no longer has")
+            failures += 1
+            continue
+        hits, _, parsed_as = scan_memory(rules, _write_capture(blob))
+        fired = {h["rule"] for h in hits}
+        if rule in fired and parsed_as == "minidump":
+            print(f"ok    a capture of {rel} trips {rule}")
+        else:
+            print(f"FAIL  a capture of {rel} does not trip {rule} "
+                  f"(read as {parsed_as}, hit {sorted(fired) or 'nothing'})")
+            failures += 1
+
     for rel in SELF_TEST_QUIET:
         path = os.path.join(ROOT, rel)
         hits, _ = scan_file(rules, path)
@@ -252,7 +511,8 @@ def self_test(rules) -> int:
     if failures:
         print(f"{failures} assertion(s) failed")
         return 2
-    print(f"self-test passed: {len(SELF_TEST_POSITIVES)} positives fire, "
+    print(f"self-test passed: {len(SELF_TEST_POSITIVES)} file positives fire, "
+          f"{len(SELF_TEST_CAPTURES)} capture positives fire, "
           f"{len(SELF_TEST_QUIET)} negatives are quiet")
     return 0
 
@@ -272,6 +532,9 @@ def main() -> int:
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--fail-on", choices=list(LEVEL_ORDER), default=None,
                     help="exit 3 when a hit at this level or above is found")
+    ap.add_argument("--memory", action="store_true",
+                    help="the paths are memory captures (minidump, logcat, a crash "
+                         "report) rather than files on disk")
     ap.add_argument("--self-test", action="store_true",
                     help="assert the pack against this repository's own source "
                          "(the same claim verify_pack.py makes, through the scanner)")
@@ -303,9 +566,24 @@ def main() -> int:
     hits: list[dict] = []
     scanned = 0
     problems: list[str] = []
-    for path in walk(paths, args.follow, args.max_size, args.verbose):
+    if args.memory:
+        for path in paths:
+            if not os.path.isfile(path):
+                print(f"scan: {path} is not a file (--memory takes captures, "
+                      f"not directories)", file=sys.stderr)
+                return 2
+        walker = (p for p in paths if os.path.isfile(p))
+    else:
+        walker = walk(paths, args.follow, args.max_size, args.verbose)
+    for path in walker:
         scanned += 1
-        found, problem = scan_file(rules, path)
+        if args.memory:
+            found, problem, parsed_as = scan_memory(rules, path)
+            # The fallback is not a warning to bury behind --verbose: it
+            # changes what the numbers mean, so it is said every time.
+            print(f"note  {path}: read as {parsed_as}", file=sys.stderr)
+        else:
+            found, problem = scan_file(rules, path)
         if problem:
             problems.append(f"{path}: {problem}")
         for hit in found:
@@ -324,8 +602,12 @@ def main() -> int:
         for hit in hits:
             print(f"[{hit['level'].upper():<13}] {hit['rule']}")
             print(f"                {hit['file']}  ({hit['kind']})")
+            if hit.get("module"):
+                print(f"                in {hit['module']}")
             for s in hit["strings"][:6]:
-                print(f"                {s['id']:>6} @{s['offset']:<8} {s['data']!r}")
+                where = (f"0x{s['offset']:x}" if hit['kind'] in ("minidump", "memory")
+                         else str(s["offset"]))
+                print(f"                {s['id']:>6} @{where:<10} {s['data']!r}")
             print()
         print("by rule:")
         for rule, count in sorted(by_rule.items(), key=lambda kv: -kv[1]):
@@ -344,6 +626,7 @@ def main() -> int:
     if args.json:
         report = {
             "tool": "defense/tools/scan.py",
+            "mode": "memory" if args.memory else "files",
             "scanned": scanned,
             "elapsed_s": round(elapsed, 3),
             "rules": [name for name, _ in rules],
