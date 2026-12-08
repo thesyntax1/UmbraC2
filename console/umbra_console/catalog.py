@@ -320,7 +320,9 @@ ARG_MAP: Dict[str, Dict[str, Any]] = {
     "stats": {},
     "alerts": {},
     "sessions": {},
-    "events": {},
+    # `events.list` reads `after` (a cursor) and `limit`; without them the
+    # page could only ever show the server's default page of events.
+    "events": {"limit": "limit", "after": "after", "kind": "kind", "agent": "agent"},
     "health": {},
     "journal": {"agent": "id", "on": "journal", "off": "journal"},
     "audit": {"*": True},
@@ -328,7 +330,8 @@ ARG_MAP: Dict[str, Dict[str, Any]] = {
     # `chat` takes the message as a repeated positional (`chat hello there`)
     # and sends it as `text`; the map said `None` for the field holding the
     # message, so the page drew a text box for a message it then dropped.
-    "chat": {"message": "text", "to": "to"},
+    "chat": {"message": "text", "to": "to", "operators": "operators",
+             "limit": "limit"},
     "focus": {"agent": "id"},
     "claim": {"task_id": "task_id"},
     "assign": {"task_id": "task_id", "to": "to"},
@@ -336,39 +339,52 @@ ARG_MAP: Dict[str, Dict[str, Any]] = {
     # schedule.add reads the agent from `id` and refuses without it; the CLI's
     # `target` positional is the same thing under a different name.
     "schedule": {"target": "id", "kind": "kind", "every": "every", "args": "args"},
-    "quiet": {"state": "on"},
-    "freeze": {"state": "on"},
+    "quiet": {"state": "on", "until": "until"},
+    "freeze": {"state": "on", "seconds": "seconds", "note": "note"},
     "compare": {"a": "a", "b": "b"},
     "priority": {"task_id": "task_id", "priority": "priority"},
-    "search": {"words": "query", "scope": "scope"},
+    "search": {"words": "query", "scope": "scope", "agent": "agent",
+               "limit": "limit"},
     "info": {"agent": "id"},
-    "run": {"agent": "id", "command": "name"},
+    # `armory.run` posts the extension's own `args` object
+    "run": {"agent": "id", "command": "name", "args": "args"},
     "workflow": {"*": True},
-    "task": {"agent": "id", "kind": "kind"},
-    "tasks": {"agent": "id"},
+    "task": {"agent": "id", "kind": "kind", "args": "args",
+             "deadline": "deadline"},
+    # `task.list` filters by agent, kind, state and limit
+    "tasks": {"agent": "id", "limit": "limit", "kind": "kind", "state": "state",
+              "trace": "trace"},
     "result": {"task_id": "task_id"},
     "cancel": {"task_id": "task_id"},
     "retry": {"task_id": "task_id"},
-    "sleep": {"agent": "id", "seconds": "sleep"},
+    # the client sends `jitter` with every sleep; the map dropped it, so the
+    # page could not ask for a jitter and the beacon ran on its old one
+    "sleep": {"agent": "id", "seconds": "sleep", "jitter": "jitter"},
     "kill": {"agent": "id"},
-    "panic": {"agent": "id"},
-    "policy": {"agent": "id", "sleep": "sleep", "jitter": "jitter", "obfuscate": "obfuscate"},
+    "panic": {"agent": "id", "all": "all"},
+    # the policy card has a state and a tag column, and `all` arms the fleet
+    "policy": {"agent": "id", "sleep": "sleep", "jitter": "jitter",
+               "obfuscate": "obfuscate", "state": "state", "tag": "tag",
+               "all": "all"},
     # agents.tag wants a list of labels; a browser form gives one string, so
     # the console splits it -- the only place a value is transformed rather
     # than renamed.
     "tag": {"agent": "id", "labels": "tags:list", "remove": "remove",
-            "replace": "replace", "match": "match"},
-    "scan": {"agent": "id", "target": "target"},
-    "find": {"agent": "id", "name": "name"},
+            "replace": "replace", "match": "match", "state": "state"},
+    "scan": {"agent": "id", "target": "target", "ports": "ports",
+             "timeout_ms": "timeout_ms"},
+    "find": {"agent": "id", "name": "name", "path": "path",
+             "content": "content", "max": "max"},
     "netinfo": {"agent": "id"},
     "proc": {"agent": "id"},
     "proc-kill": {"agent": "id", "target": "target"},
-    "registry": {"agent": "id", "key": "key"},
-    "browse": {"agent": "id", "path": "path"},
+    "registry": {"agent": "id", "key": "key", "hive": "hive",
+                 "value": "value"},
+    "browse": {"agent": "id", "path": "path", "max": "max"},
     "screenshot": {"agent": "id", "file": "file"},
     "clipboard": {"agent": "id"},
-    "clipboard-watch": {"agent": "id"},
-    "screen-stream": {"agent": "id"},
+    "clipboard-watch": {"agent": "id", "action": "action"},
+    "screen-stream": {"agent": "id", "frames": "frames", "fps": "fps"},
     "windows": {"agent": "id"},
     "wifi-profiles": {"agent": "id"},
     "av-survey": {"agent": "id"},
@@ -379,19 +395,29 @@ ARG_MAP: Dict[str, Dict[str, Any]] = {
     "touch": {"agent": "id", "path": "path"},
     "tail": {"agent": "id", "path": "path", "lines": "lines"},
     "hash": {"agent": "id", "path": "path"},
-    "keylog-file": {"agent": "id", "path": "path"},
+    "keylog-file": {"agent": "id", "path": "path", "seconds": "seconds"},
     "download": {"agent": "id", "remote": "name", "local": None},
     "upload": {"agent": "id", "local": "name", "remote": None},
     "artifact": {"*": True},
     "artifact-verify": {"name": "name"},
     "verify": {"agent": "id", "name": "name"},
-    "resolve": {"agent": "id", "host": "name"},
+    "resolve": {"agent": "id", "host": "name", "port": "port"},
+    # Persistence is not one verb: `persist` names the mechanism (`method`),
+    # the name it installs under, whether it hides, and whether it verifies
+    # afterwards.  The page drew the host alone, so every persistence the
+    # interface installed was the beacon's default method -- the one thing an
+    # operator most needs to choose was not chooseable.
+    "persist": {"agent": "id", "method": "method", "name": "name",
+                "silent": "silent", "verify": "verify"},
+    "unpersist": {"agent": "id", "method": "method"},
     "persist-list": {"agent": "id"},
     "persist-verify": {"agent": "id"},
-    "persist-migrate": {"agent": "id"},
+    # a migration says where it comes from and where it goes
+    "persist-migrate": {"agent": "id", "source": "source", "target": "target"},
     "persist-health": {"agent": "id"},
-    "persist": {"agent": "id"},
-    "unpersist": {"agent": "id"},
+    # process migration: resume a pid, spawn a new one, or write to a path
+    "migrate": {"agent": "id", "pid": "pid", "spawn": "spawn",
+                "out": "out", "resume": "resume"},
     "rhythm": {"agent": "agent"},
     "case": {"*": True},
     "dossier": {"*": True},
@@ -411,19 +437,35 @@ ARG_MAP: Dict[str, Dict[str, Any]] = {
     "chain": {"*": True},
     "armory": {"*": True},
     "alias": {"*": True},
+    # The server reads every one of these (`link/operator.go`, `stager.generate`)
+    # and the CLI has a flag for each.  The page drew four and the other twelve
+    # were unreachable: a store-backed or DNS stager -- a whole transport -- was
+    # not something the interface could ask for.
     "stager": {"agent": "agent_id", "platform": "platform",
-               "transport": "transport", "server": "server", "url": "url"},
+               "transport": "transport", "server": "server", "url": "url",
+               "sha256": "sha256", "mode": "mode", "store": "store",
+               "store_base": "store_base", "dns_domain": "dns_domain",
+               "dns_resolver": "dns_resolver", "smtp_addr": "smtp_addr",
+               "pop3_addr": "pop3_addr", "s3_endpoint": "s3_endpoint",
+               "s3_region": "s3_region", "ws_path": "ws_path",
+               # the id baked into the stager; the CLI spells it --agent-id
+               "agent_id": "agent_id",
+               # the offline mode carries the beacon inside the stager
+               "payload": "payload"},
     "survey": {"agent": "id"},
     "forensics": {"agent": "id"},
-    "deadman": {"agent": "id"},
+    # `forensics.deadman` sends `{id, minutes}`; the page drew only the host,
+    # so every deadman switch the interface armed was the server's default
+    "deadman": {"agent": "id", "minutes": "minutes"},
     "vanish": {"agent": "id"},
     "wipe": {"*": True},
     "decommission": {"agent": "id"},
-    "migrate": {"agent": "id"},
-    "recon": {"agent": "id"},
+    "recon": {"agent": "id", "profile": "profile", "checks": "checks"},
     "domain-map": {"*": True},
     "creds-list": {"*": True},
-    "creds-search": {"query": "query"},
+    # the form draws all three and the map knew one, so `--kind` and `--agent`
+    # were boxes that changed nothing
+    "creds-search": {"query": "query", "kind": "kind", "agent": "agent"},
     "creds-reuse": {"*": True},
     "workflow": {"*": True},
     "keys": {"*": True},
@@ -433,13 +475,28 @@ ARG_MAP: Dict[str, Dict[str, Any]] = {
     "team-sync": {},
     "handover": {},
     "inbox": {"*": True},
-    "evade-posture": {"agent": "id"},
-    "evade-profile": {"agent": "id"},
-    "evade-shape": {"agent": "id"},
-    "evade-killswitch": {"agent": "id"},
-    "update": {"agent": "agent_id", "path": "path"},
+    # The evasion knobs are the feature: a sandbox factor, a night factor, a
+    # padding interval.  Each is posted inside the task's `args`, and the page
+    # drew none of them -- so every profile the interface sent was the
+    # beacon's own defaults.
+    "evade-profile": {"agent": "id", "base": "base", "busy_start": "busy_start",
+                      "busy_end": "busy_end", "busy_factor": "busy_factor",
+                      "night_factor": "night_factor",
+                      "weekend_factor": "weekend_factor"},
+    "evade-shape": {"agent": "id", "mode": "mode", "size": "size",
+                    "pad_every": "pad_every", "reorder": "reorder"},
+    "evade-killswitch": {"agent": "id", "file": "file", "registry": "registry",
+                         "at": "at", "uptime": "uptime", "marker": "marker",
+                         "note": "note", "clear": "clear"},
+    "evade-posture": {"agent": "id", "silence": "silence", "slow": "slow",
+                      "virtual_factor": "virtual_factor",
+                      "sandbox_factor": "sandbox_factor",
+                      "lab_factor": "lab_factor",
+                      "developer_factor": "developer_factor",
+                      "jitter_bonus": "jitter_bonus"},
+    "update": {"agent": "agent_id", "path": "path", "sha256": "sha256"},
     "batch": {"*": True},
-    "report": {"agent": "id"},
+    "report": {"agent": "id", "all": "all", "limit": "limit"},
     "test-event": {"*": True},
     # transport.get reads the agent from `target`; transport.set reads it from
     # `agent`.  One command, two shapes, so the page names the RPC and the
@@ -450,7 +507,9 @@ ARG_MAP: Dict[str, Dict[str, Any]] = {
     "batch": {"param": "args", "no_wait": "no_wait", "timeout": "timeout"},
     "persist-report": {"agent": "id"},
     "watch": {"*": True},
-    "cleanup": {"agent": "id"},
+    # `cleanup` has no positional: the host comes from `--filter`, and `--what`
+    # is the list of trace families
+    "cleanup": {"filter": "id", "what": "what:list"},
     "session": {"*": True},
     "pivot-map": {"*": True},
 }
@@ -461,7 +520,7 @@ ARG_MAP: Dict[str, Dict[str, Any]] = {
 # the sub-command too: `hunt.add` has a value and a label, `hunt` has neither.
 SUBCOMMANDS: Dict[str, Dict[str, Dict[str, Any]]] = {
     "hunt": {
-        "list": {"rpc": ["hunt.list"], "args": {}},
+        "list": {"rpc": ["hunt.list"], "args": {"--query": "query", "--kind": "kind"}},
         "add": {"rpc": ["hunt.add"], "danger": "write",
                 "args": {"--kind": "kind", "--value": "value",
                          "--label": "label", "--note": "note", "--source": "source"},
@@ -479,7 +538,8 @@ SUBCOMMANDS: Dict[str, Dict[str, Dict[str, Any]]] = {
         "add": {"rpc": ["case.add"], "danger": "write",
                 "args": {"id": "id", "--kind": "kind", "--ref": "ref",
                          "--sha256": "sha256", "--agent": "agent", "--task": "task",
-                },
+                         "--note": "note"},
+
                 # the server refuses an artefact with no reference, and there
                 # is nothing sensible to invent for it
                 "required": ["--ref"]},
@@ -494,32 +554,44 @@ SUBCOMMANDS: Dict[str, Dict[str, Dict[str, Any]]] = {
                     "args": {"agent": "agent"}},
         "holds": {"rpc": ["queue.holds"], "args": {}},
     },
-    "keys": {"rotate": {"rpc": ["keys.rotate"], "danger": "write", "args": {}}},
+    # `keys rotate` can rotate the running server key and write the new one
+    # to a file; the page drew three boxes and the map knew none
+    "keys": {"rotate": {"rpc": ["keys.rotate"], "danger": "write",
+                        "args": {"target": "target", "rotate_psk": "rotate_psk",
+                                 "rotate_psk_file": "rotate_psk_file"}}},
     "tokens": {
         "list": {"rpc": ["tokens.list"], "args": {}},
         "rotate": {"rpc": ["tokens.rotate"], "danger": "write",
                    "args": {"operator": "operator", "--role": "role",
-                            "--scope": "scopes", "--expires": "expires"}},
+                            "--scope": "scopes", "--expires": "expires",
+                            "rotate_token": "rotate_token",
+                            "rotate_token_file": "rotate_token_file"}},
     },
     "approval": {
-        "list": {"rpc": ["approval.list"], "args": {}},
+        "list": {"rpc": ["approval.list"], "args": {"--state": "state"}},
         "show": {"rpc": ["approval.get"], "args": {"id": "id"}},
         "request": {"rpc": ["approval.request"], "danger": "write",
                     "args": {"kind": "kind", "--agent": "agent", "--reason": "reason"}},
-        "approve": {"rpc": ["approval.approve"], "danger": "write", "args": {"id": "id"}},
+        "approve": {"rpc": ["approval.approve"], "danger": "write",
+                    "args": {"id": "id", "--note": "note"}},
         # approval.deny is refused by the same call as approve: the answer
         # is the same field and the server audits which way it went.
-        "deny": {"rpc": ["approval.deny"], "danger": "write", "args": {"id": "id"}},
+        "deny": {"rpc": ["approval.deny"], "danger": "write",
+                 "args": {"id": "id", "--note": "note"}},
     },
     "canary": {
-        "list": {"rpc": ["canary.list"], "args": {}},
+        # `canary list --agent` filters by host; the map said nothing and the
+        # page drew the box anyway
+        "list": {"rpc": ["canary.list"], "args": {"--agent": "agent"}},
         "show": {"rpc": ["canary.get"], "args": {"id": "id"}},
         # the server chooses where the file goes (`agent` + `label` are the
         # whole payload); `--path`/`--kind` on the CLI are for the local files
         # it writes, not fields the RPC reads
         "plant": {"rpc": ["canary.plant"], "danger": "write",
                   "args": {"--agent": "agent", "--label": "label", "--note": "note"}},
-        "check": {"rpc": ["canary.check"], "args": {"id": "id"}},
+        # `canary_check` posts `agent`, `all` and any `**filters` it is given
+        "check": {"rpc": ["canary.check"], "args": {"id": "id", "--agent": "agent",
+                                                   "--all": "all", "--filter": "filter"}},
         "remove": {"rpc": ["canary.remove"], "danger": "destructive", "args": {"id": "id"}},
     },
     "baseline": {
@@ -602,7 +674,16 @@ _SKIP_OPTIONS = {"-h", "--help"}
 # The CLI's own terminal, not the protocol's: how long it waits, whether it
 # asks before it acts, how it prints.  A browser form has none of that state.
 _CLI_ONLY = {"json", "quiet", "verbose", "timeout", "wait", "yes", "no-input",
-             "color", "config", "out", "file", "chunk", "follow", "raw"}
+             "color", "config", "out", "file", "chunk", "follow", "raw",
+             # fan-out flags: the CLI itself decides which agents or which
+             # extension to hand the call to, and the RPC never sees them
+             "group", "agents", "filter", "idem", "cap",
+             # `run --source` says which shelf an alias came from; the RPC
+             # takes the extension's name and args, not its provenance
+             "source",
+             # `run --kind` picks which RPC to send (armory vs alias), and
+             # `update --sha256` is checked before the file is uploaded
+             "kind_flag"}
 
 
 def _subparsers(parser: argparse.ArgumentParser):
@@ -817,7 +898,12 @@ def sent_fields(command: Command) -> List[str]:
     kept = []
     for dest in dests:
         target = argmap.get(dest, argmap.get("--" + dest, ""))
-        if dest in _CLI_ONLY:
+        # A name in `_CLI_ONLY` is the CLI's own -- unless this command's map
+        # names it as a field of the call.  `source` is which shelf an alias
+        # came from for `run`, and the host a migration starts on for
+        # `persist-migrate`; the flag is the same word and the meaning is not.
+        named = argmap.get(dest, argmap.get("--" + dest, None))
+        if dest in _CLI_ONLY and named is None:
             continue
         if target not in (None, ""):
             kept.append(dest)

@@ -879,3 +879,117 @@ def test_every_runnable_command_has_a_form_on_some_page(catalog):
     unknown = sorted(path for path in named
                      if path not in by_path or not by_path[path].runnable)
     assert not unknown, f"forms for commands that cannot run: {unknown}"
+
+
+# ---------------------------------------------------------------------------
+# The interface reaches the whole call, not a corner of it
+# ---------------------------------------------------------------------------
+
+def _client_payloads() -> dict:
+    """The fields the operator client puts on the wire, per RPC.
+
+    `client.py` is where a call's shape actually lives: the CLI's flags are
+    copied into it and the server reads it.  Reading the source is honest here
+    because the shapes are literals; the test below only uses it to find
+    fields the *page* never offers.
+    """
+    import re
+    source = open(os.path.join(ROOT, "operator", "umbra_cli", "client.py"),
+                  encoding="utf-8").read()
+    out: dict = {}
+    for block in re.split(r"\n    def ", source):
+        for match in re.finditer(r'self\.rpc\(\s*["\']([a-z._]+)["\']\s*,\s*\{(.*?)\}\s*\)',
+                                 block, re.S):
+            rpc, body = match.group(1), match.group(2)
+            keys = set(re.findall(r'"([a-z_]+)"\s*:', body))
+            keys |= set(re.findall(r"^\s+([a-z_]+)\s*=", body, re.M))
+            out.setdefault(rpc, set()).update(keys)
+    return out
+
+
+# The envelope a task carries: the command and its arguments are the payload,
+# not fields of a form.  A page that drew them would ask the operator to write
+# the protocol by hand.
+_ENVELOPE = {"args", "cmd", "data", "id", "kind", "session", "eof", "offset",
+             "name", "payload"}
+
+
+def test_a_form_offers_the_fields_the_client_sends(catalog):
+    """The `stager` case: four boxes for a sixteen-field call.
+
+    `stager.generate` reads the transport's whole configuration -- store,
+    dns, smtp, s3, ws_path -- and the page drew platform, transport, server
+    and url.  A store-backed or DNS stager was not something the interface
+    could ask for, and nothing failed: the form simply did not have the box.
+
+    The rule: a flag the command can put on the wire must have a box on the
+    form, and a flag the form draws must be named by the map (a field the map
+    never mentions is silently dropped -- `creds-search` drew three and sent
+    one).  `None` in the map means the drop is deliberate: a local file path
+    the server has no use for.
+
+    Task commands are the exception and are checked separately: `task submit`
+    carries its fields inside `args`, so the flag reaches the beacon through
+    a shape the page builds rather than a box it draws.
+    """
+    from umbra_console import catalog as catalog_mod
+    problems = []
+    for command in catalog:
+        if not command.runnable:
+            continue
+        argmap = command.argmap
+        if argmap.get("*"):
+            continue                      # every field already goes through
+        offered = set(catalog_mod.sent_fields(command)) | {
+            a.dest for a in command.args}
+        enveloped = command.rpc == ["task.submit"]
+        for option in list(command.options) + list(command.args):
+            if option.dest in catalog_mod._CLI_ONLY:
+                continue
+            if enveloped and option.dest not in ("agent", "kind"):
+                continue                  # inside `args`, built by the CLI
+            wired = argmap.get(option.dest, argmap.get("--" + option.dest, "MISSING"))
+            if wired == "MISSING":
+                problems.append(
+                    f"{command.path}: {option.dest} is a flag the form draws and "
+                    f"the map does not name; the page would post nothing for it")
+            elif wired is not None and option.dest not in offered:
+                problems.append(
+                    f"{command.path}: {option.dest} reaches the wire as {wired!r}, "
+                    f"the page draws only {sorted(offered)}")
+    assert not problems, "\n".join(problems)
+
+
+# ---------------------------------------------------------------------------
+# The depth, against a real server
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("path,rpc,fields", [
+    # persistence: the method is the feature; without it the beacon picks
+    ("persist", "task.submit", {"method": "registry", "name": "upd",
+                                "silent": True, "verify": True}),
+    # evasion: every knob is a field
+    ("evade-shape", "task.submit", {"mode": "pad", "size": 64,
+                                    "pad_every": 3, "reorder": True}),
+    # a stager outside the download mode
+    ("stager", "stager.generate", {"platform": "linux", "mode": "store",
+                                   "store": "beacons", "transport": "http"}),
+])
+def test_the_deep_fields_are_accepted_by_the_server(connected, catalog, path, rpc, fields):
+    """The fields the interface now draws are fields the server understands.
+
+    A box that posts a name the server ignores is worse than no box: it looks
+    like the setting took, and nothing happened.  This sends each one through
+    the catalogue's own `to_wire` and asserts the server answered the call
+    rather than refusing its shape.
+    """
+    from umbra_console import catalog as catalog_mod
+    command = {c.path: c for c in catalog}[path]
+    values = {"agent": "host-1", **fields}
+    wire = catalog_mod.to_wire(command, values)
+    for key in fields:
+        assert key in wire, f"{path}: {key} dropped on the way out"
+    result = connected.rpc(rpc, wire)
+    if not result.ok:
+        assert not any(marker in (result.error or "").lower()
+                       for marker in SHAPE_ERRORS), result.error

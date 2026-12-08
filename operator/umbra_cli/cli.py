@@ -4647,6 +4647,10 @@ def build_parser() -> argparse.ArgumentParser:
     stager.add_argument("--pop3-addr", default="", help="the pop3 server of the mail transport")
     stager.add_argument("--s3-endpoint", default="", help="the endpoint of the object store")
     stager.add_argument("--s3-region", default="", help="the region of the object store")
+    # the server reads it and the client sends it; the CLI had no flag, so a
+    # websocket stager with a path was not something this CLI could ask for
+    stager.add_argument("--ws-path", default="",
+                        help="the path the websocket transport speaks on")
     stager.add_argument("--payload", default="", help="path of the beacon for the offline stager")
 
     # -- interactive sessions ---------------------------------------------
@@ -6834,6 +6838,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 pop3_addr=args.pop3_addr,
                 s3_endpoint=args.s3_endpoint,
                 s3_region=args.s3_region,
+                ws_path=args.ws_path,
                 payload=payload,
             )
             print(script)
