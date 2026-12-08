@@ -128,6 +128,26 @@ lives in `defense/` and is not built into any artefact.
   minidumps (`tests/minidump_builder.py`) and check that fixture against the
   independent `minidump` library, so the parser is not graded by itself.
 
+### Added
+
+- **The console** (`console/`, `make console`): a browser for both halves of
+  the product. The commands page is generated from the CLI's own argparse
+  tree rather than a hand-kept list -- 180 entries, 155 runnable -- so a
+  command added to `umbra_cli` appears in the page and a flag added there is
+  in the form. Every call goes through `POST /api/command`, which refuses a
+  command that is not in the catalogue, an RPC that is not one of that
+  command's own, and a missing required field, and then converts the form's
+  fields through an explicit wire map before handing them to the same Python
+  client the command line uses: the same role check, audit line, rate limit
+  and frozen-engagement rule. The rest of the page is the detection pack --
+  rules, indicators with provenance, coverage, telemetry, mapping, the
+  rendered queries, the scanner and the seven gates. One HTML file,
+  `http.server`, no build step and no `node_modules`; token authentication,
+  bound to 127.0.0.1 by default. `tests/test_console.py` sends one legal call
+  for every runnable command to the reference server and executes the page
+  against a DOM shim, which is how a missing parenthesis that blanked the
+  commands page was found before anybody opened it.
+
 ### Changed
 
 - Ten Sigma rules, not nine: `umbra_lateral_session` is a member of the
