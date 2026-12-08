@@ -15,7 +15,7 @@ PYTHON    ?= python3
 GRADLE    ?= $(shell test -x implant/android/gradlew && echo ./gradlew || echo gradle)
 
 .DEFAULT_GOAL := help
-.PHONY: help doctor build server beacon operator test test-go test-rust test-py test-defense check-vectors check-symbols check vectors \
+.PHONY: help doctor build server beacon operator test test-go test-rust test-py test-defense lint-rules check-vectors check-symbols check vectors \
         fmt clean dev-mock secrets cross-linux cross-windows cross-macos android-apk android-check
 
 doctor: ## check which toolchains are available (nothing here is fatal)
@@ -61,11 +61,13 @@ test-rust: ## cargo test (unit tests + contracts/vectors.json conformance)
 test-py: ## pytest (protocol vectors + end-to-end against the mock server)
 	@$(PYTHON) -m pytest tests -q
 
-test-defense: ## the defence pack: rules, constants, coverage, scanner (needs yara-python + PyYAML)
+test-defense: ## the defence pack: rules, lint, constants, coverage, scanner (needs yara-python + PyYAML + pySigma)
 	@echo ">> python defense/tools/verify_pack.py --check"
 	@$(PYTHON) defense/tools/verify_pack.py --check
 	@echo ">> python defense/tools/check_constants.py --check"
 	@$(PYTHON) defense/tools/check_constants.py --check
+	@echo ">> python defense/tools/lint.py"
+	@$(PYTHON) defense/tools/lint.py
 	@echo ">> python defense/tools/coverage.py --check"
 	@$(PYTHON) defense/tools/coverage.py --check
 	@echo ">> python defense/tools/scan.py --self-test"
@@ -74,6 +76,9 @@ test-defense: ## the defence pack: rules, constants, coverage, scanner (needs ya
 	@$(PYTHON) defense/tools/render.py --check
 	@echo ">> python defense/tools/mapping.py --check"
 	@$(PYTHON) defense/tools/mapping.py --check
+
+lint-rules: ## list the SigmaHQ validators that are applied offline (why some are skipped)
+	@$(PYTHON) defense/tools/lint.py --list
 
 check-vectors: ## verify every implementation agrees on the wire constants
 	@$(PYTHON) tools/check_consistency.py

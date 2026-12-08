@@ -22,4 +22,4 @@
 sequence by ComputerName with maxspan=1h 
  [any where (TargetFilename:"*\\AppData\\Local\\Programs\\*" and TargetFilename:"*.exe") or (TargetFilename:"*\\AppData\\Local\\Programs\\*" and Image:"*\\svc.exe")] 
  [any where (TargetObject like~ ("*\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\*", "*\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce\\*", "*\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Run\\*")) and (((Details like~ ("*\\AppData\\Local\\Programs\\*", "*\\AppData\\Roaming\\*", "*\\Users\\Public\\*", "*\\ProgramData\\*", "*\\Temp\\*")) and Details:"*.exe") or TargetObject:"*-svc")] 
- [any where method:"POST" and (uri:"*/api/v1/beacon" or entity_body:"UC*")]
+ [any where method:"POST" and (uri:"*/api/v1/beacon" or entity_body:"UC*") and request_body_len==162]

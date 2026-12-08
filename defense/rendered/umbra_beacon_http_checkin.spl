@@ -13,4 +13,4 @@
 | `
 | ` target note: Splunk SPL: plain search + stats, no data model (tstats is a deployment upgrade)
 
-method="POST" (uri="*/api/v1/beacon" OR entity_body="UC*") | table id.orig_h,uri,host,request_body_len,entity_body
+method="POST" (uri="*/api/v1/beacon" OR entity_body="UC*") request_body_len=162 | table id.orig_h,uri,host,request_body_len,entity_body

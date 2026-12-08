@@ -15,4 +15,4 @@
 //
 // target note: Elastic EQL; a correlated rule renders as an ordered sequence
 
-any where (SourceImage like~ ("*\\svc.exe", "*\\umbra-beacon.exe")) and (not (SourceImage like~ ("C:\\Windows\\System32\\*", "C:\\Windows\\SysWOW64\\*")))
+any where (SourceImage like~ ("*\\svc.exe", "*\\umbra-beacon.exe")) and (TargetImage like~ ("*\\lsass.exe", "*\\explorer.exe", "*\\svchost.exe", "*\\notepad.exe", "*\\RuntimeBroker.exe")) and (not (SourceImage like~ ("C:\\Windows\\System32\\*", "C:\\Windows\\SysWOW64\\*")))

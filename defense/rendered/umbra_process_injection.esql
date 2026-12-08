@@ -15,4 +15,4 @@
 //
 // target note: Elastic ES|QL; correlation via its stats method
 
-from * metadata _id, _index, _version | where (ends_with(SourceImage, "\\svc.exe") or ends_with(SourceImage, "\\umbra-beacon.exe")) and not (starts_with(SourceImage, "C:\\Windows\\System32\\") or starts_with(SourceImage, "C:\\Windows\\SysWOW64\\"))
+from * metadata _id, _index, _version | where (ends_with(SourceImage, "\\svc.exe") or ends_with(SourceImage, "\\umbra-beacon.exe")) and (ends_with(TargetImage, "\\lsass.exe") or ends_with(TargetImage, "\\explorer.exe") or ends_with(TargetImage, "\\svchost.exe") or ends_with(TargetImage, "\\notepad.exe") or ends_with(TargetImage, "\\RuntimeBroker.exe")) and not (starts_with(SourceImage, "C:\\Windows\\System32\\") or starts_with(SourceImage, "C:\\Windows\\SysWOW64\\"))

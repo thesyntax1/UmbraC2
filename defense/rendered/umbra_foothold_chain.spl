@@ -20,7 +20,7 @@
 | multisearch
 [ search (TargetFilename="*\\AppData\\Local\\Programs\\*" TargetFilename="*.exe") OR (TargetFilename="*\\AppData\\Local\\Programs\\*" Image="*\\svc.exe") | eval event_type="umbra_staged_copy" ]
 [ search (TargetObject IN ("*\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\*", "*\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce\\*", "*\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Run\\*")) (((Details IN ("*\\AppData\\Local\\Programs\\*", "*\\AppData\\Roaming\\*", "*\\Users\\Public\\*", "*\\ProgramData\\*", "*\\Temp\\*")) Details="*.exe") OR TargetObject="*-svc") | eval event_type="umbra_persistence_run_key" ]
-[ search method="POST" (uri="*/api/v1/beacon" OR entity_body="UC*") | eval event_type="umbra_beacon_http_checkin" ]
+[ search method="POST" (uri="*/api/v1/beacon" OR entity_body="UC*") request_body_len=162 | eval event_type="umbra_beacon_http_checkin" ]
 
 | eval _sigma_event_time=_time
 | bin _time span=1h

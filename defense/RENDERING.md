@@ -70,10 +70,19 @@ questions a deployment has to answer with its own data:
 * **Index and data model.** No `index=` is attached to any SPL query:
   the right index is a property of the deployment, and a wrong one is
   a silent empty result set.
-* **Timestamp semantics.** The SPL correlation uses `_time`, EQL uses
-  event order, and the Zeek member rule has its own clock.  A
-  correlation across two sources only works if their clocks are
-  close; nothing here checks that.
+* **Timestamp semantics, and one that is not obvious.** The SPL
+  correlation does not use a sliding hour: it buckets by clock hour
+  (`bin _time span=1h`) and asks whether the three acts happened in
+  the *same bucket*.  So three events 100 minutes apart inside one
+  hour boundary are caught, and two events at 23:59 and 00:01 are
+  not, although they are two minutes apart.  Sigma's `timespan: 1h`
+  means a window; this SPL means a bucket.  EQL's `maxspan=1h` does
+  mean a window, so the two rendered correlations disagree at the
+  boundaries -- `tests/test_correlation_semantics.py` is the model
+  that says where, and the EQL sequence is the one to prefer if the
+  boundary matters.
+  Separately: a correlation across two sources only works if their
+  clocks are close; nothing here checks that.
 * **Selectivity.** The DNS rule is a regex on `query`; whether it is
   cheap enough to run is a question about the resolver's volume, not
   about the rule.

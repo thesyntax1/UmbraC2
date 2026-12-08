@@ -15,4 +15,4 @@
 
  target note: Elasticsearch / OpenSearch query string; single-event only
 
-method:POST AND (uri:*\/api\/v1\/beacon OR entity_body:UC*)
+method:POST AND (uri:*\/api\/v1\/beacon OR entity_body:UC*) AND request_body_len:162

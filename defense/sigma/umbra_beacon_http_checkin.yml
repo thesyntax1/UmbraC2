@@ -37,7 +37,13 @@ detection:
   selection_size:
     # a beacon frame is small and of a stable size class; an upload is not
     request_body_len: 162
-  condition: selection_method and (selection_uri or selection_body)
+  # The size class narrows the match rather than starting it: a POST to the
+  # right path with the right body is the finding, and the size is what tells
+  # a beacon apart from an upload that reused the path.  Written as a filter
+  # because that is what it does -- as a third alternative it would have let
+  # a 200 MB upload through, and as an unused block it did nothing at all
+  # (DanglingDetectionValidator, found by sigma check).
+  condition: selection_method and (selection_uri or selection_body) and selection_size
 falsepositives:
   - Any product that happens to serve /api/v1/beacon (there is no reason
     for one to exist outside this framework, which is what makes the URI

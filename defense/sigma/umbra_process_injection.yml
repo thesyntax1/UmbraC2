@@ -44,7 +44,11 @@ detection:
     SourceImage|startswith:
       - 'C:\Windows\System32\'
       - 'C:\Windows\SysWOW64\'
-  condition: selection_image and not filter_ms
+  # selection_target was written and never used, which is why the rule fired
+  # on any thread created by the staged copy -- noisy enough that an analyst
+  # would have muted it.  The injection path the framework uses targets the
+  # process it migrates into, and those are the names above.
+  condition: selection_image and selection_target and not filter_ms
 falsepositives:
   - Debuggers and profilers, which create threads in other processes with
     the user's consent (they are not filtered above; they do not run from

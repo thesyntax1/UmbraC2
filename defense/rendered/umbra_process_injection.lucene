@@ -15,4 +15,4 @@
 
  target note: Elasticsearch / OpenSearch query string; single-event only
 
-(SourceImage:(*\\svc.exe OR *\\umbra\-beacon.exe)) AND (NOT (SourceImage:(C\:\\Windows\\System32\\* OR C\:\\Windows\\SysWOW64\\*)))
+(SourceImage:(*\\svc.exe OR *\\umbra\-beacon.exe)) AND (TargetImage:(*\\lsass.exe OR *\\explorer.exe OR *\\svchost.exe OR *\\notepad.exe OR *\\RuntimeBroker.exe)) AND (NOT (SourceImage:(C\:\\Windows\\System32\\* OR C\:\\Windows\\SysWOW64\\*)))

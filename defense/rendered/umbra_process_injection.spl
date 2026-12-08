@@ -13,4 +13,4 @@
 | `
 | ` target note: Splunk SPL: plain search + stats, no data model (tstats is a deployment upgrade)
 
-(SourceImage IN ("*\\svc.exe", "*\\umbra-beacon.exe")) NOT (SourceImage IN ("C:\\Windows\\System32\\*", "C:\\Windows\\SysWOW64\\*")) | table SourceImage,TargetImage,NewThreadId,StartAddress,User
+(SourceImage IN ("*\\svc.exe", "*\\umbra-beacon.exe")) (TargetImage IN ("*\\lsass.exe", "*\\explorer.exe", "*\\svchost.exe", "*\\notepad.exe", "*\\RuntimeBroker.exe")) NOT (SourceImage IN ("C:\\Windows\\System32\\*", "C:\\Windows\\SysWOW64\\*")) | table SourceImage,TargetImage,NewThreadId,StartAddress,User

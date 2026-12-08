@@ -15,4 +15,4 @@
 //
 // target note: Elastic ES|QL; correlation via its stats method
 
-from * metadata _id, _index, _version | where method=="POST" and (ends_with(uri, "/api/v1/beacon") or starts_with(entity_body, "UC"))
+from * metadata _id, _index, _version | where method=="POST" and (ends_with(uri, "/api/v1/beacon") or starts_with(entity_body, "UC")) and request_body_len==162

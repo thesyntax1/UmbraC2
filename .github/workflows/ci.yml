@@ -67,6 +67,13 @@ jobs:
       # exist.  A rule that has drifted is a rule that fires on an old build.
       - name: defence pack (rules compile, constants have not drifted)
         run: |
+          # SigmaHQ's own specification, applied by their validator classes.
+          # `sigma check` cannot be used here: its tag validators download the
+          # MITRE ATT&CK feed and this network cannot reach it, so lint.py
+          # instantiates the 21 validators that work offline and names the ones
+          # it skipped.  A rule field that no detection block selects is the
+          # class of bug this catches; three of the ten rules had one.
+          python defense/tools/lint.py
           python defense/tools/verify_pack.py --check
           python defense/tools/check_constants.py --check
           python defense/tools/coverage.py --check

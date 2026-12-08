@@ -15,4 +15,4 @@
 //
 // target note: Elastic EQL; a correlated rule renders as an ordered sequence
 
-any where method:"POST" and (uri:"*/api/v1/beacon" or entity_body:"UC*")
+any where method:"POST" and (uri:"*/api/v1/beacon" or entity_body:"UC*") and request_body_len==162

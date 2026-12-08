@@ -548,3 +548,37 @@ def test_every_rule_has_a_field_mapping_or_says_why_not():
             if "correlation" in handle.read():
                 continue
         assert f"### `{doc_name}`" in text, f"{doc_name} is missing from MAPPING.md"
+
+
+
+def test_the_lint_gate_actually_fails_on_a_broken_rule(tmp_path):
+    """A gate that cannot fail is decoration.  This drops in a rule with a
+    selection its condition never references -- the exact bug three rules in
+    this pack had -- and requires the tool to exit non-zero and name it.
+
+    The first version of this test wrote the opposite bug (a condition naming
+    a selection that does not exist) and pySigma accepted it: the dangling
+    reference is tolerated, the unreferenced selection is not.  The test now
+    fails the way the pack failed.
+    """
+    rules = tmp_path / "rules"
+    rules.mkdir()
+    (rules / "broken.yml").write_text(
+        "title: broken\n"
+        "id: 00000000-0000-0000-0000-000000000001\n"
+        "status: test\n"
+        "description: a rule whose condition names a selection that does not exist\n"
+        "logsource:\n  product: windows\n  category: process_creation\n"
+        "detection:\n"
+        "  selection:\n"
+        "    Image|endswith: '\\svc.exe'\n"
+        "  never_used:\n"
+        "    CommandLine|contains: 'umbra'\n"
+        "  condition: selection\n"
+        "level: high\n")
+    result = subprocess.run(
+        [sys.executable, os.path.join(PACK, "tools", "lint.py"), "--rules", str(rules)],
+        cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "never_used" in result.stdout
+    assert "DanglingDetectionIssue" in result.stdout
