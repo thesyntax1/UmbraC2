@@ -117,9 +117,14 @@ lives in `defense/` and is not built into any artefact.
   "no pipeline at all" gap MAPPING.md had opened, and `render.py` now applies
   them, so the Linux and Android queries come out with `file.path` and
   `android.package.name` instead of field names no index has;
-- `tests/test_defense_pack.py` (74 tests) and `tests/test_scan_memory.py` (10
-  tests), which run the same checks inside `make test-py`, so a drifted rule
-  fails the suite and not only the extra job. The memory tests build real
+- `defense/tools/lint.py`: SigmaHQ's own validator classes, run offline. The
+  tag validators are named and skipped instead of being herded around, because
+  they download the MITRE ATT&CK feed and `sigma check --exclude` does not
+  take; a green run prints the list it is a statement about;
+- `tests/test_defense_pack.py` (65 tests), `tests/test_scan_memory.py` (10)
+  and `tests/test_correlation_semantics.py` (9), which run the same checks
+  inside `make test-py`, so a drifted rule fails the suite and not only the
+  extra job. The memory tests build real
   minidumps (`tests/minidump_builder.py`) and check that fixture against the
   independent `minidump` library, so the parser is not graded by itself.
 
@@ -141,6 +146,27 @@ lives in `defense/` and is not built into any artefact.
 
 ### Fixed
 
+- **Three Rules Described Something They Did Not Match On.** SigmaHQ's
+  `DanglingDetectionValidator` — the check `sigma check` would have run if its
+  network validators could be switched off — found a selection that the
+  condition never referenced in three of the ten rules: the HTTP check-in
+  described the beacon's 162-byte body and fired on any POST to the path, the
+  injection rule described its target processes and fired on any remote thread
+  from the staged copy, and the credential rule described a caller it could
+  not match on. The size and the targets are in the conditions now; the caller
+  is in `fields:`, which is what it was for. The rendered queries and the
+  mapping were regenerated from the fixed rules.
+- **The scanner took 31 seconds on 60,000 files**, which is nine minutes on a
+  host with a million. Two of the build-fingerprint rules imported YARA's
+  `elf` and `pe` modules; a module is evaluated for every file, so a text file
+  was being parsed as an ELF image, at 0.393 ms per file against 0.012. The
+  conditions are magic bytes now. Together with a dereference that only
+  happens under `--follow` and a skip for files the magic-gated rules cannot
+  match, the same tree scans in 4.5 s, or 3.1 s with `--jobs 2`, with the same
+  five hits.
+- **Counting the tests in this file was wrong.** It said 74 for
+  `test_defense_pack.py` when the file had 31 test functions (60 with
+  parametrisation). The numbers above are from `pytest --collect-only`.
 - **Two Rules Could Not Convert, and Nothing Here Could Have Noticed.**
   `umbra_lateral_session` used `1 of (a, b, c)` — the form the Sigma
   specification shows and pySigma's grammar rejects — and both correlation

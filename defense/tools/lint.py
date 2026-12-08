@@ -46,7 +46,8 @@ Exit codes
 The tag validators are NOT run, and this is the reason: they download MITRE
 ATT&CK's tactic list at validation time.  The pack's tags are checked against
 the `mitre_attack` metadata in each rule by verify_pack.py instead, which is
-weaker and offline.  That trade is stated in docs/VERIFICATION.md.
+weaker and offline.  That trade is stated in RENDERING.md, next to the
+other places where a translated rule is looser than its original.
 """
 
 from __future__ import annotations
