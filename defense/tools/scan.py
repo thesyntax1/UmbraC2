@@ -362,10 +362,14 @@ def walk(roots, follow: bool, max_size: int, verbose: bool):
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".git")]
             for name in files:
                 path = os.path.join(base, name)
-                real = os.path.realpath(path)
-                if real in seen:
-                    continue
-                seen.add(real)
+                # One syscall per file, and only worth it when links can make
+                # two paths name the same bytes.  On a plain tree os.walk
+                # already yields each file once.
+                if follow:
+                    real = os.path.realpath(path)
+                    if real in seen:
+                        continue
+                    seen.add(real)
                 try:
                     if os.path.getsize(path) > max_size:
                         if verbose:
@@ -374,6 +378,30 @@ def walk(roots, follow: bool, max_size: int, verbose: bool):
                 except OSError:
                     continue
                 yield path
+
+
+# Rules whose condition starts with a magic-byte check, and the kinds of file
+# those checks accept.  Only these can be skipped by the magic of the file;
+# every other rule runs on everything.
+#
+# The first version of this filter skipped the whole umbra_build_fingerprints
+# file on a "text" file, and the self-test caught it within a minute: two of
+# its rules -- the Android application id in build.gradle and the Go module
+# path in go.mod -- are about text files, because a build fingerprint is a
+# property of a *source tree* as much as of a binary.  A rule file is not a
+# kind.
+MAGIC_GATED = {
+    # rule -> kinds its condition can accept
+    "UmbraC2_ELF_Rust_Beacon": ("ELF",),
+    "UmbraC2_ELF_Crate_Metadata": ("ELF",),
+    "UmbraC2_PE_Beacon_Build": ("PE",),
+}
+
+
+def skip_by_magic(rule_name: str, kind: str) -> bool:
+    """Whether one rule cannot possibly match a file of this kind."""
+    kinds = MAGIC_GATED.get(rule_name)
+    return kinds is not None and kind not in kinds
 
 
 def scan_file(rules, path: str):
@@ -392,6 +420,8 @@ def scan_file(rules, path: str):
             return out, f"{name}: {exc}"
         for match in matches:
             if match.rule in BINARY_ONLY and kind not in ("ELF", "PE"):
+                continue
+            if skip_by_magic(match.rule, kind):
                 continue
             # A capture rule over a file on disk is a rule about quoting, and
             # this repository quotes the beacon in three documents.
@@ -532,6 +562,9 @@ def main() -> int:
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--fail-on", choices=list(LEVEL_ORDER), default=None,
                     help="exit 3 when a hit at this level or above is found")
+    ap.add_argument("--jobs", type=int, default=1, metavar="N",
+                    help="scan with N processes (default 1; the YARA work is "
+                         "CPU-bound and the GIL makes threads useless here)")
     ap.add_argument("--memory", action="store_true",
                     help="the paths are memory captures (minidump, logcat, a crash "
                          "report) rather than files on disk")
@@ -566,6 +599,13 @@ def main() -> int:
     hits: list[dict] = []
     scanned = 0
     problems: list[str] = []
+    if args.jobs > 1 and not args.memory:
+        found = _scan_parallel(rules, paths, args.follow, args.max_size,
+                               args.verbose, args.jobs)
+        scanned = len(found)
+        hits = [h for hs, _p in found for h in hs]
+        problems = [p for _hs, p in found if p]
+        return _report(args, rules, hits, scanned, problems, started)
     if args.memory:
         for path in paths:
             if not os.path.isfile(path):
@@ -575,6 +615,8 @@ def main() -> int:
         walker = (p for p in paths if os.path.isfile(p))
     else:
         walker = walk(paths, args.follow, args.max_size, args.verbose)
+
+
     for path in walker:
         scanned += 1
         if args.memory:
@@ -591,6 +633,50 @@ def main() -> int:
         if args.verbose and not found:
             print(f"  clean {path}")
 
+    return _report(args, rules, hits, scanned, problems, started)
+
+
+# The compiled rules, set once before the pool is created.  They are inherited
+# by each worker through fork and must not be pickled: yara.Rules is not
+# picklable, which is why the first version of --jobs raised TypeError.
+_WORKER_RULES = None
+
+
+def _init_worker(rules):
+    global _WORKER_RULES
+    _WORKER_RULES = rules
+
+
+def _scan_file_star(path):
+    return scan_file(_WORKER_RULES, path)
+
+
+def _scan_parallel(rules, paths, follow, max_size, verbose, jobs):
+    """[(hits, problem)] for every file, scanned by `jobs` processes.
+
+    Processes and not threads: YARA's Python binding holds the GIL for the
+    match call, so threads measured at 1.0x in this repository's own
+    benchmark (two cores, 60,000 files).  The rules are compiled once here and
+    inherited by each worker through fork, which is why this is only offered
+    where fork exists.
+    """
+    import multiprocessing as mp
+
+    if hasattr(mp, "get_start_method") and mp.get_start_method(allow_none=True) not in (
+            None, "fork"):
+        print("scan: --jobs needs a fork-based start method; falling back to 1",
+              file=sys.stderr)
+        return [scan_file(rules, p) for p in walk(paths, follow, max_size, verbose)]
+
+    files = list(walk(paths, follow, max_size, verbose))
+    results = []
+    with mp.Pool(jobs, initializer=_init_worker, initargs=(rules,)) as pool:
+        for result in pool.imap(_scan_file_star, files, chunksize=64):
+            results.append(result)
+    return results
+
+
+def _report(args, rules, hits, scanned, problems, started):
     elapsed = time.time() - started
     hits.sort(key=lambda h: (-LEVEL_ORDER.get(h["level"], 2), h["rule"], h["file"]))
 

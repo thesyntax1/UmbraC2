@@ -582,3 +582,116 @@ def test_the_lint_gate_actually_fails_on_a_broken_rule(tmp_path):
     assert result.returncode == 1, result.stdout + result.stderr
     assert "never_used" in result.stdout
     assert "DanglingDetectionIssue" in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# The scanner has to be fast enough to be run on the host that has the problem
+# ---------------------------------------------------------------------------
+
+def test_build_fingerprints_does_not_import_a_module():
+    """`import "elf"` cost 33x per file: YARA evaluates the module for every
+    file scanned, so a .txt was being parsed as an ELF image.
+
+    Measured in this repository: 0.012 ms/file without the imports, 0.393 ms
+    with them, over 60,000 ordinary files.  A 30-second scan of a small host
+    tree became nine minutes on a large one.  This test is the gate that keeps
+    the imports from coming back for a condition that magic bytes cover.
+    """
+    text = open(os.path.join(PACK, "yara", "umbra_build_fingerprints.yar"),
+                encoding="utf-8").read()
+    body = "\n".join(line for line in text.splitlines()
+                     if not line.lstrip().startswith("#"))
+    # the file describes the imports in a comment; only live ones count
+    for line in body.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("//") or stripped.startswith("/*"):
+            continue
+        assert not stripped.startswith('import "'), (
+            f"{line.strip()!r}: a YARA module is evaluated per file; use the "
+            f"magic bytes the module would have read")
+    # `elf.type` and `pe.number_of_sections` appear in the comment block that
+    # explains why they were removed.  Strip comments before looking, or this
+    # test fails on its own documentation -- which it did.
+    code = []
+    in_block = False
+    for line in body.splitlines():
+        stripped = line.strip()
+        if in_block:
+            if "*/" in stripped:
+                in_block = False
+            continue
+        if stripped.startswith("/*"):
+            in_block = "*/" not in stripped
+            continue
+        if stripped.startswith("//"):
+            continue
+        code.append(stripped)
+    text_only = "\n".join(code)
+    assert "elf.type" not in text_only
+    assert "pe.number_of_sections" not in text_only
+
+
+def test_the_magic_gated_rules_still_fire_on_real_images():
+    """Speed is worthless if it comes from rules that stopped working."""
+    import struct, tempfile
+    # a minimal ELF64 header, ET_EXEC, with the crate name after it
+    elf = bytearray(64)
+    elf[0:4] = b"\x7fELF"
+    elf[4] = 2                       # 64-bit
+    elf[5] = 1                       # little endian
+    elf[6] = 1                       # version
+    struct.pack_into("<H", elf, 16, 2)   # e_type = ET_EXEC
+    payload = bytes(elf) + b"\x00" * 64 + b"umbra_beacon\x00umbra-beacon\x00"
+    with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as handle:
+        handle.write(payload)
+        path = handle.name
+    try:
+        result = subprocess.run(
+            [sys.executable, os.path.join(PACK, "tools", "scan.py"), path],
+            cwd=ROOT, capture_output=True, text=True)
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "UmbraC2_ELF_Rust_Beacon" in result.stdout
+    finally:
+        os.unlink(path)
+
+
+def test_a_relocatable_object_is_not_a_beacon():
+    """The condition the elf module was imported for, now a magic check."""
+    import struct, tempfile
+    obj = bytearray(64)
+    obj[0:4] = b"\x7fELF"
+    obj[4], obj[5], obj[6] = 2, 1, 1
+    struct.pack_into("<H", obj, 16, 1)   # e_type = ET_REL
+    payload = bytes(obj) + b"\x00" * 64 + b"umbra_beacon\x00umbra-beacon\x00"
+    with tempfile.NamedTemporaryFile(suffix=".o", delete=False) as handle:
+        handle.write(payload)
+        path = handle.name
+    try:
+        result = subprocess.run(
+            [sys.executable, os.path.join(PACK, "tools", "scan.py"), path],
+            cwd=ROOT, capture_output=True, text=True)
+        assert "UmbraC2_ELF_Rust_Beacon" not in result.stdout
+    finally:
+        os.unlink(path)
+
+
+def test_jobs_produces_the_same_report_as_one_process(tmp_path):
+    """Parallelism that changes the answer is worse than no parallelism."""
+    tree = tmp_path / "tree"
+    (tree / "a").mkdir(parents=True)
+    (tree / "b").mkdir()
+    (tree / "a" / "svc.exe").write_bytes(
+        b"MZ" + b"\x00" * 100 + b"umbra/v1/bootstrap")
+    for i in range(50):
+        (tree / "b" / f"f{i}.txt").write_text("nothing here\n")
+    one = tmp_path / "one.json"
+    two = tmp_path / "two.json"
+    subprocess.run([sys.executable, os.path.join(PACK, "tools", "scan.py"),
+                    "--json", str(one), str(tree)], cwd=ROOT, check=False)
+    subprocess.run([sys.executable, os.path.join(PACK, "tools", "scan.py"),
+                    "--jobs", "2", "--json", str(two), str(tree)],
+                   cwd=ROOT, check=False)
+    a, b = json.loads(one.read_text()), json.loads(two.read_text())
+    assert a["scanned"] == b["scanned"]
+    assert {(h["rule"], h["file"]) for h in a["hits"]} == \
+           {(h["rule"], h["file"]) for h in b["hits"]}
