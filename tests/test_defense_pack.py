@@ -403,3 +403,31 @@ def test_memory_rules_are_only_ever_run_by_the_memory_mode():
         rules = handle.read()
     for name in scan.MEMORY_ONLY:
         assert f"rule {name}" in rules, f"{name} is listed as memory-only but not in the file"
+
+
+def test_the_field_mapping_report_is_current():
+    """MAPPING.md is generated from the pipelines, so it cannot drift from them."""
+    result = subprocess.run(
+        [sys.executable, os.path.join(PACK, "tools", "mapping.py"), "--check"],
+        cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_every_unmapped_field_has_advice():
+    """A work list entry without a next step is a work list nobody finishes."""
+    text = open(os.path.join(PACK, "MAPPING.md"), encoding="utf-8").read()
+    section = text.split("## The unmapped fields")[1]
+    rows = [l for l in section.splitlines() if l.startswith("| `")]
+    assert rows, "the work list is empty or the heading moved"
+    for row in rows:
+        field, advice = row.strip("|").split("|", 1)
+        assert advice.strip(), f"{field}: no advice"
+        assert len(advice.strip()) > 15, f"{field}: advice is too short to act on"
+
+
+def test_the_mapping_names_the_gap_not_only_the_fields():
+    """`linux` and `android` have no pipeline at all; saying so is the finding."""
+    text = open(os.path.join(PACK, "MAPPING.md"), encoding="utf-8").read()
+    assert "## Products with no pipeline at all" in text
+    for product in ("linux", "android"):
+        assert f"- `{product}`" in text, f"{product} is missing from the no-pipeline list"

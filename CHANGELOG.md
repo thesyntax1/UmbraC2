@@ -104,7 +104,14 @@ lives in `defense/` and is not built into any artefact.
   every rule converted by pySigma into SPL, Lucene, EQL and ES|QL, plus two
   correlation rules (foothold chain, credential-then-lateral) that compile to
   a `multisearch`, a `sequence` and a DSL aggregation;
-- `tests/test_defense_pack.py` (62 tests) and `tests/test_scan_memory.py` (10
+- `defense/tools/mapping.py` and `defense/MAPPING.md`: the deployment's own
+  work list. Every rule is put through the pySigma pipelines that claim its
+  logsource, and each field is measured with a one-field probe rule, so a
+  rename (`SourceImage` -> `process.executable`) is reported as a rename
+  rather than guessed from a diff. Today that is five fields and two products
+  (`linux`, `android`) with no pipeline at all — the two findings the document
+  exists to make;
+- `tests/test_defense_pack.py` (68 tests) and `tests/test_scan_memory.py` (10
   tests), which run the same checks inside `make test-py`, so a drifted rule
   fails the suite and not only the extra job. The memory tests build real
   minidumps (`tests/minidump_builder.py`) and check that fixture against the

@@ -72,6 +72,7 @@ jobs:
           python defense/tools/coverage.py --check
           python defense/tools/scan.py --self-test
           python defense/tools/render.py --check
+          python defense/tools/mapping.py --check
 
   go:
     name: go server (${{ matrix.go }})

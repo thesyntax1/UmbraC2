@@ -65,7 +65,8 @@ questions a deployment has to answer with its own data:
   `entity_body`, `PackageName`).  A stock deployment renames them
   through a pipeline -- Sysmon to ECS, Zeek to ECS, Android to
   whatever the EMM exports.  Until that pipeline exists, the queries
-  match nothing, and they fail *quietly*.
+  match nothing, and they fail *quietly*.  [`MAPPING.md`](MAPPING.md)
+  measures that gap field by field, from the pipelines themselves.
 * **Index and data model.** No `index=` is attached to any SPL query:
   the right index is a property of the deployment, and a wrong one is
   a silent empty result set.

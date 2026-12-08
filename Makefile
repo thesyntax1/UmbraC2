@@ -72,6 +72,8 @@ test-defense: ## the defence pack: rules, constants, coverage, scanner (needs ya
 	@$(PYTHON) defense/tools/scan.py --self-test
 	@echo ">> python defense/tools/render.py --check"
 	@$(PYTHON) defense/tools/render.py --check
+	@echo ">> python defense/tools/mapping.py --check"
+	@$(PYTHON) defense/tools/mapping.py --check
 
 check-vectors: ## verify every implementation agrees on the wire constants
 	@$(PYTHON) tools/check_consistency.py
