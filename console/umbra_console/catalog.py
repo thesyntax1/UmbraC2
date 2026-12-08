@@ -586,7 +586,11 @@ SUBCOMMANDS: Dict[str, Dict[str, Dict[str, Any]]] = {
 # Commands that exist in the CLI but whose RPC is none of a browser's
 # business, or that need a local file.  Every one of them is a decision.
 NOT_RUNNABLE = ("rpc", "scrub", "clean", "creds-export", "evade-report",
-                "hygiene", "db", "pin", "browser-creds", "test-event", "batch")
+                "hygiene", "db", "pin", "browser-creds", "test-event", "batch",
+                # `otp code` computes a TOTP from a secret on the operator's
+                # own disk and never speaks to the server; a browser form
+                # would be a box to paste a seed into, which is worse.
+                "otp.code")
 
 
 # ---------------------------------------------------------------------------
@@ -725,8 +729,12 @@ def build(parser: argparse.ArgumentParser) -> List[Command]:
                     help=f"{helps.get(name, '')} · {label}",
                     args=_args(nested.choices[label]),
                     options=_options(nested.choices[label]),
-                    subcommands=[], runnable=not blocked,
-                    reason=reason if blocked else "",
+                    # a sub-command is blocked the same way its parent is;
+                    # `otp.code` computes locally and sends nothing
+                    subcommands=[], runnable=not (blocked or f"{name}.{label}" in NOT_RUNNABLE),
+                    reason=(reason if blocked else
+                            "computes locally; it never reaches the server" if
+                            f"{name}.{label}" in NOT_RUNNABLE else ""),
                     rpc=list(entry.get("rpc", [])),
                     danger=entry.get("danger", ""),
                     argmap=dict(entry.get("args", {})),

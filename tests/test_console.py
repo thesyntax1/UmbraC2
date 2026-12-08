@@ -151,11 +151,16 @@ def test_a_command_with_a_reason_is_not_runnable(catalog):
 def test_every_sub_command_of_a_group_is_declared(catalog):
     """The branch that would have shown `hunt.add` with no fields: a group's
     sub-command with no entry in SUBCOMMANDS is not runnable, and says so."""
-    from umbra_console.catalog import SUBCOMMANDS
+    from umbra_console.catalog import NOT_RUNNABLE, SUBCOMMANDS
     for command in catalog:
         if command.parent:
             assert command.subcommand in SUBCOMMANDS[command.parent], command.path
-            assert command.runnable, f"{command.path} is declared but not runnable"
+            if command.path in NOT_RUNNABLE:
+                # declared, and deliberately not a browser action: it must say
+                # why, or the page draws nothing and explains nothing
+                assert not command.runnable and command.reason, command.path
+            else:
+                assert command.runnable, f"{command.path} is declared but not runnable"
 
 
 # ---------------------------------------------------------------------------
@@ -608,10 +613,10 @@ def test_every_view_executes():
     assert result.returncode == 0, result.stdout + result.stderr
     assert "views rendered" in result.stdout
     # Rendering a page proves it draws; pressing its forms proves it is an
-    # interface.  The floor is deliberately just under today's 47 so that a
+    # interface.  The floor is deliberately just under today's 165 so that a
     # page losing its verbs fails here.
     pressed = int(result.stdout.rsplit("forms pressed", 1)[0].rsplit(",", 1)[1])
-    assert pressed >= 40, result.stdout
+    assert pressed >= 150, result.stdout
 
 
 def _write_page_fixture() -> None:
@@ -852,3 +857,25 @@ def test_every_declared_field_survives_to_wire(catalog):
             if sent not in wire:
                 problems.append(f"{command.path}: {dest} is drawn and never sent")
     assert not problems, "\n".join(problems)
+
+
+def test_every_runnable_command_has_a_form_on_some_page(catalog):
+    """The user's complaint, as a test: "all of it, A to Z".
+
+    A command the server will run and the page never names is a feature of
+    the project that is not in the interface.  Every runnable command must be
+    reachable from a form; the four that are not runnable from a browser
+    (`creds.export` writes a secret to a file, `rpc` is an escape hatch) say
+    why in their own `reason`, and are shown on their page as that reason.
+    """
+    html = open(os.path.join(ROOT, "console", "static", "index.html"), encoding="utf-8").read()
+    import re
+    named = set(re.findall(r'cmdForm\("([a-z0-9.-]+)"', html))
+    named |= set(re.findall(r'form\(p,\s*draw,\s*"([a-z0-9.-]+)"', html))
+    missing = sorted(c.path for c in catalog if c.runnable and c.path not in named)
+    assert not missing, f"{len(missing)} runnable commands have no form: {missing}"
+    # and every command a form names exists and can be run
+    by_path = {c.path: c for c in catalog}
+    unknown = sorted(path for path in named
+                     if path not in by_path or not by_path[path].runnable)
+    assert not unknown, f"forms for commands that cannot run: {unknown}"

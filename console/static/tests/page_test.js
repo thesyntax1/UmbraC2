@@ -191,7 +191,13 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
       if (url === "/api/command") sends.push(JSON.parse(opts.body));
       return realFetch(url, opts);
     };
-    for (const page of ["casefile", "hunt", "canary", "approval", "task", "session"]) {
+    // Every page, not a hand-picked few: a form added to a page nobody
+    // pressed is a form nobody has executed.
+    // The pages that are reports by design: their data is the deliverable.
+    const READ_ONLY = new Set(["overview", "team", "detect", "iocs", "coverage",
+                               "telemetry", "mapping", "rendered", "scan", "gates",
+                               "ledger", "commands"]);
+    for (const page of pages) {
       sandbox.go(page); await proc(90);
       const view = byId["#view"];
       let pressed = 0;
@@ -212,7 +218,13 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
         n.listeners.click.forEach((f) => f({ preventDefault() {}, target: n }));
       });
       await proc(120);
-      if (!pressed) errors.push(`${page}: no run button found on the area page`);
+      // A page may legitimately have no verbs: the defence package's pages
+      // (iocs, coverage, gates) are read-only reports.  What is not allowed is
+      // a page whose commands are all runnable and that offers none of them.
+      const forms = [];
+      walk(view, (n) => { if (n.className === "panel") forms.push(n); });
+      if (!pressed && page !== "overview" && page !== "team" && !READ_ONLY.has(page))
+        if (viewHasRunnableCommands) errors.push(`${page}: no run button found on the area page`);
     }
     sandbox.fetch = realFetch;
     const dry = sends.filter((s) => s.dry_run);
