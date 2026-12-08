@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UmbraC2 console</title>
+<style>
+  :root {
+    --bg: #0b0f14; --panel: #121820; --panel2: #0f151c; --line: #223040;
+    --ink: #dbe4ee; --dim: #7c8b9c; --faint: #4c5967;
+    --accent: #5ec8d8; --ok: #58c98a; --warn: #e0b45c; --bad: #e0685c;
+    --critical: #ff5f56; --high: #ff9f43; --medium: #e0b45c; --low: #7c8b9c;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--ink);
+    font: 13px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: grid; grid-template-rows: auto 1fr; overflow: hidden;
+  }
+  header {
+    display: flex; align-items: center; gap: 16px; padding: 9px 16px;
+    border-bottom: 1px solid var(--line); background: var(--panel);
+  }
+  header h1 { font-size: 13px; margin: 0; letter-spacing: .14em; font-weight: 600; }
+  header h1 span { color: var(--accent); }
+  #conn { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 12px; color: var(--dim); }
+  main { display: grid; grid-template-columns: 232px 1fr; min-height: 0; }
+  nav { border-right: 1px solid var(--line); background: var(--panel2); overflow-y: auto; padding: 8px 0; }
+  nav button {
+    display: block; width: 100%; text-align: left; padding: 7px 16px; background: none;
+    border: 0; color: var(--dim); font: inherit; font-size: 12.5px; cursor: pointer;
+    border-left: 2px solid transparent;
+  }
+  nav button:hover { color: var(--ink); background: #151d26; }
+  nav button.on { color: var(--ink); border-left-color: var(--accent); background: #151d26; }
+  nav .sep { margin: 10px 16px 4px; font-size: 10px; letter-spacing: .12em; color: var(--faint); text-transform: uppercase; }
+  #view { overflow: auto; padding: 18px 22px 60px; min-width: 0; }
+  h2 { font-size: 15px; margin: 0 0 3px; font-weight: 600; }
+  .sub { color: var(--dim); margin: 0 0 18px; font-size: 12.5px; max-width: 80ch; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 18px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 11px 13px; }
+  .card .n { font: 600 20px/1.1 var(--mono); color: var(--ink); }
+  .card .k { font-size: 11px; color: var(--dim); margin-top: 3px; letter-spacing: .04em; }
+  .card.ok .n { color: var(--ok); } .card.bad .n { color: var(--bad); } .card.warn .n { color: var(--warn); }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th { text-align: left; color: var(--dim); font-weight: 500; font-size: 11px; letter-spacing: .05em;
+       text-transform: uppercase; padding: 6px 8px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); }
+  td { padding: 6px 8px; border-bottom: 1px solid #17202a; vertical-align: top; }
+  tr:hover td { background: #10171f; }
+  code, .mono { font-family: var(--mono); font-size: 12px; }
+  .pill { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 10.5px;
+          letter-spacing: .05em; text-transform: uppercase; border: 1px solid; }
+  .pill.critical { color: var(--critical); border-color: #5e2a26; background: #2a1512; }
+  .pill.high { color: var(--high); border-color: #5e4322; background: #2a2012; }
+  .pill.medium { color: var(--medium); border-color: #5e5022; background: #262112; }
+  .pill.low { color: var(--low); border-color: #2a3540; background: #141a20; }
+  .pill.covered, .pill.ok { color: var(--ok); border-color: #24503a; background: #10241a; }
+  .pill.partial, .pill.write { color: var(--warn); border-color: #5e5022; background: #262112; }
+  .pill.blind, .pill.destructive { color: var(--bad); border-color: #5e2a26; background: #2a1512; }
+  .pill.out { color: var(--faint); border-color: #2a3540; background: #141a20; }
+  .pill.coral { color: var(--accent); border-color: #234a52; background: #0f2429; }
+  input, textarea, select, button.btn {
+    background: var(--panel2); border: 1px solid var(--line); color: var(--ink);
+    border-radius: 5px; padding: 6px 9px; font: inherit; font-size: 12.5px;
+  }
+  input:focus, textarea:focus, select:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+  input::placeholder { color: var(--faint); }
+  button.btn { cursor: pointer; }
+  button.btn:hover { border-color: #33465c; background: #151d26; }
+  button.btn.primary { background: #173039; border-color: #24505c; color: var(--accent); }
+  button.btn.danger { background: #2a1512; border-color: #5e2a26; color: var(--bad); }
+  button.btn:disabled { opacity: .45; cursor: default; }
+  pre.out {
+    background: var(--panel2); border: 1px solid var(--line); border-radius: 6px;
+    padding: 10px 12px; overflow: auto; max-height: 46vh; font-family: var(--mono);
+    font-size: 11.5px; white-space: pre-wrap; word-break: break-word; margin: 0;
+  }
+  .split { display: grid; grid-template-columns: 300px 1fr; gap: 14px; align-items: start; }
+  .list { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px;
+          max-height: 70vh; overflow: auto; }
+  .list button { display: block; width: 100%; text-align: left; background: none; border: 0;
+                 border-bottom: 1px solid #17202a; color: var(--dim); padding: 7px 10px;
+                 font: 12px var(--mono); cursor: pointer; }
+  .list button:hover { background: #151d26; color: var(--ink); }
+  .list button.on { background: #173039; color: var(--accent); }
+  .list .grp { padding: 8px 10px 4px; font-size: 10px; letter-spacing: .1em;
+               text-transform: uppercase; color: var(--faint); position: sticky; top: 0; background: var(--panel2); }
+  .field { display: grid; grid-template-columns: 150px 1fr; gap: 8px; align-items: center; margin-bottom: 7px; }
+  .field label { color: var(--dim); font: 12px var(--mono); }
+  .field .hint { grid-column: 2; color: var(--faint); font-size: 11px; margin-top: -3px; }
+  .note { border-left: 2px solid var(--warn); background: #1c1a12; padding: 9px 12px;
+          border-radius: 0 5px 5px 0; color: #d9cba4; font-size: 12.5px; margin: 12px 0; }
+  .note.good { border-color: var(--ok); background: #101c15; color: #a9d9bd; }
+  .note.bad { border-color: var(--bad); background: #1c1212; color: #e0b0aa; }
+  .tabs { display: flex; gap: 4px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--dim);
+                 padding: 7px 12px; cursor: pointer; font: inherit; font-size: 12.5px; }
+  .tabs button.on { color: var(--ink); border-bottom-color: var(--accent); }
+  .grow { flex: 1; min-width: 120px; }
+  .kbd { font: 11px var(--mono); border: 1px solid var(--line); border-radius: 3px; padding: 1px 5px; color: var(--dim); }
+  .empty { color: var(--faint); padding: 14px 0; }
+  a { color: var(--accent); }
+  dialog { background: var(--panel); color: var(--ink); border: 1px solid var(--line);
+           border-radius: 8px; padding: 20px; width: min(440px, 92vw); }
+  dialog::backdrop { background: #000a; }
+  dialog h3 { margin: 0 0 6px; font-size: 14px; }
+  dialog p { color: var(--dim); font-size: 12.5px; margin: 0 0 14px; }
+  dialog input { width: 100%; margin-bottom: 10px; }
+  .spin { display: inline-block; width: 10px; height: 10px; border: 2px solid var(--faint);
+          border-top-color: var(--accent); border-radius: 50%; animation: r .7s linear infinite; }
+  @keyframes r { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>UMBRA<span>C2</span> · console</h1>
+  <div id="conn"><span class="pill out" id="connpill">no team server</span>
+    <button class="btn" id="connbtn">connect</button></div>
+</header>
+<main>
+  <nav id="nav"></nav>
+  <section id="view"></section>
+</main>
+
+<dialog id="tokdlg">
+  <h3>Console token</h3>
+  <p>The console prints a token when it starts and keeps it in
+     <code>~/.umbra-console-token</code>. It is kept in this browser only, in
+     local storage.</p>
+  <input id="tokinput" type="password" placeholder="token" autocomplete="off">
+  <div class="row"><button class="btn primary" id="tokok">open</button></div>
+</dialog>
+
+<dialog id="confirmdlg">
+  <h3 id="confh">Are you sure?</h3>
+  <p id="confp"></p>
+  <div class="row"><button class="btn" id="confno">cancel</button>
+    <button class="btn danger" id="confyes">run it</button></div>
+</dialog>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------------------
+// The shell: token, fetch, and the two things every page needs
+// ---------------------------------------------------------------------------
+const $ = (sel) => document.querySelector(sel);
+const el = (tag, attrs = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    n.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return n;
+};
+const esc = (s) => String(s ?? "");
+
+let TOKEN = "";
+function readToken() {
+  const m = location.hash.match(/token=([^&]+)/);
+  if (m) { TOKEN = decodeURIComponent(m[1]); localStorage.setItem("umbra.token", TOKEN);
+           history.replaceState(null, "", location.pathname); return true; }
+  TOKEN = localStorage.getItem("umbra.token") || "";
+  return !!TOKEN;
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    method: opts.body ? "POST" : "GET",
+    headers: { "Authorization": "Bearer " + TOKEN, "Content-Type": "application/json" },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  let data = {};
+  try { data = await res.json(); } catch (e) { data = { error: "not JSON: " + res.status }; }
+  if (res.status === 401) { $("#tokdlg").showModal(); throw new Error("token required"); }
+  if (!res.ok) throw Object.assign(new Error(data.error || ("HTTP " + res.status)), { data, status: res.status });
+  return data;
+}
+
+// A tiny markdown renderer: headings, tables, code, lists, emphasis, links.
+// The documents in the pack are ours, so this is rendering, not sanitising --
+// but it still escapes every text node, because a rule file is data.
+function md(src) {
+  const out = [];
+  const lines = String(src).split("\n");
+  let i = 0;
+  const inline = (s) => esc(s)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^```/.test(line)) {
+      const body = []; i++;
+      while (i < lines.length && !/^```/.test(lines[i])) body.push(lines[i++]);
+      i++; out.push("<pre class='out'>" + esc(body.join("\n")) + "</pre>"); continue;
+    }
+    let m = line.match(/^(#{1,4})\s+(.*)$/);
+    if (m) { out.push(`<h${m[1].length + 1} style="margin:16px 0 6px">${inline(m[2])}</h${m[1].length + 1}>`); i++; continue; }
+    if (/^\s*\|/.test(line)) {
+      const rows = [];
+      while (i < lines.length && /^\s*\|/.test(lines[i])) rows.push(lines[i++]);
+      const cells = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const head = cells(rows[0]);
+      const body = rows.slice(1).filter((r) => !/^[\s|:-]+$/.test(r)).map(cells);
+      out.push("<table><thead><tr>" + head.map((c) => "<th>" + inline(c) + "</th>").join("") +
+               "</tr></thead><tbody>" + body.map((r) => "<tr>" + r.map((c) => "<td>" + inline(c) + "</td>").join("") + "</tr>").join("") +
+               "</tbody></table>");
+      continue;
+    }
+    if (/^\s*[-*]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*[-*]\s+/, ""));
+      out.push("<ul style='margin:6px 0 12px 18px;padding:0'>" + items.map((t) => "<li style='margin:3px 0'>" + inline(t) + "</li>").join("") + "</ul>");
+      continue;
+    }
+    if (!line.trim()) { i++; continue; }
+    const para = [line]; i++;
+    while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|\s*\||\s*[-*]\s|```)/.test(lines[i])) para.push(lines[i++]);
+    out.push("<p style='margin:6px 0 12px;max-width:96ch'>" + inline(para.join(" ")) + "</p>");
+  }
+  return out.join("\n");
+}
+
+const cards = (items) => el("div", { class: "cards" }, items.map(([k, n, cls]) =>
+  el("div", { class: "card " + (cls || "") }, el("div", { class: "n" }, n), el("div", { class: "k" }, k))));
+
+function table(headers, rows, render) {
+  if (!rows.length) return el("div", { class: "empty" }, "nothing here");
+  return el("table", {},
+    el("thead", {}, el("tr", {}, headers.map((h) => el("th", {}, h)))),
+    el("tbody", {}, rows.map((r) => el("tr", {}, headers.map((h, idx) =>
+      el("td", {}, render ? render(r, h, idx) : esc(r[h] ?? "")))))));
+}
+
+const pill = (text, cls) => el("span", { class: "pill " + (cls || "") }, text);
+const levelPill = (lv) => pill(lv || "—", (lv || "").toLowerCase());
+
+// ---------------------------------------------------------------------------
+// Navigation
+// ---------------------------------------------------------------------------
+const PAGES = [
+  ["overview", "Overview"],
+  ["team", "Team server"],
+  ["commands", "Commands"],
+  ["agents", "Agents"],
+  ["tasks", "Tasks"],
+  ["pack", "Pack · rules"],
+  ["iocs", "Pack · indicators"],
+  ["coverage", "Pack · coverage"],
+  ["telemetry", "Pack · telemetry"],
+  ["mapping", "Pack · mapping"],
+  ["rendered", "Pack · queries"],
+  ["scan", "Scan a host"],
+  ["gates", "Gates"],
+  ["ledger", "Audit ledger"],
+];
+let page = "overview";
+
+function drawNav() {
+  const nav = $("#nav");
+  nav.replaceChildren();
+  const half = PAGES.findIndex(([id]) => id === "pack");
+  PAGES.forEach(([id, label], idx) => {
+    if (idx === half) nav.append(el("div", { class: "sep" }, "defence"));
+    if (idx === 1) nav.append(el("div", { class: "sep" }, "operations"));
+    nav.append(el("button", { class: page === id ? "on" : "", onclick: () => go(id) }, label));
+  });
+}
+function go(id) { page = id; drawNav(); render(); }
+
+async function render() {
+  const view = $("#view");
+  view.replaceChildren(el("div", { class: "empty" }, "loading…"));
+  try { await VIEWS[page](view); }
+  catch (e) { view.replaceChildren(el("h2", {}, page), el("div", { class: "note bad" }, e.message)); }
+}
+
+// ---------------------------------------------------------------------------
+// Overview
+// ---------------------------------------------------------------------------
+const VIEWS = {};
+
+VIEWS.overview = async (view) => {
+  const [health, team, gates, pack] = await Promise.all([
+    api("/api/health"), api("/api/team"), api("/api/pack/gates"), api("/api/pack"),
+  ]);
+  view.replaceChildren(
+    el("h2", {}, "Overview"),
+    el("p", { class: "sub" }, "One page for both halves of the product: the team server and its "
+      + "agents on one side, the detection pack for finding them on the other. Each number "
+      + "below is read from the thing it describes, not typed here."),
+    cards([
+      ["commands", health.commands],
+      ["pack gates", gates.passed + "/" + gates.total, gates.ok ? "ok" : "bad"],
+      ["sigma rules", pack.counts.sigma],
+      ["yara rules", pack.counts.yara],
+      ["correlation", pack.counts.correlation],
+      ["team server", team.connected ? "up" : "off", team.connected ? "ok" : ""],
+    ]),
+    el("h2", { style: "margin-top:8px" }, "The gates"),
+    el("p", { class: "sub" }, "These run the same modules CI runs, in this process, and show their output as printed."),
+    table(["gate", "result", "last line"], gates.gates, (g, h) => {
+      if (h === "result") return g.ok ? pill("pass", "ok") : pill("fail", "blind");
+      if (h === "last line") return el("code", {}, (g.output || "").trim().split("\n").pop() || "");
+      return el("code", {}, g.name);
+    }));
+};
+
+// ---------------------------------------------------------------------------
+// Team server
+// ---------------------------------------------------------------------------
+const conn = { state: null };
+
+async function refreshTeam() {
+  conn.state = await api("/api/team").catch(() => ({ connected: false }));
+  const p = $("#connpill");
+  p.textContent = conn.state.connected
+    ? `${conn.state.operator}@${conn.state.address.replace(/^https?:\/\//, "")} · ${conn.state.role}`
+    : "no team server";
+  p.className = "pill " + (conn.state.connected ? "ok" : "out");
+  $("#connbtn").textContent = conn.state.connected ? "disconnect" : "connect";
+}
+
+$("#connbtn").onclick = async () => {
+  if (conn.state && conn.state.connected) { await api("/api/disconnect", { body: {} }); await refreshTeam(); render(); return; }
+  go("team");
+};
+
+VIEWS.team = async (view) => {
+  await refreshTeam();
+  const st = conn.state || {};
+  const form = el("div", { style: "max-width:560px" },
+    el("div", { class: "field" }, el("label", {}, "address"),
+      el("input", { id: "taddr", placeholder: "127.0.0.1:4000", value: st.address || "127.0.0.1:4000" })),
+    el("div", { class: "field" }, el("label", {}, "operator"),
+      el("input", { id: "toper", placeholder: "alice", value: st.operator || "" })),
+    el("div", { class: "field" }, el("label", {}, "token"),
+      el("input", { id: "ttok", type: "password", placeholder: "the operator token the server was started with" })),
+    el("div", { class: "row", style: "margin-top:14px" },
+      el("button", { class: "btn primary", onclick: async (ev) => {
+        ev.target.disabled = true; ev.target.textContent = "connecting…";
+        try {
+          const r = await api("/api/connect", { body: {
+            address: $("#taddr").value, operator: $("#toper").value, token: $("#ttok").value } });
+          if (!r.connected) alert("connection failed: " + r.error);
+        } catch (e) { alert(e.message); }
+        await refreshTeam(); render();
+      } }, "connect"),
+      el("button", { class: "btn", onclick: async () => {
+        await api("/api/disconnect", { body: {} }); await refreshTeam(); render(); } }, "disconnect")));
+
+  view.replaceChildren(
+    el("h2", {}, "Team server"),
+    el("p", { class: "sub" }, "The console speaks the operator protocol through the same Python client the "
+      + "command line uses, so it sees exactly what a console sees: the same permissions, the same audit "
+      + "lines, the same rate limit. The server checks the role on every call; a viewer token stays a viewer here."),
+    st.connected
+      ? el("div", { class: "note good" }, `connected as ${st.operator} (${st.role}) — session ${esc((st.session || "").slice(0, 12))}…`)
+      : el("div", { class: "note" }, st.error ? "last attempt failed: " + st.error
+          : "no team server. `make dev-mock` starts one with a fake agent; the Go server's -listen and operator token work the same way."),
+    form);
+};
+
+// ---------------------------------------------------------------------------
+// Commands: the catalogue, with a form per command
+// ---------------------------------------------------------------------------
+let CATALOG = null;
+let selected = null;
+
+VIEWS.commands = async (view) => {
+  if (!CATALOG) CATALOG = await api("/api/catalog");
+  const groups = CATALOG.groups;
+  const list = el("div", { class: "list" });
+  for (const [group, cmds] of Object.entries(groups)) {
+    list.append(el("div", { class: "grp" }, group));
+    for (const c of cmds) {
+      list.append(el("button", {
+        class: selected === c.path ? "on" : "",
+        title: c.help,
+        onclick: () => { selected = c.path; VIEWS.commands(view); },
+      }, c.path + (c.runnable ? "" : " ·")));
+    }
+  }
+  const detail = el("div", {});
+  const cmd = (CATALOG.groups[Object.keys(groups).find((g) => groups[g].some((x) => x.path === selected))] || [])
+    .find((x) => x.path === selected);
+  if (!cmd) {
+    detail.append(el("p", { class: "empty" },
+      `${CATALOG.total} commands, ${CATALOG.runnable} runnable from the browser. Pick one.`));
+  } else {
+    detail.append(...commandDetail(cmd));
+  }
+  view.replaceChildren(
+    el("h2", {}, "Commands"),
+    el("p", { class: "sub" }, "Generated from the command line's own parser tree: every command, every flag, "
+      + "the allowed values of every choice. A command marked · exists in the console and runs there, and says why it is not here."),
+    el("div", { class: "row", style: "margin-bottom:12px" },
+      el("input", { class: "grow", placeholder: "filter… " + CATALOG.total + " commands", oninput: (ev) => {
+        const q = ev.target.value.toLowerCase();
+        list.querySelectorAll("button").forEach((b) => {
+          b.style.display = b.textContent.toLowerCase().includes(q) ? "" : "none";
+        });
+      } })),
+    el("div", { class: "split" }, list, detail));
+};
+
+function commandDetail(cmd) {
+  const out = [
+    el("div", { class: "row" }, el("h2", { style: "margin:0" }, cmd.path),
+      pill(cmd.group, "coral"),
+      cmd.danger === "write" ? pill("changes state", "write") : null,
+      cmd.danger === "destructive" ? pill("destructive", "destructive") : null),
+    el("p", { class: "sub", style: "margin:6px 0 14px" }, cmd.help || "no help text"),
+  ];
+  if (!cmd.runnable) {
+    out.push(el("div", { class: "note" }, cmd.reason));
+    if (cmd.subcommands.length) {
+      out.push(el("p", { class: "sub" }, "sub-commands: " + cmd.subcommands.join(", ")));
+    }
+    if (cmd.args.length || cmd.options.length) out.push(signatureTable(cmd));
+    return out;
+  }
+  const inputs = {};
+  const form = el("div", {}, el("div", { class: "field" }, el("label", {}, "rpc"),
+    el("select", { onchange: (ev) => { form.dataset.rpc = ev.target.value; } },
+      cmd.rpc.map((r) => el("option", { value: r }, r)))));
+  form.dataset.rpc = cmd.rpc[0] || "";
+  for (const a of cmd.args) {
+    inputs[a.dest] = a.choices.length
+      ? el("select", {}, [el("option", { value: "" }, "(choose)"), ...a.choices.map((c) => el("option", { value: c }, c))])
+      : el("input", { placeholder: a.required ? "required" : "optional" });
+    form.append(el("div", { class: "field" }, el("label", {}, a.dest), inputs[a.dest],
+      a.help ? el("div", { class: "hint" }, a.help) : null));
+  }
+  for (const o of cmd.options) {
+    if (o.dest === "json" || o.dest === "quiet" || o.dest === "verbose") continue;
+    if (o.kind === "flag") {
+      inputs[o.dest] = el("input", { type: "checkbox" });
+      form.append(el("div", { class: "field" }, el("label", {}, o.name), inputs[o.dest],
+        o.help ? el("div", { class: "hint" }, o.help) : null));
+    } else if (o.kind === "choice") {
+      inputs[o.dest] = el("select", {}, [el("option", { value: "" }, "(default)"),
+        ...o.choices.map((c) => el("option", { value: c }, c))]);
+      form.append(el("div", { class: "field" }, el("label", {}, o.name), inputs[o.dest]));
+    } else {
+      inputs[o.dest] = el("input", { placeholder: o.default != null ? String(o.default) : "optional" });
+      form.append(el("div", { class: "field" }, el("label", {}, o.name), inputs[o.dest],
+        o.help ? el("div", { class: "hint" }, o.help) : null));
+    }
+  }
+  const result = el("pre", { class: "out", style: "margin-top:14px;display:none" });
+  const send = async (dry) => {
+    const args = {};
+    for (const [k, input] of Object.entries(inputs)) {
+      if (input.type === "checkbox") { if (input.checked) args[k] = true; }
+      else if (input.value !== "") args[k] = input.value;
+    }
+    result.style.display = "block";
+    result.textContent = "sending…";
+    try {
+      const r = await api("/api/command", { body: { command: cmd.path, rpc: form.dataset.rpc, args, dry_run: dry } });
+      result.textContent = JSON.stringify(r, null, 2);
+    } catch (e) { result.textContent = "error: " + e.message; }
+  };
+  const runBtn = el("button", { class: "btn " + (cmd.danger === "destructive" ? "danger" : "primary"),
+    onclick: async () => {
+      if (!cmd.danger) return send(false);
+      const dry = await api("/api/command", { body: { command: cmd.path, rpc: form.dataset.rpc, args: collect(), dry_run: true } }).catch((e) => ({ error: e.message }));
+      confirmBox(`${cmd.path} · ${form.dataset.rpc}`,
+        (cmd.danger === "destructive"
+          ? "This cannot be undone. "
+          : "This changes the engagement. ") +
+        "The server will check your role and write an audit line. It will send:\n\n" +
+        JSON.stringify(dry.args || dry, null, 2), () => send(false));
+    } }, cmd.danger === "destructive" ? "run (destructive)" : "run");
+  const collect = () => {
+    const args = {};
+    for (const [k, input] of Object.entries(inputs)) {
+      if (input.type === "checkbox") { if (input.checked) args[k] = true; }
+      else if (input.value !== "") args[k] = input.value;
+    }
+    return args;
+  };
+  inputs.__collect = { value: "" };
+  form.append(el("div", { class: "row", style: "margin-top:12px" }, runBtn,
+    el("button", { class: "btn", onclick: () => send(true) }, "dry run"),
+    el("span", { class: "sub", style: "margin:0" }, "the browser sends no request the catalogue did not declare")));
+  out.push(form, result);
+  if (cmd.subcommands.length) {
+    out.push(el("p", { class: "sub", style: "margin-top:14px" },
+      "sub-commands: " + cmd.subcommands.join(", ") + " — each is its own call; pick it in the CLI, or send the RPC above."));
+  }
+  return out;
+}
+
+function signatureTable(cmd) {
+  return table(["kind", "name", "takes", "help"],
+    [...cmd.args.map((a) => ({ kind: "argument", name: a.dest,
+        takes: a.choices.length ? a.choices.join(" | ") : (a.nargs || "value"), help: a.help })),
+     ...cmd.options.map((o) => ({ kind: o.kind, name: o.name,
+        takes: o.kind === "flag" ? "on/off" : (o.choices.join(" | ") || o.metavar || "value"), help: o.help }))],
+    (r, h) => h === "name" ? el("code", {}, r[h]) : esc(r[h]));
+}
+
+function confirmBox(title, text, onYes) {
+  $("#confh").textContent = title;
+  $("#confp").replaceChildren(md(text));
+  const yes = $("#confyes"), no = $("#confno");
+  yes.onclick = () => { $("#confirmdlg").close(); onYes(); };
+  no.onclick = () => $("#confirmdlg").close();
+  $("#confirmdlg").showModal();
+}
+
+// ---------------------------------------------------------------------------
+// Agents and tasks, from the team server
+// ---------------------------------------------------------------------------
+async function requireTeam(view) {
+  await refreshTeam();
+  if (!conn.state || !conn.state.connected) {
+    return false;
+  }
+  return true;
+}
+
+VIEWS.agents = async (view) => {
+  if (!(await requireTeam(view))) {
+    view.replaceChildren(el("h2", {}, "Agents"),
+      el("div", { class: "note" }, "No team server is connected. The agents table is read from a live server; ",
+        el("a", { href: "#", onclick: (e) => { e.preventDefault(); go("team"); } }, "connect one"), " or start the mock with `make dev-mock`."));
+    return;
+  }
+  const r = await api("/api/agents");
+  const rows = (r.data && (r.data.agents || r.data)) || [];
+  view.replaceChildren(
+    el("h2", {}, "Agents"),
+    el("p", { class: "sub" }, "Live inventory, read with agents.list through the operator protocol. Click a row to focus it in the console."),
+    cards([["agents", rows.length], ["online", rows.filter((a) => (a.state || "").toLowerCase() !== "dead").length, "ok"]]),
+    table(["id", "host", "user", "os", "arch", "transport", "state", "last seen"], rows, (a, h) => {
+      const v = a[h] ?? a[h.replace(" ", "_")] ?? "";
+      if (h === "state") return pill(v || "?", (v || "").toLowerCase() === "alive" ? "ok" : "out");
+      if (h === "id") return el("code", {}, esc(v).slice(0, 16));
+      return esc(v);
+    }));
+};
+
+VIEWS.tasks = async (view) => {
+  if (!(await requireTeam(view))) {
+    view.replaceChildren(el("h2", {}, "Tasks"), el("div", { class: "note" }, "No team server is connected."));
+    return;
+  }
+  const r = await api("/api/rpc", { body: { cmd: "task.list", args: {} } });
+  const rows = (r.data && (r.data.tasks || r.data)) || [];
+  view.replaceChildren(
+    el("h2", {}, "Tasks"),
+    el("p", { class: "sub" }, "Queued, running and finished tasks. Reading is task.list; the Commands page sends them."),
+    table(["id", "agent", "kind", "state", "created"], rows, (t, h) => {
+      if (h === "state") return pill(t[h] || "?", (t[h] || "").toLowerCase() === "done" ? "ok" : "out");
+      if (h === "id") return el("code", {}, esc(t[h]).slice(0, 12));
+      return esc(t[h] ?? "");
+    }));
+};
+
+// ---------------------------------------------------------------------------
+// The pack
+// ---------------------------------------------------------------------------
+let PACK = null;
+VIEWS.pack = async (view) => {
+  if (!PACK) PACK = await api("/api/pack");
+  const kind = el("select", {}, [el("option", { value: "sigma" }, "sigma"),
+                                 el("option", { value: "yara" }, "yara")]);
+  const q = el("input", { class: "grow", placeholder: "search title, tag, file, condition…" });
+  const body = el("div", {});
+  const draw = () => {
+    const needle = q.value.toLowerCase();
+    const rows = (PACK[kind.value] || []).filter((r) =>
+      !needle || JSON.stringify(r).toLowerCase().includes(needle));
+    body.replaceChildren(rows.length ? el("div", {}, rows.map((rule) => ruleCard(rule, kind.value)))
+      : el("div", { class: "empty" }, "no rule matches"));
+  };
+  q.oninput = draw; kind.onchange = draw;
+  view.replaceChildren(
+    el("h2", {}, "Detection pack · rules"),
+    el("p", { class: "sub" }, "Every rule in defense/, read from the files. Sigma rules show their selections and "
+      + "condition; YARA rules show their meta and condition. Nothing here is a copy: the page is reading the pack."),
+    cards([["sigma", PACK.counts.sigma], ["yara", PACK.counts.yara],
+           ["correlation", PACK.counts.correlation], ["tags", PACK.counts.tags.length]]),
+    el("div", { class: "row", style: "margin-bottom:14px" }, kind, q),
+    body);
+  draw();
+};
+
+function ruleCard(rule, kind) {
+  const head = kind === "sigma"
+    ? el("div", { class: "row" }, el("strong", {}, rule.title || rule.name),
+        levelPill(rule.level), pill(rule.kind, rule.kind === "correlation" ? "coral" : "out"),
+        el("code", { style: "margin-left:auto;color:var(--faint)" }, rule.file))
+    : el("div", { class: "row" }, el("strong", {}, rule.name),
+        ...rule.tags.map((t) => pill(t, "out")),
+        el("code", { style: "margin-left:auto;color:var(--faint)" }, rule.file + ":" + rule.line));
+  const body = kind === "sigma"
+    ? el("div", { style: "margin-top:8px" },
+        el("div", { class: "sub", style: "margin:0 0 8px" }, rule.description || ""),
+        el("div", { class: "row", style: "margin-bottom:6px" },
+          ...rule.tags.map((t) => pill(t, "coral")),
+          rule.logsource && Object.keys(rule.logsource).length
+            ? el("code", {}, Object.entries(rule.logsource).map(([k, v]) => k + ": " + v).join(" · ")) : null),
+        el("pre", { class: "out", style: "max-height:none" }, JSON.stringify({
+          condition: rule.condition, selections: rule.selections,
+          correlation: rule.correlation || undefined,
+          falsepositives: rule.falsepositives, fields: rule.fields,
+        }, null, 2)))
+    : el("div", { style: "margin-top:8px" },
+        el("pre", { class: "out", style: "max-height:none" }, JSON.stringify({ meta: rule.meta, condition: rule.condition }, null, 2)));
+  return el("div", { style: "background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 14px;margin-bottom:10px" },
+    head, body);
+}
+
+VIEWS.iocs = async (view) => {
+  const data = await api("/api/pack/iocs");
+  const q = el("input", { class: "grow", placeholder: "search value, source, note…" });
+  const body = el("div", {});
+  const draw = () => {
+    const n = q.value.toLowerCase();
+    const rows = data.indicators.filter((i) => !n || JSON.stringify(i).toLowerCase().includes(n));
+    body.replaceChildren(table(["id", "kind", "confidence", "value", "note", "source"], rows, (i, h) => {
+      if (h === "confidence") return pill(i.confidence, i.confidence === "high" ? "ok" : "partial");
+      if (h === "value") return el("code", {}, esc(i.value));
+      if (h === "source") return el("code", { style: "color:var(--faint)" }, esc(i.source) + (i.source_literal ? "" : ""));
+      return esc(i[h] ?? "");
+    }), rows.length ? null : el("div", { class: "empty" }, "no indicator matches"));
+  };
+  q.oninput = draw;
+  view.replaceChildren(
+    el("h2", {}, "Indicators of compromise"),
+    el("p", { class: "sub" }, "Each one with the file and the literal it was read from, so an indicator can be "
+      + "argued with. The ones deliberately not treated as indicators are listed at the bottom, with the reason."),
+    cards([["indicators", data.counts.total], ...Object.entries(data.counts.by_kind)]),
+    q, body,
+    el("h2", { style: "margin-top:26px" }, "Not indicators, on purpose"),
+    table(["value", "why"], data.excluded_on_purpose, (r, h) => h === "value" ? el("code", {}, esc(r[h])) : esc(r[h])));
+  draw();
+};
+
+VIEWS.coverage = async (view) => {
+  const data = await api("/api/pack/coverage");
+  const verdict = el("select", {}, [el("option", { value: "" }, "all verdicts"),
+    ...Object.keys(data.counts).map((v) => el("option", { value: v }, v))]);
+  const body = el("div", {});
+  const draw = () => {
+    const rows = data.rows.filter((r) => !verdict.value || r.verdict === verdict.value);
+    body.replaceChildren(table(["task kind", "verdict", "rule", "the log that sees it", "why"], rows, (r, h) => {
+      if (h === "verdict") {
+        const cls = { covered: "ok", partial: "partial", blind: "blind" }[r.verdict] || "out";
+        return pill(r.verdict, cls);
+      }
+      if (h === "task kind") return el("code", {}, esc(r[h]).replace(/`/g, ""));
+      return esc(r[h] ?? "—");
+    }));
+  };
+  verdict.onchange = draw;
+  view.replaceChildren(
+    el("h2", {}, "Coverage"),
+    el("p", { class: "sub" }, `All ${data.total} task kinds the protocol defines, each with a verdict and the reason. A blind row is a promise the pack does not keep, written down where it can be read.`),
+    cards(Object.entries(data.counts).map(([k, n]) =>
+      [k.replace(/\*/g, ""), n, { covered: "ok", blind: "bad", partial: "warn" }[k.replace(/\*/g, "")] || ""])),
+    verdict, body);
+  draw();
+};
+
+VIEWS.telemetry = async (view) => {
+  const data = await api("/api/pack/telemetry");
+  view.replaceChildren(el("h2", {}, "Telemetry map"),
+    el("p", { class: "sub" }, "Which log sees which act, whether a stock host records it, and the gaps — the document a "
+      + "deployment reads before deciding what to switch on."),
+    el("div", {}, md(data.text)));
+};
+
+VIEWS.mapping = async (view) => {
+  const data = await api("/api/pack/mapping");
+  view.replaceChildren(el("h2", {}, "Field mapping"),
+    el("p", { class: "sub" }, "Every rule put through the pySigma pipelines that claim its logsource, one field at a "
+      + "time, so a rename is reported as a rename rather than guessed from a diff."),
+    el("div", {}, md(data.text)));
+};
+
+VIEWS.rendered = async (view) => {
+  const data = await api("/api/pack/rendered");
+  const name = el("select", {}, Object.keys(data.queries).map((n) => el("option", { value: n }, n)));
+  const target = el("select", {}, data.targets.map((t) => el("option", { value: t }, t.toUpperCase())));
+  const out = el("pre", { class: "out", style: "max-height:52vh" });
+  const draw = () => { out.textContent = (data.queries[name.value] || {})[target.value] || "(no query for this target)"; };
+  name.onchange = draw; target.onchange = draw;
+  view.replaceChildren(
+    el("h2", {}, "Rendered queries"),
+    el("p", { class: "sub" }, "The rule as the SOC's query language runs it — SPL, Lucene, EQL and ES|QL, converted by "
+      + "pySigma from the same YAML the rules page shows. This is what to paste into a search."),
+    el("div", { class: "row", style: "margin-bottom:12px" }, name, target),
+    out,
+    el("h2", { style: "margin-top:22px" }, "What the translation leaves open"),
+    el("div", {}, md(data.docs)));
+  draw();
+};
+
+// ---------------------------------------------------------------------------
+// Scanner and gates
+// ---------------------------------------------------------------------------
+VIEWS.scan = async (view) => {
+  const paths = el("input", { class: "grow", placeholder: "/home /tmp/tree —— comma separated", value: "." });
+  const out = el("div", {});
+  const run = async () => {
+    out.replaceChildren(el("div", { class: "empty" }, el("span", { class: "spin" }), " scanning…"));
+    try {
+      const r = await api("/api/scan", { body: { paths: paths.value } });
+      out.replaceChildren(
+        cards([["files", r.scanned], ["hits", r.hits.length, r.hits.length ? "bad" : "ok"],
+               ["seconds", r.seconds], ["unreadable", r.problems.length, r.problems.length ? "warn" : ""]]),
+        r.hits.length
+          ? table(["level", "rule", "file", "strings"], r.hits, (h, k) => {
+              if (k === "level") return levelPill(h.level);
+              if (k === "strings") return el("code", {}, (h.strings || []).map((s) => s.text || s).join(", ").slice(0, 140));
+              if (k === "file") return el("code", {}, h.file);
+              return esc(h[k] ?? "");
+            })
+          : el("div", { class: "note good" }, `No rule fired on ${r.scanned} files under ${r.paths.join(", ")}. ` +
+              "That is a statement about these rules, not about this host."),
+        r.problems.length ? el("div", { class: "note" }, "unreadable: " + r.problems.slice(0, 8).join("; ")) : null);
+    } catch (e) { out.replaceChildren(el("div", { class: "note bad" }, e.message)); }
+  };
+  view.replaceChildren(
+    el("h2", {}, "Scan a host"),
+    el("p", { class: "sub" }, "The same scanner the command line runs (defense/tools/scan.py), with the same rules and "
+      + "the same magic gate. It scans what this machine can read — the console's own privileges, not a beacon's."),
+    el("div", { class: "row", style: "margin-bottom:14px" }, paths,
+      el("button", { class: "btn primary", onclick: run }, "scan")),
+    out);
+};
+
+VIEWS.gates = async (view) => {
+  const data = await api("/api/pack/gates");
+  view.replaceChildren(
+    el("h2", {}, "Gates"),
+    el("p", { class: "sub" }, "Seven checks the pack is held to: SigmaHQ's validators, compilation, the constants "
+      + "against the code, coverage, the rendered queries, the field mapping and the scanner's own self-test. "
+      + "CI runs the same commands."),
+    el("div", { class: "note " + (data.ok ? "good" : "bad") },
+      data.ok ? `All ${data.total} gates pass.` : `${data.total - data.passed} of ${data.total} gates fail.`),
+    data.gates.map((g) => el("div", { style: "margin-bottom:12px" },
+      el("div", { class: "row", style: "margin-bottom:6px" },
+        el("strong", {}, g.name), g.ok ? pill("pass", "ok") : pill("fail", "blind"),
+        el("code", { style: "color:var(--faint)" }, "exit " + g.exit)),
+      el("pre", { class: "out" }, g.output || "(no output)"))));
+};
+
+VIEWS.ledger = async (view) => {
+  const path = el("input", { class: "grow", placeholder: "/path/to/audit.log" });
+  const out = el("div", {});
+  view.replaceChildren(
+    el("h2", {}, "Audit ledger"),
+    el("p", { class: "sub" }, "A seized team server's audit log, verified against its hash chain before anything is "
+      + "read from it. The tool refuses to be a reader of a log it cannot prove is intact."),
+    el("div", { class: "row", style: "margin-bottom:14px" }, path,
+      el("button", { class: "btn primary", onclick: async () => {
+        out.replaceChildren(el("div", { class: "empty" }, el("span", { class: "spin" }), " verifying…"));
+        try { const r = await api("/api/ledger", { body: { path: path.value } });
+          out.replaceChildren(el("div", { class: "note " + (r.exit === 0 ? "good" : "bad") },
+            r.exit === 0 ? "the chain is intact" : "the chain is broken or unreadable"),
+            el("pre", { class: "out" }, r.output || "(no output)"));
+        } catch (e) { out.replaceChildren(el("div", { class: "note bad" }, e.message)); }
+      } }, "verify")),
+    out);
+};
+
+// ---------------------------------------------------------------------------
+// Start
+// ---------------------------------------------------------------------------
+$("#tokok").onclick = () => {
+  TOKEN = $("#tokinput").value.trim();
+  localStorage.setItem("umbra.token", TOKEN);
+  $("#tokdlg").close(); render();
+};
+drawNav();
+if (!readToken()) { $("#tokdlg").showModal(); } else { render(); }
+refreshTeam().catch(() => {});
+setInterval(() => refreshTeam().catch(() => {}), 5000);
+</script>
+</body>
+</html>

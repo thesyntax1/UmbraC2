@@ -1,0 +1,814 @@
+"""The catalogue: every command the console can run, generated from the CLI.
+
+The console does not keep a list of commands.  A list would be wrong within a
+week -- there are 130 top-level commands and 14 of them have their own
+sub-commands -- and a hand-kept copy is exactly the kind of file that goes
+stale quietly, which this repository treats as a bug.
+
+So the catalogue is the console's own argparse tree, walked at start-up.  The
+menu, the forms, the required arguments and the allowed values all come from
+the same declaration the command line parses with: a flag that exists in
+`umbra_cli.cli` exists in the browser, and a flag that is added there appears
+in the browser without anybody editing a second file.
+
+What this cannot invent is the mapping from a browser form to an RPC.  Some
+commands are one RPC (`agents.kill`), some are a flow of several (`armory`,
+`scan`), and some are local to the operator's machine (`clean`, `pin`,
+`db`) and have no meaning for a server.  Those are declared in `SCHEMES`
+below, and a command with no scheme is shown in the catalogue -- so the page
+can tell an operator what the tool does -- but marked as not runnable from
+here, with the reason.  The test suite fails when a command exists in the
+CLI and has no entry in either place, so "not runnable" is always a decision
+somebody wrote down and never a command that was forgotten.
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+
+
+# ---------------------------------------------------------------------------
+# What the tree looks like
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Option:
+    """One flag of one command, in the shape a form needs."""
+
+    name: str                 # --json
+    dest: str                 # json
+    kind: str                 # "flag" | "value" | "choice"
+    choices: List[str] = field(default_factory=list)
+    default: Any = None
+    metavar: str = ""
+    help: str = ""
+    required: bool = False
+
+    def to_json(self) -> Dict[str, Any]:
+        return {
+            "name": self.name,
+            "dest": self.dest,
+            "kind": self.kind,
+            "choices": self.choices,
+            "default": self.default if isinstance(self.default, (str, int, float, bool)) or self.default is None else str(self.default),
+            "metavar": self.metavar,
+            "help": self.help,
+            "required": self.required,
+        }
+
+
+@dataclass
+class Arg:
+    """One positional argument of one command."""
+
+    dest: str
+    nargs: Optional[str] = None
+    choices: List[str] = field(default_factory=list)
+    help: str = ""
+    required: bool = True
+
+    def to_json(self) -> Dict[str, Any]:
+        return {
+            "dest": self.dest,
+            "nargs": self.nargs,
+            "choices": self.choices,
+            "help": self.help,
+            "required": self.required,
+        }
+
+
+@dataclass
+class Command:
+    """One command, as the console sees it."""
+
+    path: str                       # "armory" or "queue.hold"... actually "armory"
+    group: str                      # the help text's section, when it has one
+    help: str
+    args: List[Arg]
+    options: List[Option]
+    subcommands: List[str]          # ["list", "install", ...] when it is a group
+    runnable: bool
+    reason: str                     # why not, when runnable is False
+    rpc: List[str]                  # the RPCs this command may send
+    danger: str                     # "", "write", "destructive"
+    argmap: Dict[str, Any] = field(default_factory=dict)   # form field -> wire field
+    required: List[str] = field(default_factory=list)      # fields the server insists on
+    parent: str = ""                # "hunt" for "hunt.add"
+    subcommand: str = ""            # "add" for "hunt.add"
+
+    def to_json(self) -> Dict[str, Any]:
+        return {
+            "path": self.path,
+            "group": self.group,
+            "help": self.help,
+            "args": [a.to_json() for a in self.args],
+            "options": [o.to_json() for o in self.options],
+            "subcommands": self.subcommands,
+            "runnable": self.runnable,
+            "reason": self.reason,
+            "rpc": self.rpc,
+            "danger": self.danger,
+            "argmap": self.argmap,
+            "parent": self.parent,
+            "subcommand": self.subcommand,
+            "required": self.required,
+        }
+
+
+# ---------------------------------------------------------------------------
+# What each command sends
+# ---------------------------------------------------------------------------
+#
+# `rpc` is every command name this CLI line may put on the wire.  It is not
+# derived from the arguments because a flow chooses its RPC from a positional
+# (`armory install` vs `armory list`), so the honest declaration is the set.
+#
+# `danger` is the console's own word, not the server's:
+#   "write"       changes state that can be changed back
+#   "destructive" cannot -- a wipe, a kill, a panic, a deletion
+# The server still decides; the console asks before it sends these.
+
+SCHEMES: Dict[str, Dict[str, Any]] = {
+    "agents": {"rpc": ["agents.list"], "danger": ""},
+    "whoami": {"rpc": ["whoami"], "danger": ""},
+    "operators": {"rpc": ["operators.list"], "danger": ""},
+    "chat": {"rpc": ["chat.send", "chat.history", "chat.operators"], "danger": "write"},
+    "focus": {"rpc": ["operators.focus"], "danger": "write"},
+    "claim": {"rpc": ["task.claim"], "danger": "write"},
+    "assign": {"rpc": ["task.assign"], "danger": "write"},
+    "inbox": {"rpc": ["task.list"], "danger": ""},
+    "handover": {"rpc": ["team.handover"], "danger": "write"},
+    "release": {"rpc": ["task.release", "queue.release"], "danger": "write"},
+    "schedule": {"rpc": ["schedule.add", "schedule.list", "schedule.remove"],
+                 "danger": "write"},
+    "stats": {"rpc": ["server.stats"], "danger": ""},
+    "quiet": {"rpc": ["server.quiet"], "danger": "write"},
+    "queue": {"rpc": ["server.queue", "queue.hold", "queue.release", "queue.holds"], "danger": "write"},
+    "hold": {"rpc": ["queue.hold"], "danger": "write"},
+    "freeze": {"rpc": ["engagement.freeze"], "danger": "destructive"},
+    "compare": {"rpc": ["fleet.compare"], "danger": ""},
+    "keys": {"rpc": ["keys.rotate"], "danger": "write"},
+    "rotate": {"rpc": ["tokens.rotate", "operator.otp.rotate"], "danger": "write"},
+    "tokens": {"rpc": ["tokens.list", "tokens.rotate"], "danger": "write"},
+    "priority": {"rpc": ["task.priority"], "danger": "write"},
+    "audit": {"rpc": ["audit.tail", "audit.verify"], "danger": ""},
+    "hunt": {"rpc": ["hunt.add", "hunt.list", "hunt.remove", "hunt.sweep"], "danger": "write"},
+    "health": {"rpc": ["health.fleet"], "danger": ""},
+    "case": {"rpc": ["case.create", "case.list", "case.get", "case.add", "case.close"], "danger": "write"},
+    "approval": {"rpc": ["approval.request", "approval.list", "approval.get", "approval.approve"], "danger": "write"},
+    "canary": {"rpc": ["canary.plant", "canary.list", "canary.get", "canary.check", "canary.remove"], "danger": "write"},
+    "baseline": {"rpc": ["baseline.add", "baseline.list", "baseline.remove", "baseline.check"], "danger": "write"},
+    "dossier": {"rpc": ["dossier.list"], "danger": ""},
+    "note": {"rpc": ["note.add", "note.list", "note.show", "note.remove"], "danger": "write"},
+    "hook": {"rpc": ["hook.add", "hook.list", "hook.remove", "hook.test"], "danger": "write"},
+    "otp": {"rpc": ["operator.otp.status", "operator.otp.rotate", "operator.otp.remove"], "danger": "write"},
+    "info": {"rpc": ["agents.info"], "danger": ""},
+    "run": {"rpc": ["armory.run", "alias.run"], "danger": "write"},
+    "rpc": {"rpc": [], "danger": "destructive",
+            "reason": "the raw RPC escape hatch; the server checks the role either way, "
+                      "but a form that can send anything is a form nobody can review"},
+    "batch": {"rpc": ["task.bulk"], "danger": "write",
+              "reason": "a batch is a plan file on the operator's own disk: the page can "
+                        "send one task (the task page) but it cannot read a file it was "
+                        "not given"},
+    "workflow": {"rpc": ["workflow.list", "workflow.add", "workflow.remove", "workflow.run", "workflow.status"], "danger": "write"},
+    "task": {"rpc": ["task.submit"], "danger": "write"},
+    "download": {"rpc": ["artifact.get"], "danger": ""},
+    "upload": {"rpc": ["artifact.put"], "danger": "write"},
+    "tasks": {"rpc": ["task.list"], "danger": ""},
+    "result": {"rpc": ["task.get"], "danger": ""},
+    "cancel": {"rpc": ["task.cancel"], "danger": "destructive"},
+    "retry": {"rpc": ["task.retry"], "danger": "write"},
+    "tag-rule": {"rpc": ["tag.rule.add", "tag.rule.list", "tag.rule.remove"], "danger": "write"},
+    "watch": {"rpc": ["events.list"], "danger": ""},
+    "wipe": {"rpc": ["engagement.wipe", "forensics.wipe"], "danger": "destructive"},
+    "survey": {"rpc": ["forensics.survey"], "danger": "write"},
+    "forensics": {"rpc": ["forensics.survey", "forensics.verify", "forensics.report",
+                          "forensics.timeline", "forensics.self", "forensics.decommission",
+                          "forensics.deadman", "forensics.wipe"], "danger": "destructive"},
+    "scrub": {"rpc": [], "danger": "destructive",
+              "reason": "local hygiene of the operator's own machine: no server sees it"},
+    "verify": {"rpc": ["artifact.verify", "forensics.verify"], "danger": ""},
+    "journal": {"rpc": ["forensics.timeline"], "danger": "write"},
+    "vanish": {"rpc": ["engagement.wipe"], "danger": "destructive"},
+    "decommission": {"rpc": ["task.submit"], "danger": "destructive"},
+    "clean": {"rpc": [], "danger": "write",
+              "reason": "local hygiene of the operator's own machine: it runs without a server"},
+    "deadman": {"rpc": ["forensics.deadman"], "danger": "write"},
+    "cleanup": {"rpc": ["forensics.wipe", "task.submit"], "danger": "destructive"},
+    "sessions": {"rpc": ["sessions.list"], "danger": ""},
+    "events": {"rpc": ["events.list"], "danger": ""},
+    "sleep": {"rpc": ["agents.sleep"], "danger": "write"},
+    "kill": {"rpc": ["agents.kill"], "danger": "destructive"},
+    "pivot": {"rpc": ["pivot.list", "pivot.open", "pivot.extend", "pivot.close",
+                      "pivot.claim", "pivot.release", "pivot.map"], "danger": "write"},
+    "vpn": {"rpc": ["vpn.status", "vpn.peers", "vpn.allocate", "vpn.routes",
+                    "vpn.route", "vpn.ping"], "danger": "write"},
+    "armory": {"rpc": ["armory.list", "armory.search", "armory.needs", "armory.versions",
+                       "armory.resolve", "armory.import", "armory.install", "armory.remove",
+                       "armory.run"], "danger": "write"},
+    "alias": {"rpc": ["alias.list", "alias.add", "alias.remove", "alias.run"], "danger": "write"},
+    "team-sync": {"rpc": ["team.sync"], "danger": ""},
+    "migrate": {"rpc": ["task.submit"], "danger": "write"},
+    "recon": {"rpc": ["forensics.survey", "pivot.map"], "danger": "write"},
+    "domain-map": {"rpc": ["pivot.map"], "danger": ""},
+    "suggest": {"rpc": ["attack.coverage"], "danger": ""},
+    "stager": {"rpc": ["stager.generate"], "danger": "write"},
+    "session": {"rpc": ["sessions.list"], "danger": ""},
+    "chain": {"rpc": ["pivot.list", "task.chain"], "danger": ""},
+    "alerts": {"rpc": ["alerts.list"], "danger": ""},
+    "persist": {"rpc": ["task.submit"], "danger": "write"},
+    "unpersist": {"rpc": ["task.submit"], "danger": "write"},
+    "creds-list": {"rpc": ["creds.list"], "danger": ""},
+    "creds-search": {"rpc": ["creds.search"], "danger": ""},
+    "creds-export": {"rpc": ["creds.export"], "danger": "destructive",
+                     "reason": "exports credentials out of the engagement; the server audits it, "
+                               "and a browser is not where a secret should land"},
+    "persist-list": {"rpc": ["task.list"], "danger": ""},
+    "persist-verify": {"rpc": ["artifact.verify"], "danger": ""},
+    "persist-migrate": {"rpc": ["task.submit"], "danger": "write"},
+    "persist-health": {"rpc": ["health.fleet"], "danger": ""},
+    "persist-report": {"rpc": ["task.get"], "danger": ""},
+    "evade-report": {"rpc": [], "danger": "",
+                     "reason": "reads the operator's environment: the console has no such file"},
+    "evade-profile": {"rpc": ["task.submit"], "danger": "write"},
+    "evade-killswitch": {"rpc": ["task.submit"], "danger": "destructive"},
+    "hygiene": {"rpc": [], "danger": "",
+                "reason": "reads the operator's own machine: no server sees it"},
+    "update": {"rpc": ["stager.generate"], "danger": "write"},
+    "keylog-file": {"rpc": ["artifact.get"], "danger": ""},
+    "tail": {"rpc": ["artifact.get"], "danger": ""},
+    "hash": {"rpc": ["artifact.verify"], "danger": ""},
+    "registry": {"rpc": ["task.submit"], "danger": ""},
+    "proc": {"rpc": ["task.submit"], "danger": ""},
+    "proc-kill": {"rpc": ["task.submit"], "danger": "destructive"},
+    "report": {"rpc": ["case.get", "forensics.report"], "danger": ""},
+    "browse": {"rpc": ["task.submit"], "danger": ""},
+    "screenshot": {"rpc": ["task.submit"], "danger": ""},
+    "clipboard": {"rpc": ["task.submit"], "danger": ""},
+    "windows": {"rpc": ["task.list"], "danger": ""},
+    "clipboard-watch": {"rpc": ["task.submit"], "danger": ""},
+    "screen-stream": {"rpc": ["task.submit"], "danger": ""},
+    "wifi-profiles": {"rpc": ["task.submit"], "danger": ""},
+    "browser-creds": {"rpc": ["task.submit"], "danger": "destructive",
+                      "reason": "reads stored browser passwords; see creds-export"},
+    "av-survey": {"rpc": ["task.submit"], "danger": ""},
+    "usb-history": {"rpc": ["task.submit"], "danger": ""},
+    "memory": {"rpc": ["task.submit"], "danger": ""},
+    "triage": {"rpc": ["task.submit"], "danger": ""},
+    "find": {"rpc": ["task.submit"], "danger": ""},
+    "netinfo": {"rpc": ["task.submit"], "danger": ""},
+    "policy": {"rpc": ["agents.policy"], "danger": "write"},
+    "tag": {"rpc": ["agents.tag"], "danger": "write"},
+    "artifact": {"rpc": ["artifact.list", "artifact.put", "artifact.get",
+                         "artifact.remove", "artifact.push", "artifact.verify"], "danger": "write"},
+    "scan": {"rpc": ["task.submit"], "danger": "write"},
+    "resolve": {"rpc": ["armory.resolve"], "danger": ""},
+    "env": {"rpc": ["whoami"], "danger": ""},
+    "touch": {"rpc": ["agents.list"], "danger": ""},
+    "panic": {"rpc": ["agents.panic"], "danger": "destructive"},
+    # events.test is in the Go server and not in the reference server, so it
+    # is listed and refused with the reason rather than hidden: the console
+    # talks to both.
+    "test-event": {"rpc": ["events.test"], "danger": "write",
+                   "reason": "events.test is implemented by the Go server; the "
+                             "reference server used by the tests does not answer it"},
+    "attack": {"rpc": ["attack.coverage"], "danger": ""},
+    "search": {"rpc": ["search.query"], "danger": ""},
+    "transport": {"rpc": ["transport.get", "transport.list", "transport.set"], "danger": "write"},
+    "creds-reuse": {"rpc": ["creds.reuse"], "danger": ""},
+    "rhythm": {"rpc": ["rhythm.get", "rhythm.fleet"], "danger": ""},
+    "silence": {"rpc": ["silence.add", "silence.list", "silence.remove"], "danger": "write"},
+    "onboard": {"rpc": ["onboard.add", "onboard.list", "onboard.remove", "onboard.run"], "danger": "write"},
+    "pivot-map": {"rpc": ["pivot.map"], "danger": ""},
+    "artifact-verify": {"rpc": ["artifact.verify"], "danger": ""},
+    "evade-posture": {"rpc": ["task.submit"], "danger": ""},
+    "evade-shape": {"rpc": ["task.submit"], "danger": ""},
+    "db": {"rpc": [], "danger": "",
+           "reason": "the operator's local notebook: it works without a server"},
+    "pin": {"rpc": [], "danger": "",
+            "reason": "reads a certificate file on the operator's machine"},
+}
+
+
+# ---------------------------------------------------------------------------
+# Which argument goes into which field of the RPC
+# ---------------------------------------------------------------------------
+#
+# A form's field is a positional of the CLI (`agent`, `task_id`); the wire
+# name is the server's (`id`, `task_id`).  They agree often enough to be
+# tempting and not often enough to be guessed: `agents.tag` is `tags` on the
+# wire, `server.quiet` is `on`, `search` sends `query`.  Sending `agent` where
+# the server reads `id` does not fail loudly -- task.submit answers "unknown
+# agent ''" and the console looks broken -- so each command declares its
+# mapping here, and the test suite sends every one of them to the reference
+# server and fails on a single error.
+#
+# `None` means the argument has no place in the RPC: `download`'s `local` is
+# where the console writes the file it fetches, and a browser has no such
+# file.  `"*"` means every field of the form goes to the wire under its own
+# name (used where the CLI and the RPC already agree on every field).
+
+ARG_MAP: Dict[str, Dict[str, Any]] = {
+    "agents": {"*": True},
+    "whoami": {},
+    "operators": {},
+    "stats": {},
+    "alerts": {},
+    "sessions": {},
+    "events": {},
+    "health": {},
+    "journal": {"agent": "id", "on": "journal", "off": "journal"},
+    "audit": {"*": True},
+    "queue": {"*": True},
+    "chat": {"message": None, "text": "text", "to": "to"},
+    "focus": {"agent": "id"},
+    "claim": {"task_id": "task_id"},
+    "assign": {"task_id": "task_id", "to": "to"},
+    "release": {"task_id": "task_id"},
+    # schedule.add reads the agent from `id` and refuses without it; the CLI's
+    # `target` positional is the same thing under a different name.
+    "schedule": {"target": "id", "kind": "kind", "every": "every", "args": "args"},
+    "quiet": {"state": "on"},
+    "freeze": {"state": "on"},
+    "compare": {"a": "a", "b": "b"},
+    "priority": {"task_id": "task_id", "priority": "priority"},
+    "search": {"words": "query", "scope": "scope"},
+    "info": {"agent": "id"},
+    "run": {"agent": "id", "command": "name"},
+    "workflow": {"*": True},
+    "task": {"agent": "id", "kind": "kind"},
+    "tasks": {"agent": "id"},
+    "result": {"task_id": "task_id"},
+    "cancel": {"task_id": "task_id"},
+    "retry": {"task_id": "task_id"},
+    "sleep": {"agent": "id", "seconds": "sleep"},
+    "kill": {"agent": "id"},
+    "panic": {"agent": "id"},
+    "policy": {"agent": "id", "sleep": "sleep", "jitter": "jitter", "obfuscate": "obfuscate"},
+    # agents.tag wants a list of labels; a browser form gives one string, so
+    # the console splits it -- the only place a value is transformed rather
+    # than renamed.
+    "tag": {"agent": "id", "labels": "tags:list", "remove": "remove",
+            "replace": "replace", "match": "match"},
+    "scan": {"agent": "id", "target": "target"},
+    "find": {"agent": "id", "name": "name"},
+    "netinfo": {"agent": "id"},
+    "proc": {"agent": "id"},
+    "proc-kill": {"agent": "id", "target": "target"},
+    "registry": {"agent": "id", "key": "key"},
+    "browse": {"agent": "id", "path": "path"},
+    "screenshot": {"agent": "id", "file": "file"},
+    "clipboard": {"agent": "id"},
+    "clipboard-watch": {"agent": "id"},
+    "screen-stream": {"agent": "id"},
+    "windows": {"agent": "id"},
+    "wifi-profiles": {"agent": "id"},
+    "av-survey": {"agent": "id"},
+    "usb-history": {"agent": "id"},
+    "memory": {"agent": "id", "pid": "pid"},
+    "triage": {"agent": "id", "path": "path"},
+    "env": {"agent": "id", "filter": "filter"},
+    "touch": {"agent": "id", "path": "path"},
+    "tail": {"agent": "id", "path": "path", "lines": "lines"},
+    "hash": {"agent": "id", "path": "path"},
+    "keylog-file": {"agent": "id", "path": "path"},
+    "download": {"agent": "id", "remote": "name", "local": None},
+    "upload": {"agent": "id", "local": "name", "remote": None},
+    "artifact": {"*": True},
+    "artifact-verify": {"name": "name"},
+    "verify": {"agent": "id", "name": "name"},
+    "resolve": {"agent": "id", "host": "name"},
+    "persist-list": {"agent": "id"},
+    "persist-verify": {"agent": "id"},
+    "persist-migrate": {"agent": "id"},
+    "persist-health": {"agent": "id"},
+    "persist": {"agent": "id"},
+    "unpersist": {"agent": "id"},
+    "rhythm": {"agent": "agent"},
+    "case": {"*": True},
+    "dossier": {"*": True},
+    "note": {"*": True},
+    "hook": {"*": True},
+    "approval": {"*": True},
+    "canary": {"*": True},
+    "baseline": {"*": True},
+    "silence": {"*": True},
+    "onboard": {"*": True},
+    "hunt": {"*": True},
+    "tag-rule": {"*": True},
+    "attack": {"*": True},
+    "suggest": {"*": True},
+    "pivot": {"*": True},
+    "vpn": {"*": True},
+    "chain": {"*": True},
+    "armory": {"*": True},
+    "alias": {"*": True},
+    "stager": {"agent": "agent_id", "platform": "platform",
+               "transport": "transport", "server": "server", "url": "url"},
+    "survey": {"agent": "id"},
+    "forensics": {"agent": "id"},
+    "deadman": {"agent": "id"},
+    "vanish": {"agent": "id"},
+    "wipe": {"*": True},
+    "decommission": {"agent": "id"},
+    "migrate": {"agent": "id"},
+    "recon": {"agent": "id"},
+    "domain-map": {"*": True},
+    "creds-list": {"*": True},
+    "creds-search": {"query": "query"},
+    "creds-reuse": {"*": True},
+    "workflow": {"*": True},
+    "keys": {"*": True},
+    "tokens": {"*": True},
+    "rotate": {"*": True},
+    "otp": {"*": True},
+    "team-sync": {},
+    "handover": {},
+    "inbox": {"*": True},
+    "evade-posture": {"agent": "id"},
+    "evade-profile": {"agent": "id"},
+    "evade-shape": {"agent": "id"},
+    "evade-killswitch": {"agent": "id"},
+    "update": {"agent": "agent_id", "path": "path"},
+    "batch": {"*": True},
+    "report": {"agent": "id"},
+    "test-event": {"*": True},
+    # transport.get reads the agent from `target`; transport.set reads it from
+    # `agent`.  One command, two shapes, so the page names the RPC and the
+    # map names both spellings.
+    "transport": {"target": "agent", "primary": "primary", "fallback": "fallback",
+                  "front": "front", "inspect": "inspect",
+                  "http_path": "http_path", "ws_path": "ws_path"},
+    "batch": {"param": "args", "no_wait": "no_wait", "timeout": "timeout"},
+    "persist-report": {"agent": "id"},
+    "watch": {"*": True},
+    "cleanup": {"agent": "id"},
+    "session": {"*": True},
+    "pivot-map": {"*": True},
+}
+
+
+# The groups whose sub-commands are the real commands.  The CLI declares them
+# as `hunt <sub>` with the sub-parser carrying the flags, so the browser needs
+# the sub-command too: `hunt.add` has a value and a label, `hunt` has neither.
+SUBCOMMANDS: Dict[str, Dict[str, Dict[str, Any]]] = {
+    "hunt": {
+        "list": {"rpc": ["hunt.list"], "args": {}},
+        "add": {"rpc": ["hunt.add"], "danger": "write",
+                "args": {"--kind": "kind", "--value": "value",
+                         "--label": "label", "--note": "note", "--source": "source"},
+                "required": ["--value"]},
+        "remove": {"rpc": ["hunt.remove"], "danger": "write", "args": {"id": "id"}},
+        "sweep": {"rpc": ["hunt.sweep"], "danger": "write",
+                  "args": {"--agent": "agent", "--all": "all",
+                           "--filter": "filter", "--roots": "roots"}},
+    },
+    "case": {
+        "list": {"rpc": ["case.list"], "args": {}},
+        "show": {"rpc": ["case.get"], "args": {"id": "id"}},
+        "create": {"rpc": ["case.create"], "danger": "write",
+                   "args": {"title": "title", "--notes": "notes"}},
+        "add": {"rpc": ["case.add"], "danger": "write",
+                "args": {"id": "id", "--kind": "kind", "--ref": "ref",
+                         "--sha256": "sha256", "--agent": "agent", "--task": "task",
+                },
+                # the server refuses an artefact with no reference, and there
+                # is nothing sensible to invent for it
+                "required": ["--ref"]},
+        "close": {"rpc": ["case.close"], "danger": "write",
+                  "args": {"id": "id", "--note": "note"}},
+    },
+    "queue": {
+        "hold": {"rpc": ["queue.hold"], "danger": "write",
+                 "args": {"agent": "agent", "--seconds": "seconds",
+                          "--reason": "reason"}},
+        "release": {"rpc": ["queue.release"], "danger": "write",
+                    "args": {"agent": "agent"}},
+        "holds": {"rpc": ["queue.holds"], "args": {}},
+    },
+    "keys": {"rotate": {"rpc": ["keys.rotate"], "danger": "write", "args": {}}},
+    "tokens": {
+        "list": {"rpc": ["tokens.list"], "args": {}},
+        "rotate": {"rpc": ["tokens.rotate"], "danger": "write",
+                   "args": {"operator": "operator", "--role": "role",
+                            "--scope": "scopes", "--expires": "expires"}},
+    },
+    "approval": {
+        "list": {"rpc": ["approval.list"], "args": {}},
+        "show": {"rpc": ["approval.get"], "args": {"id": "id"}},
+        "request": {"rpc": ["approval.request"], "danger": "write",
+                    "args": {"kind": "kind", "--agent": "agent", "--reason": "reason"}},
+        "approve": {"rpc": ["approval.approve"], "danger": "write", "args": {"id": "id"}},
+        # approval.deny is refused by the same call as approve: the answer
+        # is the same field and the server audits which way it went.
+        "deny": {"rpc": ["approval.deny"], "danger": "write", "args": {"id": "id"}},
+    },
+    "canary": {
+        "list": {"rpc": ["canary.list"], "args": {}},
+        "show": {"rpc": ["canary.get"], "args": {"id": "id"}},
+        "plant": {"rpc": ["canary.plant"], "danger": "write",
+                  "args": {"--agent": "agent", "--path": "path", "--kind": "kind"}},
+        "check": {"rpc": ["canary.check"], "args": {"id": "id"}},
+        "remove": {"rpc": ["canary.remove"], "danger": "destructive", "args": {"id": "id"}},
+    },
+    "baseline": {
+        "list": {"rpc": ["baseline.list"], "args": {"--agent": "agent",
+                                                        "--state": "state"}},
+        "add": {"rpc": ["baseline.add"], "danger": "write",
+                "args": {"--agent": "agent", "path": "path", "--label": "label",
+                         "--note": "note"}},
+        "remove": {"rpc": ["baseline.remove"], "danger": "write", "args": {"id": "id"}},
+        "check": {"rpc": ["baseline.check"], "args": {"--agent": "agent",
+                                                          "--wait": "wait"}},
+    },
+    "dossier": {
+        "list": {"rpc": ["dossier.list"], "args": {}},
+        "show": {"rpc": ["dossier.get"], "args": {"agent": "id"}},
+    },
+    "note": {
+        "list": {"rpc": ["note.list"], "args": {"--agent": "agent"}},
+        "add": {"rpc": ["note.add"], "danger": "write",
+                "args": {"--agent": "agent", "text": "text"}},
+        "show": {"rpc": ["note.show"], "args": {"id": "id"}},
+        "remove": {"rpc": ["note.remove"], "danger": "destructive", "args": {"id": "id"}},
+    },
+    "hook": {
+        "list": {"rpc": ["hook.list"], "args": {}},
+        "add": {"rpc": ["hook.add"], "danger": "write",
+                "args": {"url": "url", "--kinds": "kinds", "--secret": "secret"}},
+        "remove": {"rpc": ["hook.remove"], "danger": "destructive", "args": {"id": "id"}},
+        "test": {"rpc": ["hook.test"], "args": {"id": "id"}},
+    },
+    "otp": {
+        "status": {"rpc": ["operator.otp.status"], "args": {}},
+        "rotate": {"rpc": ["operator.otp.rotate"], "danger": "write",
+                   "args": {"--operator": "operator", "--issuer": "issuer"}},
+        "remove": {"rpc": ["operator.otp.remove"], "danger": "destructive",
+                   "args": {"--operator": "operator"}},
+        "code": {"rpc": [], "danger": "",
+                 "reason": "computes a TOTP code from a secret on the operator's own "
+                           "machine; the server never sees it"},
+    },
+    "silence": {
+        "list": {"rpc": ["silence.list"], "args": {}},
+        "add": {"rpc": ["silence.add"], "danger": "write",
+                "args": {"agent": "agent", "--seconds": "seconds",
+                         "--cooldown": "cooldown"}},
+        "remove": {"rpc": ["silence.remove"], "danger": "destructive", "args": {"id": "id"}},
+    },
+    "onboard": {
+        "list": {"rpc": ["onboard.list"], "args": {}},
+        # A playbook without stages welcomes nobody (the server's own words),
+        # and stages are a JSON list -- a form field, not a sentence.
+        "add": {"rpc": ["onboard.add"], "danger": "write",
+                "args": {"name": "name", "stages": "stages", "--tag": "tag",
+                         "--prefix": "prefix", "--repeat": "repeat",
+                         "--cooldown": "cooldown"},
+                "required": ["name", "stages"]},
+        "remove": {"rpc": ["onboard.remove"], "danger": "destructive", "args": {"id": "id"}},
+        "run": {"rpc": ["onboard.run"], "danger": "write",
+                "args": {"id": "id", "agent": "agent"}},
+    },
+}
+
+
+# Commands that exist in the CLI but whose RPC is none of a browser's
+# business, or that need a local file.  Every one of them is a decision.
+NOT_RUNNABLE = ("rpc", "scrub", "clean", "creds-export", "evade-report",
+                "hygiene", "db", "pin", "browser-creds", "test-event", "batch")
+
+
+# ---------------------------------------------------------------------------
+# Walking the tree
+# ---------------------------------------------------------------------------
+
+_SKIP_OPTIONS = {"-h", "--help"}
+
+
+def _subparsers(parser: argparse.ArgumentParser):
+    for action in parser._actions:                      # noqa: SLF001 - argparse has no API
+        if hasattr(action, "_name_parser_map"):
+            return action
+    return None
+
+
+def _options(parser: argparse.ArgumentParser) -> List[Option]:
+    out: List[Option] = []
+    for action in parser._actions:                      # noqa: SLF001
+        if not action.option_strings:
+            continue
+        if any(o in _SKIP_OPTIONS for o in action.option_strings):
+            continue
+        name = action.option_strings[0]
+        kind = "flag" if action.nargs == 0 else "value"
+        choices = [str(c) for c in (action.choices or [])]
+        if choices:
+            kind = "choice"
+        out.append(Option(
+            name=name,
+            dest=action.dest,
+            kind=kind,
+            choices=choices,
+            default=action.default,
+            metavar=action.metavar or "",
+            help=(action.help or "").strip(),
+            required=bool(getattr(action, "required", False)),
+        ))
+    return out
+
+
+def _args(parser: argparse.ArgumentParser) -> List[Arg]:
+    out: List[Arg] = []
+    for action in parser._actions:                      # noqa: SLF001
+        if action.option_strings or not action.dest or action.dest == "help":
+            continue
+        if hasattr(action, "_name_parser_map"):
+            continue
+        if action.dest == "action":
+            continue
+        choices = [str(c) for c in (action.choices or [])]
+        out.append(Arg(
+            dest=action.dest,
+            nargs=action.nargs if isinstance(action.nargs, str) else
+            (str(action.nargs) if action.nargs not in (None, 1) else None),
+            choices=choices,
+            help=(action.help or "").strip(),
+            required=action.nargs not in ("?", "*"),
+        ))
+    return out
+
+
+def build(parser: argparse.ArgumentParser) -> List[Command]:
+    """Walk the CLI's own parser tree into the catalogue."""
+    top = _subparsers(parser)
+    if top is None:
+        return []
+    groups: Dict[str, str] = {k: v for k, v in getattr(top, "_choices_actions", []) and
+                              {} or {}}        # argparse does not expose sections; see below
+    # argparse keeps sub-command help in the pseudo-action's `.choices_actions`,
+    # in declaration order, and the help string is mirrored there.  Use it as
+    # the order and the fallback help.
+    order: List[str] = [a.dest for a in getattr(top, "_choices_actions", [])]
+    helps: Dict[str, str] = {a.dest: (a.help or "").strip()
+                             for a in getattr(top, "_choices_actions", [])}
+    commands: List[Command] = []
+    for name, sub in top.choices.items():
+        nested = _subparsers(sub)
+        declared = SUBCOMMANDS.get(name)
+        scheme = SCHEMES.get(name, {})
+        blocked = name in NOT_RUNNABLE
+        reason = scheme.get("reason", "") if scheme else ""
+        if not scheme:
+            reason = ("no browser form is declared for this command; it exists in the "
+                      "console and runs there")
+        if blocked and not reason:
+            reason = "deliberately not exposed in the browser"
+
+        if declared:
+            # A group is a menu of commands, not a command: `hunt` alone sends
+            # nothing.  Each sub-command becomes its own entry with its own
+            # arguments, so the browser shows `hunt.add --kind --value` and not
+            # a text box labelled "action".
+            commands.append(Command(
+                path=name, group=_group_of(name), help=helps.get(name, ""),
+                args=_args(sub), options=_options(sub),
+                subcommands=list(nested.choices) if nested is not None else [],
+                runnable=False,
+                reason=("a group: pick a sub-command ("
+                        + ", ".join(sorted(declared)) + ")"),
+                rpc=[], danger="", argmap={},
+            ))
+            for label in (nested.choices if nested is not None else {}):
+                if label not in declared:
+                    commands.append(Command(
+                        path=f"{name}.{label}", group=_group_of(name),
+                        help=f"{helps.get(name, '')} · {label}",
+                        args=_args(nested.choices[label]),
+                        options=_options(nested.choices[label]),
+                        subcommands=[], runnable=False,
+                        reason=f"no declaration for {name}.{label}; add one to SUBCOMMANDS",
+                        rpc=[], danger="", parent=name, subcommand=label,
+                    ))
+                    continue
+                entry = declared[label]
+                commands.append(Command(
+                    path=f"{name}.{label}", group=_group_of(name),
+                    help=f"{helps.get(name, '')} · {label}",
+                    args=_args(nested.choices[label]),
+                    options=_options(nested.choices[label]),
+                    subcommands=[], runnable=not blocked,
+                    reason=reason if blocked else "",
+                    rpc=list(entry.get("rpc", [])),
+                    danger=entry.get("danger", ""),
+                    argmap=dict(entry.get("args", {})),
+                    required=list(entry.get("required", [])),
+                    parent=name, subcommand=label,
+                ))
+            continue
+
+        commands.append(Command(
+            path=name,
+            group=_group_of(name),
+            help=helps.get(name, ""),
+            args=_args(sub),
+            options=_options(sub),
+            subcommands=list(nested.choices) if nested is not None else [],
+            runnable=bool(scheme) and not blocked,
+            reason=reason,
+            rpc=list(scheme.get("rpc", [])),
+            danger=scheme.get("danger", ""),
+            argmap=dict(ARG_MAP.get(name, {})),
+        ))
+    # Declaration order, then anything the pseudo-actions did not name.
+    counts: Dict[str, int] = {}
+    for command in commands:
+        if not command.parent:
+            counts[command.path] = counts.get(command.path, 0) + 1
+    def sort_key(command):
+        base = order.index(command.path) if command.path in order else len(order) + 1
+        return (base, command.path)
+    commands.sort(key=sort_key)
+    return commands
+
+
+# The groups are the sections `umbra --help` prints.  The CLI declares the
+# sub-parsers in one flat list, so the section a command belongs to is not in
+# the parser tree; it is here, once, and a command with no entry is "other".
+_GROUPS = {
+    "Session": ["agents", "whoami", "operators", "info", "touch", "env", "sessions",
+                "events", "alerts", "watch"],
+    "Team": ["chat", "focus", "claim", "assign", "inbox", "handover", "team-sync",
+             "operators", "approval", "case", "note", "report", "dossier"],
+    "Tasks": ["task", "tasks", "result", "cancel", "retry", "batch", "queue", "hold",
+              "release", "priority", "workflow", "chain", "journal"],
+    "Targets": ["proc", "proc-kill", "registry", "tail", "hash", "browse", "screenshot",
+                "clipboard", "clipboard-watch", "screen-stream", "windows", "wifi-profiles",
+                "usb-history", "memory", "triage", "find", "netinfo", "av-survey",
+                "browser-creds", "keylog-file", "scan", "recon", "domain-map", "migrate",
+                "persist", "unpersist", "persist-list", "persist-verify", "persist-migrate",
+                "persist-health", "persist-report"],
+    "Pivot": ["pivot", "vpn", "armory", "alias", "run", "stager", "session", "suggest"],
+    "Credentials": ["creds-list", "creds-search", "creds-export"],
+    "Defence": ["hunt", "baseline", "canary", "silence", "onboard", "tag-rule", "tag",
+                "policy", "health", "compare", "hygiene", "clean", "scrub"],
+    "Engagement": ["freeze", "wipe", "vanish", "forensics", "survey", "verify", "cleanup",
+                   "deadman", "decommission", "evade-report", "evade-profile",
+                   "evade-killswitch", "artifact", "download", "upload", "approval"],
+    "Server": ["stats", "quiet", "keys", "tokens", "rotate", "otp", "audit", "update",
+               "rpc", "db", "pin", "schedule"],
+}
+_GROUP_OF = {cmd: group for group, names in _GROUPS.items() for cmd in names}
+
+
+def _group_of(name: str) -> str:
+    return _GROUP_OF.get(name, "Other")
+
+
+def to_wire(command: Command, values: Dict[str, Any]) -> Dict[str, Any]:
+    """The form's fields as the RPC's fields, and nothing else.
+
+    A field the map does not name is dropped rather than passed through: the
+    server ignores what it does not read, so a typo would be silent, and a
+    silent typo in `agents.tag` is a rule that tagged nothing.  `"*"` means
+    the two namespaces are the same and every field goes through unchanged.
+    """
+    missing = [name for name in command.required if values.get(name) in (None, "")]
+    if missing:
+        raise ValueError(f"{command.path} needs {', '.join(missing)}")
+    argmap = command.argmap
+    if argmap.get("*"):
+        return dict(values)
+    out: Dict[str, Any] = {}
+    for key, value in values.items():
+        if key not in argmap:
+            continue
+        wire = argmap[key]
+        if wire is None or value in (None, ""):
+            continue
+        if wire.endswith(":list"):
+            wire = wire[:-5]
+            out[wire] = [part.strip() for part in str(value).split(",") if part.strip()]
+            continue
+        out[wire] = value
+    return out
+
+
+def schemes_missing(commands: List[Command]) -> List[str]:
+    """Commands with no declaration anywhere: the test that keeps this honest."""
+    missing = [c.path for c in commands
+               if not c.parent and c.path not in SCHEMES]
+    for command in commands:
+        if not command.runnable or command.parent:
+            continue
+        declared = set(ARG_MAP.get(command.path, {}))
+        if command.required:
+            continue
+        if "*" in declared:
+            continue
+        for arg in command.args:
+            if arg.dest not in declared:
+                missing.append(f"{command.path}.{arg.dest}")
+    return missing

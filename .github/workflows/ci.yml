@@ -56,6 +56,12 @@ jobs:
       # wrapper existed.
       - name: protocol vectors + end-to-end against the mock server
         run: sh scripts/ci_tail.sh python -m pytest tests -q --tb=short
+      # The console is generated from the CLI's parser tree and sends every
+      # runnable command to the reference server; this job is what keeps the
+      # two in step.  The page itself is executed with node, which the runner
+      # has and the lock file does not need.
+      - name: the console (catalogue vs CLI, every command vs the server)
+        run: python -m pytest tests/test_console.py -q --tb=short
       - name: vectors are reproducible
         run: |
           python tools/gen_vectors.py

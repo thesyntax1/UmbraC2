@@ -16,7 +16,7 @@ GRADLE    ?= $(shell test -x implant/android/gradlew && echo ./gradlew || echo g
 
 .DEFAULT_GOAL := help
 .PHONY: help doctor build server beacon operator test test-go test-rust test-py test-defense lint-rules check-vectors check-symbols check vectors \
-        fmt clean dev-mock secrets cross-linux cross-windows cross-macos android-apk android-check
+        fmt clean dev-mock console console-lan test-console secrets cross-linux cross-windows cross-macos android-apk android-check
 
 doctor: ## check which toolchains are available (nothing here is fatal)
 	@echo "python      : $$($(PYTHON) -V 2>&1)"
@@ -117,6 +117,16 @@ android-check: ## compile the Android implant without signing (fast sanity build
 
 dev-mock: ## start the development server with a fake agent (no Go needed)
 	@$(PYTHON) tools/mock_server.py --port 4002 --spawn-agent
+
+console: ## the web console, on 127.0.0.1:8787 (prints its token and URL)
+	@$(PYTHON) console/run.py
+
+console-lan: ## the web console on every interface -- only on a network you trust
+	@$(PYTHON) console/run.py --host 0.0.0.0
+
+test-console: ## the console: the catalogue against the CLI, every command against the server
+	@echo ">> python -m pytest tests/test_console.py"
+	@$(PYTHON) -m pytest tests/test_console.py -q
 
 secrets: ## generate a PSK and an operator token
 	@echo "agent PSK      : $$($(PYTHON) -c 'import os;print(os.urandom(32).hex())')"

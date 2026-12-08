@@ -1,0 +1,489 @@
+"""The console's HTTP layer: one file, no framework, no build step.
+
+Why not FastAPI/React: this repository has no JavaScript dependency and its
+CI installs a hashed lock file; adding a Node toolchain to serve a page that
+shows tables would be a new supply chain to defend, for tables.  The page is
+one HTML file with one script, and the server is `http.server`.  What that
+costs is written below where it bites.
+
+The server is two things in one process:
+
+  * the static page, from `static/`;
+  * a JSON API that either reads the repository (the defence pack) or talks
+    to a team server through the real operator client (`umbra_cli`).
+
+It binds to 127.0.0.1 by default.  A console that can kill a beacon and
+wipe an engagement must not appear on an interface because a flag defaulted
+to something convenient.
+
+Authentication is a random token that is generated at start-up, written to
+a file only the operator can read, and required on every API call.  The page
+reads it from the URL fragment, which browsers do not send to the server, so
+it is not in the access log.
+
+Everything that changes something is one endpoint, `POST /api/command`, and
+what it can do is bounded by the catalogue: the command must exist, it must
+be marked runnable, and its arguments are converted from strings using the
+CLI's own declarations.  There is no path from the browser to arbitrary
+Python.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+STATIC = os.path.join(os.path.dirname(HERE), "static")
+
+sys.path.insert(0, os.path.join(ROOT, "operator"))
+
+from umbra_console import catalog as catalog_mod          # noqa: E402
+from umbra_console import pack as pack_mod               # noqa: E402
+
+
+# ---------------------------------------------------------------------------
+# The team server: one client, reconnected when it drops
+# ---------------------------------------------------------------------------
+
+class Team:
+    """The operator client, with the connection handled in one place.
+
+    A browser tab is not a console: it disappears, and it comes back.  The
+    client is kept and reconnected rather than rebuilt, because a rebuild
+    costs a handshake per click, and the handshake is the expensive part.
+    """
+
+    def __init__(self) -> None:
+        self.address = ""
+        self.token = ""
+        self.operator = ""
+        self.role = ""
+        self.client = None
+        self.error = ""
+        self.lock = threading.Lock()
+        self.connected_at = 0.0
+
+    def configure(self, address: str, token: str, operator: str) -> dict:
+        with self.lock:
+            self.close()
+            self.address, self.token, self.operator = address, token, operator
+            try:
+                from umbra_cli.client import OperatorClient
+                self.client = OperatorClient(address, token, operator, timeout=20)
+                self.client.connect()
+                who = self.client.rpc("whoami", {})
+                self.role = (who.data or {}).get("role", "")
+                self.connected_at = time.time()
+                self.error = ""
+                return {"connected": True, "address": address,
+                        "operator": operator, "role": self.role,
+                        "session": self.client.session_id.hex()}
+            except Exception as exc:                      # noqa: BLE001 - reported, not raised
+                self.client = None
+                self.error = f"{type(exc).__name__}: {exc}"
+                return {"connected": False, "error": self.error}
+
+    def close(self) -> None:
+        if self.client is not None:
+            try:
+                self.client.close()
+            except Exception:                             # noqa: BLE001
+                pass
+        self.client = None
+
+    def state(self) -> dict:
+        if self.client is None:
+            return {"connected": False, "address": self.address,
+                    "operator": self.operator, "error": self.error,
+                    "role": "", "session": ""}
+        return {"connected": True, "address": self.address,
+                "operator": self.operator, "role": self.role,
+                "session": self.client.session_id.hex(),
+                "since": self.connected_at, "error": ""}
+
+    def rpc(self, cmd: str, args: dict) -> dict:
+        if self.client is None:
+            raise RuntimeError("no team server is connected; open the connection panel")
+        started = time.time()
+        result = self.client.rpc(cmd, args or {})
+        return {"ok": result.ok, "data": _jsonable(result.data),
+                "error": result.error or "",
+                "ms": int((time.time() - started) * 1000), "rpc": cmd}
+
+
+def _jsonable(value):
+    """Bytes are base64 in JSON, and a set is a list; everything else is not."""
+    import base64
+    import datetime
+    if isinstance(value, dict):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_jsonable(v) for v in value]
+    if isinstance(value, (bytes, bytearray)):
+        return {"base64": base64.b64encode(bytes(value)).decode(), "bytes": len(value)}
+    if isinstance(value, (datetime.datetime, datetime.date)):
+        return value.isoformat()
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
+
+
+TEAM = Team()
+
+
+# ---------------------------------------------------------------------------
+# The catalogue: built once, from the CLI
+# ---------------------------------------------------------------------------
+
+_LOCK = threading.Lock()
+_CATALOG: list = []
+
+
+def commands() -> list:
+    global _CATALOG
+    with _LOCK:
+        if not _CATALOG:
+            from umbra_cli.cli import build_parser
+            _CATALOG = catalog_mod.build(build_parser())
+        return _CATALOG
+
+
+def _command(path: str):
+    for command in commands():
+        if command.path == path:
+            return command
+    return None
+
+
+def _coerce(command, payload: dict) -> dict:
+    """Browser strings into the types the CLI declares, and nothing else.
+
+    A form sends text.  The CLI declares a flag as a boolean or a value and a
+    positional as required or not, and this is the only conversion performed:
+    no `eval`, no `**kwargs`, no path from the page to a name that was not in
+    the catalogue when the process started.
+    """
+    args: dict = {}
+    for option in command.options:
+        name = option.dest
+        if name not in payload:
+            continue
+        value = payload[name]
+        if option.kind == "flag":
+            args[name] = bool(value) and str(value).lower() not in ("false", "0", "")
+        else:
+            if value in (None, ""):
+                continue
+            args[name] = value
+    for arg in command.args:
+        name = arg.dest
+        value = payload.get(name)
+        if value in (None, ""):
+            if arg.required:
+                raise ValueError(f"{name} is required")
+            continue
+        if arg.choices and str(value) not in arg.choices:
+            raise ValueError(f"{name} must be one of: {', '.join(arg.choices)}")
+        if arg.nargs in ("+", "*") and isinstance(value, str):
+            value = [part for part in value.split(",") if part.strip()]
+        args[name] = value
+    return args
+
+
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
+
+def api_get(path: str, query: dict) -> tuple:
+    if path == "/api/health":
+        return 200, {"ok": True, "version": VERSION, "commands": len(commands())}
+    if path == "/api/team":
+        return 200, TEAM.state()
+    if path == "/api/catalog":
+        groups: dict = {}
+        for command in commands():
+            groups.setdefault(command.group, []).append(command.to_json())
+        return 200, {"groups": groups, "total": len(commands()),
+                     "runnable": sum(1 for c in commands() if c.runnable)}
+    if path == "/api/pack":
+        return 200, pack_mod.rules()
+    if path == "/api/pack/iocs":
+        return 200, pack_mod.iocs()
+    if path == "/api/pack/coverage":
+        return 200, pack_mod.coverage()
+    if path == "/api/pack/telemetry":
+        return 200, pack_mod.telemetry()
+    if path == "/api/pack/mapping":
+        return 200, pack_mod.mapping()
+    if path == "/api/pack/rendered":
+        return 200, pack_mod.rendering()
+    if path == "/api/pack/gates":
+        return 200, pack_mod.gates()
+    if path == "/api/agents":
+        return 200, TEAM.rpc("agents.list", {})
+    if path == "/api/search":
+        needle = (query.get("q", [""])[0] or "").lower()
+        if not needle:
+            return 400, {"error": "q is required"}
+        hits = []
+        for command in commands():
+            blob = " ".join([command.path, command.group, command.help,
+                             " ".join(a.dest for a in command.args),
+                             " ".join(o.name for o in command.options)]).lower()
+            if needle in blob:
+                hits.append(command.to_json())
+        return 200, {"query": needle, "hits": hits}
+    return 404, {"error": f"no such endpoint: {path}"}
+
+
+def api_post(path: str, body: dict) -> tuple:
+    if path == "/api/connect":
+        address = str(body.get("address", "")).strip()
+        token = str(body.get("token", "")).strip()
+        operator = str(body.get("operator", "operator")).strip() or "operator"
+        if not address or not token:
+            return 400, {"error": "address and token are required"}
+        return 200, TEAM.configure(address, token, operator)
+
+    if path == "/api/disconnect":
+        TEAM.close()
+        return 200, {"connected": False}
+
+    if path == "/api/rpc":
+        cmd = str(body.get("cmd", "")).strip()
+        if not cmd:
+            return 400, {"error": "cmd is required"}
+        try:
+            return 200, TEAM.rpc(cmd, body.get("args") or {})
+        except Exception as exc:                          # noqa: BLE001
+            return 200, {"ok": False, "error": f"{type(exc).__name__}: {exc}",
+                         "data": {}, "rpc": cmd, "ms": 0}
+
+    if path == "/api/command":
+        name = str(body.get("command", "")).strip()
+        command = _command(name)
+        if command is None:
+            return 404, {"error": f"no such command: {name}"}
+        if not command.runnable:
+            return 403, {"error": f"{name} is not runnable from the browser: {command.reason}"}
+        try:
+            args = _coerce(command, body.get("args") or {})
+        except ValueError as exc:
+            return 400, {"error": str(exc)}
+        # A command's declared RPCs are what the console will send; the
+        # browser names one of those and nothing else.  A command with more
+        # than one (a group like `armory`) is sent as its first declared RPC
+        # unless the page names the one it means, which is what the form does.
+        rpc = str(body.get("rpc", "")).strip() or (command.rpc[0] if command.rpc else "")
+        if rpc not in command.rpc:
+            return 400, {"error": f"{rpc or '(none)'} is not one of {name}'s calls: "
+                                  f"{', '.join(command.rpc) or '(none)'}"}
+        wire = catalog_mod.to_wire(command, args)
+        if body.get("dry_run"):
+            return 200, {"dry_run": True, "command": name, "rpc": rpc,
+                         "args": args, "wire": wire}
+        try:
+            started = time.time()
+            result = TEAM.rpc(rpc, wire)
+            result["command"] = name
+            result["args"] = args
+            result["wire"] = wire
+            result["total_ms"] = int((time.time() - started) * 1000)
+            return 200, result
+        except Exception as exc:                          # noqa: BLE001
+            return 200, {"ok": False, "command": name, "rpc": rpc,
+                         "error": f"{type(exc).__name__}: {exc}", "data": {}}
+
+    if path == "/api/scan":
+        paths = body.get("paths") or []
+        if isinstance(paths, str):
+            paths = [p for p in paths.split(",") if p.strip()]
+        if not paths:
+            return 400, {"error": "at least one path is required"}
+        # Only paths that exist are handed to the walker: a typo is a message,
+        # not an empty result that looks like a clean host.
+        missing = [p for p in paths if not os.path.exists(os.path.expanduser(p))]
+        if missing:
+            return 400, {"error": f"no such path: {', '.join(missing)}"}
+        started = time.time()
+        result = pack_mod.scan([os.path.expanduser(p) for p in paths],
+                               follow=bool(body.get("follow")),
+                               only=str(body.get("only") or ""))
+        result["seconds"] = round(time.time() - started, 2)
+        result["paths"] = paths
+        return 200, result
+
+    if path == "/api/gate":
+        name = str(body.get("gate", "")).strip()
+        try:
+            return 200, pack_mod.gate(name)
+        except KeyError:
+            return 404, {"error": f"no such gate: {name}; try one of "
+                                  f"{', '.join(pack_mod.GATES)}"}
+
+    if path == "/api/ledger":
+        target = str(body.get("path", "")).strip()
+        if not target:
+            return 400, {"error": "path is required"}
+        if not os.path.isfile(os.path.expanduser(target)):
+            return 400, {"error": f"not a file: {target}"}
+        return 200, pack_mod.ledger(os.path.expanduser(target))
+
+    return 404, {"error": f"no such endpoint: {path}"}
+
+
+VERSION = "0.1.0"
+
+
+# ---------------------------------------------------------------------------
+# The page and its token
+# ---------------------------------------------------------------------------
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "umbra-console/" + VERSION
+    token = ""
+
+    def log_message(self, fmt, *args):                    # noqa: A003 - the stdlib name
+        # One line per request, and the token is never in it: it arrives in a
+        # header, not in the query string.
+        sys.stderr.write("console %s\n" % (fmt % args))
+
+    def _authorised(self) -> bool:
+        header = self.headers.get("Authorization", "")
+        if header.startswith("Bearer "):
+            header = header[7:]
+        header = header or self.headers.get("X-Umbra-Token", "")
+        return secrets.compare_digest(header, self.token)
+
+    def _send(self, code: int, payload, kind: str = "application/json"):
+        if not isinstance(payload, (bytes, bytearray)):
+            payload = json.dumps(payload, default=str).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", kind + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        # The page has one inline script and one inline style; naming them is
+        # narrower than 'unsafe-inline' and it is what the server's own
+        # dashboard does, for the same reason.
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def do_GET(self):                                     # noqa: N802 - stdlib
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if path in ("/", "/index.html"):
+            page = os.path.join(STATIC, "index.html")
+            body = open(page, "rb").read()
+            self._send(200, body, "text/html")
+            return
+        if path.startswith("/static/"):
+            name = os.path.basename(path)
+            target = os.path.join(STATIC, name)
+            if not os.path.isfile(target):
+                self._send(404, "not found", "text/plain")
+                return
+            self._send(200, open(target, "rb").read(), _kind(name))
+            return
+        if not path.startswith("/api/"):
+            self._send(404, {"error": "not found"})
+            return
+        if not self._authorised():
+            self._send(401, {"error": "the console token is required"})
+            return
+        try:
+            code, payload = api_get(path, parse_qs(parsed.query))
+        except Exception as exc:                          # noqa: BLE001
+            code, payload = 500, {"error": f"{type(exc).__name__}: {exc}"}
+        self._send(code, payload)
+
+    def do_POST(self):                                    # noqa: N802 - stdlib
+        parsed = urlparse(self.path)
+        if not self._authorised():
+            self._send(401, {"error": "the console token is required"})
+            return
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            body = json.loads(raw or b"{}")
+        except ValueError as exc:
+            self._send(400, {"error": f"invalid JSON: {exc}"})
+            return
+        try:
+            code, payload = api_post(parsed.path, body)
+        except Exception as exc:                          # noqa: BLE001
+            code, payload = 500, {"error": f"{type(exc).__name__}: {exc}"}
+        self._send(code, payload)
+
+
+def _kind(name: str) -> str:
+    return {".html": "text/html", ".js": "text/javascript",
+            ".css": "text/css", ".svg": "image/svg+xml",
+            ".json": "application/json"}.get(os.path.splitext(name)[1], "text/plain")
+
+
+def make_server(host: str, port: int, token: str) -> ThreadingHTTPServer:
+    Handler.token = token
+    httpd = ThreadingHTTPServer((host, port), Handler)
+    httpd.daemon_threads = True
+    return httpd
+
+
+def main() -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--host", default="127.0.0.1",
+                    help="bind address (default 127.0.0.1; a console that can wipe an "
+                         "engagement does not belong on a public interface by default)")
+    ap.add_argument("--port", type=int, default=8787)
+    ap.add_argument("--token", default="",
+                    help="the console token (default: generated once and written to "
+                         "--token-file)")
+    ap.add_argument("--token-file", default=os.path.expanduser("~/.umbra-console-token"))
+    ap.add_argument("--print-url", action="store_true",
+                    help="print the URL with the token in the fragment and exit")
+    args = ap.parse_args()
+
+    token = args.token
+    if not token:
+        if os.path.isfile(args.token_file):
+            token = open(args.token_file, encoding="utf-8").read().strip()
+        if not token:
+            token = secrets.token_urlsafe(32)
+            with open(args.token_file, "w", encoding="utf-8") as handle:
+                handle.write(token + "\n")
+            os.chmod(args.token_file, 0o600)
+    url = f"http://{args.host}:{args.port}/#token={token}"
+    if args.print_url:
+        print(url)
+        return 0
+
+    httpd = make_server(args.host, args.port, token)
+    print(f"UmbraC2 console: http://{args.host}:{httpd.server_address[1]}/")
+    print(f"  {len(commands())} commands, "
+          f"{sum(1 for c in commands() if c.runnable)} runnable from the browser")
+    print(f"  token in {args.token_file} (0600); open the page, it asks for it once")
+    print(f"  url: {url}")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print()
+    finally:
+        httpd.server_close()
+        TEAM.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

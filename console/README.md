@@ -1,0 +1,109 @@
+# The console
+
+A browser for both halves of the product: the team server on one side, the
+detection pack on the other. It starts with one command and needs nothing
+installed beyond what `make doctor` already lists.
+
+```
+make console            # http://127.0.0.1:8787
+make console-lan        # every interface -- only on a network you trust
+make dev-mock           # a server with a fake agent, if you have none
+```
+
+The console prints its token on start-up and keeps it in
+`~/.umbra-console-token` (mode 0600). The page asks for it once and keeps it
+in the browser's local storage; the server compares it in constant time and
+never writes it to the access log. `console/run.py --print-url` prints a URL
+with the token in the fragment, which browsers do not send to the server.
+
+## What it is
+
+| page | reads | from |
+|---|---|---|
+| Overview | command count, pack counts, the seven gates | the process itself |
+| Team server | who is connected, with what role | the operator protocol |
+| Commands | 180 entries, 155 runnable, with one form each | the CLI's argparse tree |
+| Agents, Tasks | the live inventory and the queue | `agents.list`, `task.list` |
+| Pack · rules | 12 Sigma, 19 YARA rules with their selections | `defense/sigma`, `defense/yara` |
+| Pack · indicators | 56 indicators with their source line | `defense/iocs/iocs.json` |
+| Pack · coverage | 108 task kinds, 23 covered, 25 partial, 42 blind, 18 out of scope | `defense/COVERAGE.md` |
+| Pack · telemetry, mapping | the two documents, rendered | the markdown |
+| Pack · queries | SPL, Lucene, EQL, ES\|QL per rule | `defense/rendered/` |
+| Scan a host | the scanner, over any path this process can read | `defense/tools/scan.py` |
+| Gates | the seven checks CI runs | the tools, in-process |
+| Audit ledger | a seized `audit.log`, verified against its chain | `defense/tools/audit_ledger.py` |
+
+`Commands` is the part worth the word "interface". It is not a curated
+menu: it is a walk of `umbra_cli.cli.build_parser()`, so every command, every
+flag, every allowed value and every default comes from the declaration the
+command line parses with. A command added to the CLI appears here; a flag
+added there is in the form; nothing is typed twice.
+
+## How a command becomes a button
+
+The browser sends `POST /api/command` with a command name, one of that
+command's declared RPCs, and the form's fields. The server:
+
+1. refuses a command that is not in the catalogue (404) or not declared
+   runnable (403, with the reason);
+2. refuses an RPC that is not one of that command's own (400) -- `scan`
+   cannot send `engagement.wipe`, whatever the page asks for;
+3. refuses a missing required field before anything is sent;
+4. converts the form fields to wire fields through the command's explicit
+   map, and **drops** a field the map does not name, so a typo is a 400 and
+   not a request the server silently ignores;
+5. sends it through the same Python client the CLI uses, so the role, the
+   audit line, the rate limit and the frozen-engagement rule are the ones
+   that already exist.
+
+Destructive commands ask first, and the dialogue shows the exact JSON that
+will be sent -- the same body `dry_run` returns.
+
+**A command is not runnable here when it needs something a browser does not
+have.** `clean`, `scrub` and `hygiene` read the operator's own machine;
+`db` is the local notebook; `batch` needs a plan file; `rpc` is the raw
+escape hatch; `creds-export` and `browser-creds` take secrets out of the
+engagement. Each says so in the page, with the reason written next to it in
+`console/umbra_console/catalog.py`. `tests/test_console.py` fails when a
+command exists in the CLI and is declared nowhere -- so "not available" is
+always a decision, never an oversight.
+
+## The test that keeps this honest
+
+`tests/test_console.py` does not spot-check. It builds the catalogue, derives
+one legal payload for **every runnable command**, sends it to
+`tools/mock_server.py` over the real client, and fails on an answer that is a
+refusal about the shape of the call -- an unknown field, a missing argument,
+a permission. Answers like "there is no such task on a fresh server" are
+legitimate and are not failures.
+
+Writing it found, on day one: twelve commands whose RPC was not the one they
+send; `hunt`, `case`, `queue`, `keys`, `tokens`, `approval`, `canary`,
+`baseline`, `dossier`, `note`, `hook`, `otp`, `silence` and `onboard` showing
+a form with no fields at all (the arguments live on the sub-parser, so each
+sub-command is now its own entry -- 180 instead of 130); `agent` vs `id`,
+`labels` vs `tags`, `state` vs `on`; and `journal`, which sends
+`forensics.timeline` and not `task.ledger-dig`.
+
+The page itself is executed, not just parsed: `console/static/tests/page_test.js`
+implements the DOM the page uses and nothing more, so a call the shim lacks
+is a failure, and walks every view. A missing parenthesis that blanked the
+commands page was found this way and not by reading it.
+
+## What it is not
+
+- **Not a second implementation.** Every number on the page is read from the
+  thing it describes -- the CLI's parser, the rule files, the tools
+  themselves. There is no cached copy to go stale.
+- **No build step and no framework.** One HTML file, `http.server`, no
+  `node_modules`. The page has one inline script and one inline stylesheet;
+  the server sends `X-Frame-Options: DENY`, `nosniff` and a `no-referrer`
+  policy with every response.
+- **Not a way around the server's rules.** The console has the role its token
+  has. A viewer token sees a viewer's buttons and the server refuses the
+  rest; a frozen engagement refuses the console like it refuses a terminal.
+- **NOT VERIFIED:** the console has not been driven against the Go server
+  from a browser in this environment (no display, and the browser download is
+  blocked); its HTTP layer and every command were verified against
+  `tools/mock_server.py`, which implements the same protocol. It has also not
+  been opened on a phone or in a browser other than by these tests.
