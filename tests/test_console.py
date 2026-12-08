@@ -681,3 +681,19 @@ def test_the_reach_is_a_picture_or_says_it_was_inferred():
     picture = _reach(inferred)
     assert picture["inferred"] is True
     assert {"from": "a", "to": "b", "kind": "tunnel"} in picture["edges"]
+
+
+def test_a_dropped_connection_is_one_fact_and_not_twenty():
+    """Twenty "broken pipe" panels under a green dot is worse than one error:
+    it looks like the server is answering.  When most of the reads fail with
+    a transport error, the page says the connection dropped, once."""
+    from umbra_console.panels import collect
+
+    def dropped(cmd, args):
+        return {"ok": False, "error": "BrokenPipeError: [Errno 32] Broken pipe",
+                "data": {}, "rpc": cmd}
+
+    panels = collect(dropped)
+    assert panels["reach"]["ok"] is False
+    assert "dropped" in panels["reach"]["error"]
+    assert all("dropped" in p["error"] for p in panels.values() if "error" in p)

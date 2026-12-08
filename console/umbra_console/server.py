@@ -69,6 +69,7 @@ class Team:
         self.role = ""
         self.client = None
         self.error = ""
+        self.dropped = False
         self.lock = threading.Lock()
         self.connected_at = 0.0
 
@@ -104,17 +105,31 @@ class Team:
         if self.client is None:
             return {"connected": False, "address": self.address,
                     "operator": self.operator, "error": self.error,
-                    "role": "", "session": ""}
+                    "role": "", "session": "", "dropped": self.dropped}
         return {"connected": True, "address": self.address,
                 "operator": self.operator, "role": self.role,
                 "session": self.client.session_id.hex(),
-                "since": self.connected_at, "error": ""}
+                "since": self.connected_at, "error": "", "dropped": False}
 
     def rpc(self, cmd: str, args: dict) -> dict:
         if self.client is None:
             raise RuntimeError("no team server is connected; open the connection panel")
         started = time.time()
-        result = self.client.rpc(cmd, args or {})
+        try:
+            result = self.client.rpc(cmd, args or {})
+        except Exception as exc:                      # noqa: BLE001 - the socket, mostly
+            # A console whose server went away has to say so.  The first
+            # version reported `connected` from the last successful call and
+            # every panel then showed a broken pipe under a green dot, which
+            # is worse than an error: it looks like the server is answering.
+            self.error = f"{type(exc).__name__}: {exc}"
+            self.dropped = True
+            self.close()
+            return {"ok": False, "data": {}, "error": self.error,
+                    "ms": int((time.time() - started) * 1000), "rpc": cmd,
+                    "disconnected": True}
+        self.error = ""
+        self.dropped = False
         return {"ok": result.ok, "data": _jsonable(result.data),
                 "error": result.error or "",
                 "ms": int((time.time() - started) * 1000), "rpc": cmd}

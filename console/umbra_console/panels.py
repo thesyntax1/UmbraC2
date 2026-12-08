@@ -71,6 +71,24 @@ def collect(rpc: Callable[[str, Dict[str, Any]], Dict[str, Any]]) -> Dict[str, A
                                 "rows": [], "data": {}}
             panels[name]["field"] = field
 
+    # A connection that dropped half-way through is one fact, not twenty.
+    # Saying "broken pipe" twenty times makes the page look broken; saying
+    # it once, with the rest of the panels marked as unread, is the truth.
+    dropped = [name for name, panel in panels.items()
+               if not panel.get("ok") and ("Broken pipe" in str(panel.get("error", ""))
+                                           or "not connected" in str(panel.get("error", ""))
+                                           or "timeout" in str(panel.get("error", "")).lower())]
+    if len(dropped) > 6:
+        # Every panel, not only the ones that had succeeded: the twenty
+        # copies of "broken pipe" are the thing this is replacing, so they go
+        # too.
+        for name, panel in panels.items():
+            panel.update({"ok": False, "rows": [], "data": {},
+                          "error": "the connection to the team server dropped"})
+        panels["reach"] = {"ok": False, "inferred": False, "nodes": [], "edges": [],
+                           "error": "the connection to the team server dropped"}
+        return panels
+
     # The reach: the pivots between the agents, as a picture the page can draw
     # without knowing what a tunnel is.
     panels["reach"] = _reach(panels)
@@ -78,7 +96,13 @@ def collect(rpc: Callable[[str, Dict[str, Any]], Dict[str, Any]]) -> Dict[str, A
 
 
 def _one(rpc, command: str) -> Dict[str, Any]:
-    result = rpc(command, {})
+    try:
+        result = rpc(command, {})
+    except Exception as exc:                          # noqa: BLE001 - one read
+        # The server's rpc() catches the socket errors; a reader handed in by
+        # a test may not.  Both mean the same thing to a panel.
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}",
+                "rows": [], "data": {}, "rpc": command}
     if not result.get("ok"):
         return {"ok": False, "error": result.get("error", "the read was refused"),
                 "rows": [], "data": {}, "rpc": command}
