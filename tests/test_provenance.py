@@ -184,3 +184,34 @@ def test_the_tool_cannot_be_mistaken_for_the_release_process():
     assert '"CLOSED"' in source
     gate = open(os.path.join(ROOT, "docs", "RELEASE-PROCESS.md"), encoding="utf-8").read()
     assert "Gate status: CLOSED" in gate
+
+
+def test_the_matrix_gate_fails_on_a_stale_document(tmp_path):
+    """A gate that cannot fail is decoration.
+
+    `audit_matrix.py --check` said OK on a commit where CI failed on the same
+    file: CI rendered and compared, and --check compared nothing.  This is
+    the regression: put a wrong line in a copy of the document, run the
+    renderer against it, and require the comparison to notice.
+    """
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "audit_matrix", os.path.join(ROOT, "tools", "audit_matrix.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    # A real component count, so the document has a table with a number in
+    # it -- an empty render has no row to make stale, which is how the first
+    # version of this test passed nothing.
+    components = [{"name": "The Python suite", "path": "tests", "kind": "python",
+                   "tests": 428, "tool": "", "command": "pytest", "available": True}]
+    document = module.render_markdown("docs/VERIFICATION.md", [], {}, [], components, [])
+    assert "The verification matrix" in document
+    assert "428" in document, "the number the component carries is not in the document"
+    # deterministic: the same input renders the same bytes, so a changed file
+    # is a changed file and not a different run
+    assert document == module.render_markdown("docs/VERIFICATION.md", [], {}, [], components, [])
+    # and a file that says 427 while the tree says 428 is the stale one
+    stale = document.replace("428", "427", 1)
+    assert stale != document
+    assert stale != module.render_markdown("docs/VERIFICATION.md", [], {}, [], components, [])

@@ -304,6 +304,20 @@ def main() -> int:
 
     if args.check:
         bad = 0
+        # A generated document that no longer matches its generator is wrong
+        # whatever the prose says.  This check used to say "OK" on a commit
+        # where CI failed, because CI ran --write and compared the diff while
+        # this compared nothing: the gate could not fail.
+        for path in GENERATED_DOCUMENTS:
+            full = os.path.join(ROOT, path)
+            if not os.path.isfile(full):
+                print(f"  !! {path} is missing")
+                bad += 1
+                continue
+            wanted = render_markdown(path, rows, counts, packages, components, untested)
+            if open(full, encoding="utf-8").read() != wanted:
+                print(f"  !! {path} is stale: run --write {path}")
+                bad += 1
         for row in rows:
             if row["status"] in ("Documented Only", "Not Verified"):
                 print(f"  !! {row['command']} is {row['status']} (missing {row['missing']})")
@@ -320,7 +334,10 @@ def main() -> int:
     return 0
 
 
-def write_markdown(path: str, rows, counts, packages, components, untested) -> None:
+GENERATED_DOCUMENTS = ("docs/VERIFICATION.md",)
+
+
+def render_markdown(path: str, rows, counts, packages, components, untested) -> str:
     lines: List[str] = []
     lines.append("# The verification matrix")
     lines.append("")
@@ -398,8 +415,14 @@ def write_markdown(path: str, rows, counts, packages, components, untested) -> N
     else:
         lines.append("Every documented command is named by at least one test.")
     lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+def write_markdown(path: str, rows, counts, packages, components, untested) -> None:
+    """Render, then write.  The two are separate so --check can render."""
+    document = render_markdown(path, rows, counts, packages, components, untested)
     with open(os.path.join(ROOT, path), "w", encoding="utf-8") as handle:
-        handle.write("\n".join(lines) + "\n")
+        handle.write(document)
 
 
 if __name__ == "__main__":
