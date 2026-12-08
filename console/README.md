@@ -21,6 +21,7 @@ with the token in the fragment, which browsers do not send to the server.
 | page | reads | from |
 |---|---|---|
 | Overview | command count, pack counts, the seven gates | the process itself |
+| Engagement | agents, tasks, events, persistence, vault, tripwires, baselines, approvals, silences, welcome packs, workflows, alerts, cases, dossiers, notes, hooks, transports, pivots, queue and fleet health -- the reach as a picture | `GET /api/panels`, twenty reads at once |
 | Team server | who is connected, with what role | the operator protocol |
 | Commands | 180 entries, 155 runnable, with one form each | the CLI's argparse tree |
 | Agents, Tasks | the live inventory and the queue | `agents.list`, `task.list` |
@@ -89,6 +90,22 @@ The page itself is executed, not just parsed: `console/static/tests/page_test.js
 implements the DOM the page uses and nothing more, so a call the shim lacks
 is a failure, and walks every view. A missing parenthesis that blanked the
 commands page was found this way and not by reading it.
+
+## Which page am I on?
+
+There are two web interfaces in this repository and they are not the same
+thing:
+
+| | the console | the server's dashboard |
+|---|---|---|
+| where | `console/`, `make console` | `server/internal/dash/`, built into `umbra-server` |
+| port | 8787 (its own process) | whatever `dashboard_listen` says, often 8080 |
+| commands | 180 entries, 155 runnable, generated from the CLI | one free-text box and a few buttons |
+| detection pack | all of it | none |
+| token | any operator token, role carried per token | any operator token (fixed; it used to be the first one only) |
+
+If the page you are looking at says **dashboard** next to *UMBRA C2*, it is
+the second one. Stop it and run `make console`.
 
 ## What it is not
 
