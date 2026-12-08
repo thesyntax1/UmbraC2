@@ -98,6 +98,7 @@ class Command:
     parent: str = ""                # "hunt" for "hunt.add"
     subcommand: str = ""            # "add" for "hunt.add"
 
+
     def to_json(self) -> Dict[str, Any]:
         return {
             "path": self.path,
@@ -111,6 +112,7 @@ class Command:
             "rpc": self.rpc,
             "danger": self.danger,
             "argmap": self.argmap,
+            "fields": sent_fields(self),
             "parent": self.parent,
             "subcommand": self.subcommand,
             "required": self.required,
@@ -145,7 +147,7 @@ SCHEMES: Dict[str, Dict[str, Any]] = {
                  "danger": "write"},
     "stats": {"rpc": ["server.stats"], "danger": ""},
     "quiet": {"rpc": ["server.quiet"], "danger": "write"},
-    "queue": {"rpc": ["server.queue", "queue.hold", "queue.release", "queue.holds"], "danger": "write"},
+    "queue": {"rpc": ["queue.hold", "queue.release", "queue.holds"], "danger": "write"},
     "hold": {"rpc": ["queue.hold"], "danger": "write"},
     "freeze": {"rpc": ["engagement.freeze"], "danger": "destructive"},
     "compare": {"rpc": ["fleet.compare"], "danger": ""},
@@ -323,7 +325,10 @@ ARG_MAP: Dict[str, Dict[str, Any]] = {
     "journal": {"agent": "id", "on": "journal", "off": "journal"},
     "audit": {"*": True},
     "queue": {"*": True},
-    "chat": {"message": None, "text": "text", "to": "to"},
+    # `chat` takes the message as a repeated positional (`chat hello there`)
+    # and sends it as `text`; the map said `None` for the field holding the
+    # message, so the page drew a text box for a message it then dropped.
+    "chat": {"message": "text", "to": "to"},
     "focus": {"agent": "id"},
     "claim": {"task_id": "task_id"},
     "assign": {"task_id": "task_id", "to": "to"},
@@ -509,8 +514,11 @@ SUBCOMMANDS: Dict[str, Dict[str, Dict[str, Any]]] = {
     "canary": {
         "list": {"rpc": ["canary.list"], "args": {}},
         "show": {"rpc": ["canary.get"], "args": {"id": "id"}},
+        # the server chooses where the file goes (`agent` + `label` are the
+        # whole payload); `--path`/`--kind` on the CLI are for the local files
+        # it writes, not fields the RPC reads
         "plant": {"rpc": ["canary.plant"], "danger": "write",
-                  "args": {"--agent": "agent", "--path": "path", "--kind": "kind"}},
+                  "args": {"--agent": "agent", "--label": "label", "--note": "note"}},
         "check": {"rpc": ["canary.check"], "args": {"id": "id"}},
         "remove": {"rpc": ["canary.remove"], "danger": "destructive", "args": {"id": "id"}},
     },
@@ -586,6 +594,11 @@ NOT_RUNNABLE = ("rpc", "scrub", "clean", "creds-export", "evade-report",
 # ---------------------------------------------------------------------------
 
 _SKIP_OPTIONS = {"-h", "--help"}
+
+# The CLI's own terminal, not the protocol's: how long it waits, whether it
+# asks before it acts, how it prints.  A browser form has none of that state.
+_CLI_ONLY = {"json", "quiet", "verbose", "timeout", "wait", "yes", "no-input",
+             "color", "config", "out", "file", "chunk", "follow", "raw"}
 
 
 def _subparsers(parser: argparse.ArgumentParser):
@@ -672,6 +685,19 @@ def build(parser: argparse.ArgumentParser) -> List[Command]:
             # nothing.  Each sub-command becomes its own entry with its own
             # arguments, so the browser shows `hunt.add --kind --value` and not
             # a text box labelled "action".
+            # The group's calls are listed for the API's readers only: a
+            # group is still not runnable (it is a menu), so the page must
+            # name the sub-command it wants (`case.close`) and never the
+            # group.
+            calls, danger = [], ""
+            for entry in declared.values():
+                for call in entry.get("rpc", []):
+                    if call not in calls:
+                        calls.append(call)
+                if entry.get("danger") == "destructive":
+                    danger = "destructive"
+                elif entry.get("danger") == "write" and danger == "":
+                    danger = "write"
             commands.append(Command(
                 path=name, group=_group_of(name), help=helps.get(name, ""),
                 args=_args(sub), options=_options(sub),
@@ -679,7 +705,7 @@ def build(parser: argparse.ArgumentParser) -> List[Command]:
                 runnable=False,
                 reason=("a group: pick a sub-command ("
                         + ", ".join(sorted(declared)) + ")"),
-                rpc=[], danger="", argmap={},
+                rpc=calls, danger=danger, argmap={},
             ))
             for label in (nested.choices if nested is not None else {}):
                 if label not in declared:
@@ -767,6 +793,29 @@ def _group_of(name: str) -> str:
     return _GROUP_OF.get(name, "Other")
 
 
+def sent_fields(command: Command) -> List[str]:
+    """The form destinations this command actually puts on the wire.
+
+    A command's argparse carries more than the RPC reads: `--timeout`, `--wait`
+    and `--yes` are the CLI waiting on its own terminal, and `--json` is how it
+    prints.  A browser has no terminal to wait on, so drawing those fields
+    asks the operator for values that change nothing.  The page draws only
+    what the map keeps.
+    """
+    argmap = command.argmap
+    dests = [a.dest for a in command.args] + [o.dest for o in command.options]
+    if argmap.get("*"):
+        return [d for d in dests if d not in _CLI_ONLY]
+    kept = []
+    for dest in dests:
+        target = argmap.get(dest, argmap.get("--" + dest, ""))
+        if dest in _CLI_ONLY:
+            continue
+        if target not in (None, ""):
+            kept.append(dest)
+    return kept
+
+
 def to_wire(command: Command, values: Dict[str, Any]) -> Dict[str, Any]:
     """The form's fields as the RPC's fields, and nothing else.
 
@@ -775,17 +824,29 @@ def to_wire(command: Command, values: Dict[str, Any]) -> Dict[str, Any]:
     silent typo in `agents.tag` is a rule that tagged nothing.  `"*"` means
     the two namespaces are the same and every field goes through unchanged.
     """
-    missing = [name for name in command.required if values.get(name) in (None, "")]
+    # `required` is declared the way the CLI spells it (`--value`); the form
+    # sends the destination (`value`).  Both spellings name the field.
+    missing = [name for name in command.required
+               if values.get(name) in (None, "") and values.get(name.lstrip("-")) in (None, "")]
     if missing:
         raise ValueError(f"{command.path} needs {', '.join(missing)}")
     argmap = command.argmap
     if argmap.get("*"):
         return dict(values)
+    # The declarations are written the way the CLI spells them (`--agent`),
+    # and the browser form knows only the argparse destination (`agent`).
+    # Both are the same field, and reading only the first spelling is how
+    # `canary.plant` was posted with no host and the server answered "a canary
+    # needs the host it is planted on" from a form that had asked for one.
+    lookup: Dict[str, Any] = dict(argmap)
+    for key, target in argmap.items():
+        if key.startswith("--"):
+            lookup.setdefault(key[2:], target)
     out: Dict[str, Any] = {}
     for key, value in values.items():
-        if key not in argmap:
+        if key not in lookup:
             continue
-        wire = argmap[key]
+        wire = lookup[key]
         if wire is None or value in (None, ""):
             continue
         if wire.endswith(":list"):

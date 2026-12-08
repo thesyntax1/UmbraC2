@@ -601,23 +601,68 @@ def test_every_view_executes():
     if not node:
         pytest.skip("node is not installed")
     import subprocess
+    _write_page_fixture()
     result = subprocess.run(
         [node, os.path.join(ROOT, "console", "static", "tests", "page_test.js")],
         capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "views rendered" in result.stdout
+    # Rendering a page proves it draws; pressing its forms proves it is an
+    # interface.  The floor is deliberately just under today's 47 so that a
+    # page losing its verbs fails here.
+    pressed = int(result.stdout.rsplit("forms pressed", 1)[0].rsplit(",", 1)[1])
+    assert pressed >= 40, result.stdout
+
+
+def _write_page_fixture() -> None:
+    """Render the catalogue the page test boots with.
+
+    The page test runs the real page against fixtures; if its catalogue
+    fixture is a hand-written one or two commands, every other form renders
+    "the catalogue has no X" and the test passes on a page with no interface.
+    It is rendered from the CLI's own parser here, on every run, so a command
+    added to the CLI shows up in the page test without anyone remembering.
+    """
+    import json
+
+    from umbra_cli.cli import build_parser
+    from umbra_console import catalog as catalog_mod
+    commands = catalog_mod.build(build_parser())
+    groups: dict = {}
+    for command in commands:
+        groups.setdefault(command.group or "Other", []).append(command.to_json())
+    path = os.path.join(ROOT, "console", "static", "tests", "catalog.json")
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump({"total": len(commands),
+                   "runnable": sum(1 for c in commands if c.runnable),
+                   "groups": groups}, fh, indent=1)
+
+
+def test_the_page_fixture_is_the_cli_s_own_catalogue():
+    """The page test's fixture is generated, and this is the generation."""
+    _write_page_fixture()
+    import json
+    path = os.path.join(ROOT, "console", "static", "tests", "catalog.json")
+    written = json.load(open(path, encoding="utf-8"))
+    from umbra_cli.cli import build_parser
+    from umbra_console import catalog as catalog_mod
+    assert written["total"] == len(catalog_mod.build(build_parser()))
 
 
 def test_the_views_in_the_nav_are_the_views_that_exist():
     """A nav entry with no VIEWS function is a button that clears the screen."""
     html = open(os.path.join(ROOT, "console", "static", "index.html"), encoding="utf-8").read()
     import re
-    # only the PAGES array: PANEL_DEFS starts the same way and is a list of
+    # only the AREAS array: PANEL_DEFS starts the same way and is a list of
     # panels, not of views.  The first version of this test counted them.
-    block = re.search(r"const PAGES = \[([\s\S]*?)\n\];", html).group(1)
+    block = re.search(r"const AREAS = \[([\s\S]*?)\n\];", html).group(1)
     pages = set(re.findall(r'\["([a-z]+)",', block))
-    views = set(re.findall(r"VIEWS\.([a-z]+) = async", html))
-    assert pages == views, f"nav without a view: {pages - views}, view without a nav: {views - pages}"
+    views = set(re.findall(r"VIEWS\.([a-z_]+) = (?:async )?\(", html))
+    # `everything` is the all-panels view, reached from the overview page and
+    # from `#everything`; it is deliberately not a nav entry of its own,
+    # because every panel on it also has an area page now.
+    assert pages == views - {"everything"}, \
+        f"nav without a view: {pages - views}, view without a nav: {views - pages}"
 
 
 # ---------------------------------------------------------------------------
@@ -697,3 +742,113 @@ def test_a_dropped_connection_is_one_fact_and_not_twenty():
     assert panels["reach"]["ok"] is False
     assert "dropped" in panels["reach"]["error"]
     assert all("dropped" in p["error"] for p in panels.values() if "error" in p)
+
+
+# ---------------------------------------------------------------------------
+# The area pages: every form names its call, and the call is one the command
+# ---------------------------------------------------------------------------
+
+def _forms_in_page() -> list:
+    """Every cmdForm(...) call in the page, as (command, rpc-or-None)."""
+    import re
+    html = open(os.path.join(ROOT, "console", "static", "index.html"), encoding="utf-8").read()
+    found = []
+    # cmdForm("path", { rpc: "x.y", ... }) or cmdForm("path", { ... }) or
+    # form(p, draw, "path", "x.y") -- the helper the area pages use
+    for m in re.finditer(r'cmdForm\("([a-z0-9.-]+)"\s*(?:,\s*\{([^}]*))?', html):
+        path, opts = m.group(1), m.group(2) or ""
+        r = re.search(r'rpc:\s*"([a-z0-9.-]+)"', opts)
+        found.append((path, r.group(1) if r else None))
+    for m in re.finditer(r'form\(p,\s*draw,\s*"([a-z0-9.-]+)",\s*"([a-z0-9.-]+)"', html):
+        found.append((m.group(1), m.group(2)))
+    return found
+
+
+def test_every_form_in_the_page_names_a_call_of_its_own_command(catalog):
+    """A form labelled "close a case" that sends case.create is a trap.
+
+    `cmdForm` sends the first declared RPC unless it is told otherwise, so
+    every form in the page is read out of the HTML and checked against the
+    catalogue: the RPC must be one of that command's own.  A form with no
+    rpc is allowed only where the command has one call to make.
+    """
+    # A group (`tokens`, `case`) is a menu whose entries are `tokens.list`
+    # and `case.create`; the form names the group and the sub-command, so the
+    # declared calls are collected from the group and its children.
+    by_path = {c.path: c for c in catalog}
+    for group in [c for c in catalog if c.subcommands]:
+        children = [c for c in catalog if c.parent == group.path]
+        merged = []
+        for child in children:
+            merged.extend(child.rpc)
+        by_path[group.path] = type(group)(**{**group.__dict__, "rpc": merged})
+    problems = []
+    for path, rpc in _forms_in_page():
+        command = by_path.get(path)
+        if command is None:
+            problems.append(f"{path}: not in the catalogue")
+            continue
+        if rpc is None:
+            if len(command.rpc) > 1:
+                problems.append(f"{path}: {len(command.rpc)} calls and the form does not say which")
+            continue
+        if rpc not in command.rpc:
+            problems.append(f"{path}: sends {rpc}, which is not one of {command.rpc}")
+    assert not problems, "\n".join(problems)
+
+
+def test_the_page_has_a_form_for_every_area_that_can_write():
+    """An area page that only reads is a dashboard, not an interface.
+
+    The count is a floor, not the truth: what it catches is a page that
+    loses its verbs in an edit.
+    """
+    forms = _forms_in_page()
+    assert len(forms) >= 90, f"only {len(forms)} forms on the page"
+    paths = {p for p, _ in forms}
+    # the sub-command's own path, not the group's: `case.create`, not `case`
+    for required in ("sleep", "kill", "task", "case.create", "case.close",
+                     "canary.plant", "hunt.sweep", "freeze", "chat",
+                     "approval.approve", "workflow", "armory", "creds-list"):
+        assert required in paths, f"no form for {required}"
+
+
+# ---------------------------------------------------------------------------
+# The form's fields reach the wire
+# ---------------------------------------------------------------------------
+
+def test_every_declared_field_survives_to_wire(catalog):
+    """A field the form asks for and the map drops is a field nobody sends.
+
+    `ARG_MAP` is written the way the CLI spells its flags (`--agent`) and the
+    form only knows the argparse destination (`agent`).  `to_wire` accepted
+    one spelling; every sub-command whose map used the other posted without
+    its host, and the server answered "a canary needs the host it is planted
+    on" to a page that had asked for it.  So: for every runnable command,
+    every destination its form draws is given a value, and every one the map
+    keeps must appear in the wire.
+    """
+    from umbra_console import catalog as catalog_mod
+    problems = []
+    for command in catalog:
+        if not command.runnable:
+            continue
+        argmap = command.argmap
+        if not argmap or argmap.get("*"):
+            continue
+        dests = [a.dest for a in command.args] + [
+            o.dest for o in command.options if o.dest not in ("json", "quiet", "verbose")]
+        values = {d: "x" for d in dests}
+        try:
+            wire = catalog_mod.to_wire(command, values)
+        except ValueError:
+            continue
+        for dest in dests:
+            # the spelling the map uses for this field, if it keeps it
+            target = argmap.get(dest, argmap.get("--" + dest, "missing"))
+            if target in (None, "missing"):
+                continue                      # dropped on purpose, or not mapped
+            sent = target[:-5] if target.endswith(":list") else target
+            if sent not in wire:
+                problems.append(f"{command.path}: {dest} is drawn and never sent")
+    assert not problems, "\n".join(problems)

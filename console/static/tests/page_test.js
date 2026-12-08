@@ -46,6 +46,18 @@ const document = {
   },
   querySelectorAll: () => [],
 };
+// Rendered by the test that runs this file (tests/test_console.py), from the
+// CLI's own parser.  Run directly, it has to exist already, and the message
+// says so instead of a stack trace.
+let CATALOG;
+try {
+  CATALOG = require("./catalog.json");
+} catch (e) {
+  console.error("no catalogue fixture: run this through pytest "
+    + "(python -m pytest tests/test_console.py -k page), which renders it "
+    + "from the CLI's own parser first");
+  process.exit(1);
+}
 let lastUrl = "", lastOpts = null;
 const calls = [];
 async function fetch(url, opts) {
@@ -63,10 +75,14 @@ async function fetch(url, opts) {
       condition: ["x"], selections: {}, falsepositives: [], fields: [] }],
     yara: [{ name: "R", tags: ["t"], meta: {}, condition: "true", file: "f.yar", line: 1 }],
     counts: { sigma: 1, yara: 1, correlation: 0, tags: ["t"], by_level: { high: 1 } } };
-  else if (url === "/api/catalog") data = { total: 180, runnable: 154, groups: {
-      Session: [{ path: "agents", group: "Session", help: "list", args: [], options: [],
-        subcommands: [], runnable: true, reason: "", rpc: ["agents.list"], danger: "", argmap: {}, required: [] }] } };
+  // The catalogue is the *whole* catalogue, written out by the test that runs
+  // this file (tests/test_console.py renders it from the real CLI parser into
+  // `catalog.json` beside this script).  A one-command fixture would let every
+  // form but one render "the catalogue has no X" and still pass.
+  else if (url === "/api/catalog") data = CATALOG;
   else if (url === "/api/agents") data = { ok: true, data: { agents: [{ id: "h1", state: "alive" }] } };
+  else if (url === "/api/command") data = { ok: true, dry_run: !!body.dry_run,
+      wire: body.args, command: body.command, rpc: body.rpc, data: { task_id: "t1" } };
   else if (url === "/api/panels") data = { connected: true, panels: {
       agents: { ok: true, rows: [{ id: "h1", host: "lab", state: "alive" }], data: {}, field: "agents" },
       tasks: { ok: true, rows: [], data: {}, field: "tasks" },
@@ -81,8 +97,6 @@ async function fetch(url, opts) {
   else if (url === "/api/pack/telemetry" || url === "/api/pack/mapping") data = { text: "# T\n\n- a\n" };
   else if (url === "/api/pack/rendered") data = { queries: { q: { spl: "index=x" } }, targets: ["spl"], docs: "# D" };
   else if (url === "/api/rpc") data = { ok: true, data: { tasks: [{ id: "1", state: "done" }] }, error: "" };
-  else if (url === "/api/command") data = { ok: true, data: body.dry_run ? {} : { task_id: "t1" },
-      dry_run: body.dry_run, wire: body.args, error: "" };
   else if (url === "/api/scan") data = { scanned: 3, hits: [], problems: [], seconds: 0.1, paths: ["."] };
   else if (url === "/api/ledger") data = { exit: 0, output: "ok" };
   else data = { error: "shim has no answer for " + url };
@@ -112,10 +126,14 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
 
 (async () => {
   const errors = [];
+  // the fixture refuses `pivots` on purpose, to prove one refused read does
+  // not take the page down; the pages that read it are expected to say so
+  const ALLOWED_BAD = new Set(["forensics", "pivot", "overview", "everything"]);
   const proc = (p) => new Promise((res) => setTimeout(res, p));
   // The page list is the page's own: a view added to PAGES and not walked
   // here would be a view nobody has executed.
-  const pagesBlock = js.match(/const PAGES = \[([\s\S]*?)\n\];/);
+  // the page list is the page's own
+  const pagesBlock = js.match(/const AREAS = \[([\s\S]*?)\n\];/);
   const declared = pagesBlock
     ? [...pagesBlock[1].matchAll(/\["([a-z]+)",/g)].map((m) => m[1])
     : [];
@@ -127,7 +145,14 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
       const view = byId["#view"];
       const text = JSON.stringify(view, (k, v) => (k === "listeners" ? undefined : v));
       if (text.length < 40) errors.push(`${page}: rendered nothing`);
-      if (text.includes("failed") && !text.includes("note")) errors.push(`${page}: error note`);
+      // The word "failed" is a queue state on the tasks page; an error is a
+      // node the page styles as bad.  The first version of this check looked
+      // for the word and failed the task page for drawing its own numbers.
+      // A panel the *server* refused is a real finding; the page drawing a
+      // note about an empty table is not.  The fixture refuses one panel on
+      // purpose (pivots), so the pages that read it say so and are exempt.
+      const bad = [...text.matchAll(/"className":"note bad"[\s\S]{0,0}/g)].length;
+      if (bad && !ALLOWED_BAD.has(page)) errors.push(`${page}: ${bad} error note(s)`);
     } catch (e) { errors.push(`${page}: ${e.message}`); }
   }
   // the interactions the page has to get right
@@ -151,7 +176,69 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
     if (!detail.includes("agents.list")) errors.push("commands: rpc not shown after a click");
     if (!detail.includes("run")) errors.push("commands: no run button");
   } catch (e) { errors.push("commands interaction: " + e.message); }
+
+  // The area pages are only an interface if their forms send.  This renders
+  // the area pages, fills the first input of every form, presses its run
+  // button and reads the request that left the page: the rpc has to be one
+  // the catalogue declared for that command, and the arguments have to name
+  // the command.  A form that renders but posts the wrong call is the bug
+  // this check exists for.
+  let FORM_SENDS = 0;
+  try {
+    const sends = [];
+    const realFetch = sandbox.fetch;
+    sandbox.fetch = (url, opts) => { 
+      if (url === "/api/command") sends.push(JSON.parse(opts.body));
+      return realFetch(url, opts);
+    };
+    for (const page of ["casefile", "hunt", "canary", "approval", "task", "session"]) {
+      sandbox.go(page); await proc(90);
+      const view = byId["#view"];
+      let pressed = 0;
+      // Fill the form before pressing it: a browser user types in the fields
+      // the server requires, and a form that sends an empty required field is
+      // testing the test, not the page.
+      walk(view, (n) => {
+        if (n.tagName !== "input" && n.tagName !== "select") return;
+        if (n.type === "checkbox") { n.checked = true; return; }
+        if (!n.value) n.value = n.tagName === "select" ? "low" : "host-1";
+      });
+      walk(view, (n) => {
+        if (n.tagName !== "button" || !n.listeners.click) return;
+        const label = String((n.children[0] && n.children[0]._text) || "");
+        if (!["run", "run (destructive)", "sweep", "plant", "refresh"].includes(label)) return;
+        if (label === "refresh") return;
+        pressed++;
+        n.listeners.click.forEach((f) => f({ preventDefault() {}, target: n }));
+      });
+      await proc(120);
+      if (!pressed) errors.push(`${page}: no run button found on the area page`);
+    }
+    sandbox.fetch = realFetch;
+    const dry = sends.filter((s) => s.dry_run);
+    if (sends.length < 6) errors.push(`only ${sends.length} forms sent anything`);
+    // Every form sends the command it was built from, and the call belongs to
+    // that command's family.  `case.show` posting `case.create` was the bug
+    // the first version of this file found.
+    const byPath = {};
+    for (const g of Object.values(CATALOG.groups)) for (const c of g) byPath[c.path] = c;
+    for (const s of sends) {
+      if (!s.command || !s.rpc) { errors.push("a form sent without command or rpc"); continue; }
+      const cmd = byPath[s.command];
+      if (!cmd) { errors.push(`${s.command}: a form sends a command the catalogue does not have`); continue; }
+      if (!cmd.rpc.includes(s.rpc))
+        errors.push(`${s.command}: form sends ${s.rpc}, which is not one of ${JSON.stringify(cmd.rpc)}`);
+      // and it must fill every field the catalogue marks as going to the wire
+      for (const f of cmd.fields || []) {
+        if (!(f in s.args) && !s.dry_run)
+          errors.push(`${s.command}: form asked for ${f} and sent nothing for it`);
+      }
+    }
+    FORM_SENDS = sends.length;
+    if (!dry.length) errors.push("no destructive form asked for a dry run first");
+  } catch (e) { errors.push("area forms: " + e.message); }
   console.log(errors.length ? "FAILURES:\n  " + errors.join("\n  ")
-                            : `OK: ${new Set(calls).size} endpoints, ${pages.length} views rendered`);
+                            : `OK: ${new Set(calls).size} endpoints, ${pages.length} views rendered, `
+                              + `${FORM_SENDS} forms pressed`);
   process.exit(errors.length ? 1 : 0);
 })();

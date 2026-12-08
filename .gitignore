@@ -7,6 +7,11 @@ implant/android/build/
 implant/android/app/build/
 implant/android/local.properties
 
+# the page test's catalogue fixture: rendered from the CLI's own parser on
+# every run (tests/test_console.py::_write_page_fixture), so a committed copy
+# would only ever be stale
+console/static/tests/catalog.json
+
 # runtime state and secrets -- never commit these
 data/
 secrets/

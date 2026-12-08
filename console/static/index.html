@@ -262,36 +262,53 @@ const levelPill = (lv) => pill(lv || "—", (lv || "").toLowerCase());
 // ---------------------------------------------------------------------------
 // Navigation
 // ---------------------------------------------------------------------------
-const PAGES = [
-  ["overview", "Overview"],
-  ["engagement", "Engagement"],
-  ["team", "Team server"],
-  ["commands", "Commands"],
-  ["agents", "Agents"],
-  ["tasks", "Tasks"],
-  ["pack", "Pack · rules"],
-  ["iocs", "Pack · indicators"],
-  ["coverage", "Pack · coverage"],
-  ["telemetry", "Pack · telemetry"],
-  ["mapping", "Pack · mapping"],
-  ["rendered", "Pack · queries"],
-  ["scan", "Scan a host"],
-  ["gates", "Gates"],
-  ["ledger", "Audit ledger"],
+// The navigation is the product.  Every area of the engagement has a page,
+// and the page carries the area's data and the area's verbs: a person must
+// not have to leave the area to run a command that belongs to it.
+const AREAS = [
+  ["overview", "Overview", "ops"],
+  ["session", "Agents", "ops"],
+  ["operator", "Target operations", "ops"],
+  ["task", "Tasks", "ops"],
+  ["pivot", "Pivot & reach", "ops"],
+  ["vault", "Credentials", "ops"],
+  ["team", "Team", "ops"],
+  ["approval", "Approvals", "ops"],
+  ["casefile", "Case file", "ops"],
+  ["automation", "Automation", "ops"],
+  ["forensics", "Lifecycle", "ops"],
+  ["armory", "Armory", "ops"],
+  ["detect", "Rules", "def"],
+  ["iocs", "Indicators", "def"],
+  ["coverage", "Coverage", "def"],
+  ["telemetry", "Telemetry", "def"],
+  ["mapping", "Mapping", "def"],
+  ["rendered", "Queries", "def"],
+  ["hunt", "Hunt & baselines", "def"],
+  ["canary", "Tripwires", "def"],
+  ["scan", "Scan a host", "def"],
+  ["gates", "Gates", "def"],
+  ["ledger", "Audit ledger", "def"],
+  ["server", "Server", "def"],
+  ["commands", "All commands", "def"],
 ];
+
 let page = "overview";
 
 function drawNav() {
   const nav = $("#nav");
   nav.replaceChildren();
-  const half = PAGES.findIndex(([id]) => id === "pack");
-  PAGES.forEach(([id, label], idx) => {
-    if (idx === half) nav.append(el("div", { class: "sep" }, "defence"));
-    if (idx === 1) nav.append(el("div", { class: "sep" }, "operations"));
+  let section = "";
+  for (const [id, label, group] of AREAS) {
+    if (group !== section) {
+      section = group;
+      nav.append(el("div", { class: "sep" }, group === "ops" ? "the engagement" : "the rest"));
+    }
     nav.append(el("button", { class: page === id ? "on" : "", onclick: () => go(id) }, label));
-  });
+  }
 }
-function go(id) { page = id; drawNav(); render(); }
+
+function go(id) { page = id; drawNav(); render(); $("#view").scrollTop = 0; }
 
 async function render() {
   const view = $("#view");
@@ -419,7 +436,7 @@ function reachBox(reach) {
       "edges inferred from each agent's pivots; the server did not send a topology") : null);
 }
 
-VIEWS.engagement = async (view) => {
+VIEWS.everything = async (view) => {
   await refreshTeam();
   if (!conn.state || !conn.state.connected) {
     view.replaceChildren(el("h2", {}, "Engagement"),
@@ -470,6 +487,434 @@ VIEWS.engagement = async (view) => {
       el("button", { class: "btn", onclick: () => VIEWS.engagement(view) }, "refresh")),
     grid);
 };
+
+// ---------------------------------------------------------------------------
+// The kit every area page is built from
+// ---------------------------------------------------------------------------
+//
+// An area page is data on top and verbs below, and the verbs are the CLI's
+// own commands.  These four helpers are the whole vocabulary: cmdForm makes
+// a form from a command's declared fields, actionPanel boxes one, rowsPanel
+// boxes a table, and areaPage owns the reload loop so a write refreshes the
+// page it was made on.
+
+let CATALOG_CMDS = null;
+async function catalogue() {
+  if (!CATALOG_CMDS) {
+    const c = await api("/api/catalog");
+    CATALOG_CMDS = Object.values(c.groups).flat();
+  }
+  return CATALOG_CMDS;
+}
+
+function cmdForm(path, opts) {
+  opts = opts || {};
+  const cmd = (CATALOG_CMDS || []).find((c) => c.path === path);
+  if (!cmd) return el("div", { class: "note bad" }, `the catalogue has no ${path}`);
+  if (!cmd.runnable) {
+    return el("div", { class: "note", style: "font-size:12px" }, `${path}: ${cmd.reason}`);
+  }
+  // A command with several sub-calls -- `case` is create/list/show/add/close,
+  // `canary` is plant/list/check/remove -- needs one form per call.  Without
+  // opts.rpc the form would send the first one, so a panel labelled "close a
+  // case" would have created an empty case.  It is required, not guessed.
+  const wanted = opts.rpc || cmd.rpc[0] || "";
+  if (!wanted) return el("div", { class: "note" }, `${path} declares no call`);
+
+  const inputs = {};
+  const form = el("div", {});
+  const add = (name, label, node, hint) => {
+    inputs[name] = node;
+    form.append(el("div", { class: "field" }, el("label", {}, label), node,
+      hint ? el("div", { class: "hint" }, hint) : null));
+  };
+  // The catalogue says which fields reach the wire.  A CLI option that only
+  // paces the terminal (`--timeout`, `--wait`, `--yes`, `--json`) is not a
+  // field of the call, and drawing it asks the operator for a value that
+  // changes nothing.
+  const sent = new Set(cmd.fields || []);
+  for (const a of cmd.args) {
+    if (sent.size && !sent.has(a.dest)) continue;
+    const pre = opts.prefill && opts.prefill[a.dest] !== undefined ? opts.prefill[a.dest] : "";
+    const node = a.choices.length
+      ? el("select", {}, [el("option", { value: "" }, "(choose)"),
+          ...a.choices.map((c) => el("option", { value: c }, c))])
+      : el("input", { placeholder: (cmd.required.includes(a.dest) || a.required) ? "required" : "optional" });
+    if (pre !== "") node.value = pre;
+    add(a.dest, a.dest, node, a.help);
+  }
+  for (const o of cmd.options) {
+    if (sent.size && !sent.has(o.dest)) continue;
+    if (o.kind === "flag") add(o.dest, o.name, el("input", { type: "checkbox" }), o.help);
+    else if (o.kind === "choice") add(o.dest, o.name, el("select", {},
+      [el("option", { value: "" }, "(default)"), ...o.choices.map((c) => el("option", { value: c }, c))]), o.help);
+    else add(o.dest, o.name, el("input", { placeholder: o.default != null ? String(o.default) : "optional" }), o.help);
+  }
+  for (const [name, spec] of Object.entries(opts.extra || {})) {
+    const node = spec.choices
+      ? el("select", {}, [el("option", { value: "" }, "(choose)"),
+          ...spec.choices.map((c) => el("option", { value: c }, c))])
+      : el("input", { placeholder: spec.placeholder || "optional" });
+    if (spec.value !== undefined) node.value = spec.value;
+    add(name, spec.label || name, node, spec.help);
+  }
+  const out = el("pre", { class: "out", style: "display:none;margin:8px 0 0" });
+  const collect = () => {
+    const values = {};
+    for (const [k, node] of Object.entries(inputs)) {
+      if (node.type === "checkbox") { if (node.checked) values[k] = true; }
+      else if (node.value !== "") values[k] = node.value;
+    }
+    return values;
+  };
+  const send = async () => {
+    out.style.display = "block"; out.textContent = "sending…";
+    try {
+      const r = await api("/api/command", { body: { command: path, rpc: wanted, args: collect() } });
+      out.textContent = JSON.stringify(r.ok ? r.data : r, null, 2);
+      if (r.ok && opts.after) setTimeout(opts.after, 200);
+    } catch (e) { out.textContent = "error: " + e.message; }
+  };
+  const button = el("button", {
+    class: "btn " + (cmd.danger === "destructive" ? "danger" : "primary"),
+    onclick: async () => {
+      if (!cmd.danger) return send();
+      let wire;
+      try {
+        wire = (await api("/api/command", {
+          body: { command: path, rpc: wanted, args: collect(), dry_run: true } })).wire;
+      } catch (e) { out.style.display = "block"; out.textContent = "error: " + e.message; return; }
+      confirmBox(`${path} · ${wanted}`,
+        (cmd.danger === "destructive" ? "This cannot be undone. " : "This changes the engagement. ")
+        + "The server will check your role and write an audit line. It will send:\n\n```\n"
+        + JSON.stringify(wire, null, 2) + "\n```", send);
+    } }, opts.label || (cmd.danger === "destructive" ? "run (destructive)" : "run"));
+  form.append(el("div", { class: "row", style: "margin-top:10px" }, button,
+    el("code", { style: "color:var(--faint);font-size:11px" }, wanted)));
+  return el("div", {}, form, out);
+}
+
+function actionPanel(title, form) {
+  return el("div", { class: "panel" }, el("h3", {}, title),
+    el("div", { class: "body", style: "padding:12px" }, form));
+}
+
+function rowsPanel(title, rows, columns, empty) {
+  rows = rows || [];
+  return el("div", { class: "panel" },
+    el("h3", {}, title, el("span", { class: "n" }, String(rows.length))),
+    el("div", { class: "body" }, rows.length ? panelTable(rows, columns)
+      : el("div", { class: "empty" }, empty || "nothing yet")));
+}
+
+function needTeam(view, title) {
+  if (conn.state && conn.state.connected) return false;
+  view.replaceChildren(el("h2", {}, title),
+    el("div", { class: "note" }, "No team server is connected. ",
+      el("a", { href: "#", onclick: (e) => { e.preventDefault(); go("team"); } }, "Connect one"),
+      " or run `make dev-mock` for a server with three fake agents. ",
+      "The detection pages below do not need a server."));
+  return true;
+}
+
+function areaPage(view, title, subtitle, build) {
+  const draw = async () => {
+    if (needTeam(view, title)) return;
+    await catalogue();
+    drawNav();
+    view.replaceChildren(el("h2", {}, title), el("p", { class: "sub" }, subtitle),
+      el("div", { class: "empty" }, el("span", { class: "spin" }), " reading…"));
+    let panels = {}, connected = false, error = "";
+    try {
+      const r = await api("/api/panels");
+      panels = r.panels || {}; connected = r.connected;
+    } catch (e) { error = e.message; }
+    if (error) { view.replaceChildren(el("h2", {}, title), el("div", { class: "note bad" }, error)); return; }
+    if (!connected) {
+      view.replaceChildren(el("h2", {}, title),
+        el("div", { class: "note" }, "The connection to the team server dropped."),
+        el("div", { class: "row" }, el("button", { class: "btn", onclick: () => { go("team"); } }, "reconnect")));
+      return;
+    }
+    view.replaceChildren(el("h2", {}, title), el("p", { class: "sub" }, subtitle),
+      el("div", { class: "row", style: "margin-bottom:14px" },
+        el("button", { class: "btn", onclick: draw }, "refresh")),
+      build(panels, draw));
+  };
+  draw();
+}
+
+const agentsOf = (p) => ((p.agents && p.agents.rows) || []);
+const firstAgent = (p) => (agentsOf(p)[0] || {}).id || "";
+
+// Every form on an area page goes through this: the prefill is the agent the
+// page is looking at, and a write re-reads the page it was made on.
+const form = (p, draw, path, rpc, extra) =>
+  cmdForm(path, { rpc, prefill: { agent: firstAgent(p) }, after: draw, extra });
+
+// ---------------------------------------------------------------------------
+// The engagement: one page per area, data on top and its verbs below
+// ---------------------------------------------------------------------------
+
+VIEWS.session = (view) => areaPage(view, "Agents",
+  "The inventory and everything a host can be told. Each form sends through the operator "
+  + "protocol, so the role and the audit line are the server's, not the page's.",
+  (p, draw) => el("div", {},
+    el("div", { class: "grid2", style: "margin-bottom:12px" },
+      rowsPanel("inventory", agentsOf(p), ["id", "host", "user", "os", "arch", "transport", "sleep", "state", "tags"]),
+      rowsPanel("fleet health", (p.health && p.health.rows) || [], ["agent_id", "grade", "score", "last_seen"])),
+    el("div", { class: "grid2" },
+      actionPanel("sleep", form(p, draw, "sleep", "agents.sleep")),
+      actionPanel("kill", form(p, draw, "kill", "agents.kill")),
+      actionPanel("tag", form(p, draw, "tag", "agents.tag")),
+      actionPanel("policy", form(p, draw, "policy", "agents.policy")),
+      actionPanel("info", form(p, draw, "info", "agents.info")),
+      actionPanel("environment", form(p, draw, "env", "whoami")),
+      actionPanel("sessions", form(p, draw, "sessions", "sessions.list")),
+      actionPanel("panic · every agent stops", form(p, draw, "panic", "agents.panic")))));
+
+VIEWS.operator = (view) => areaPage(view, "Target operations",
+  "What a beacon can do once it is on a host: files, processes, screens, the registry, the "
+  + "clipboard, memory. A destructive call shows the JSON it will send before it sends it.",
+  (p, draw) => el("div", {},
+    rowsPanel("the hosts these run on", agentsOf(p), ["id", "host", "os", "state"]),
+    el("div", { class: "grid2", style: "margin-top:12px" },
+      actionPanel("processes", form(p, draw, "proc", "task.submit")),
+      actionPanel("kill a process", form(p, draw, "proc-kill", "task.submit")),
+      actionPanel("files · tail", form(p, draw, "tail", "artifact.get")),
+      actionPanel("files · hash", form(p, draw, "hash", "artifact.verify")),
+      actionPanel("files · find", form(p, draw, "find", "task.submit")),
+      actionPanel("files · browse", form(p, draw, "browse", "task.submit")),
+      actionPanel("files · timestamps", form(p, draw, "touch", "agents.list")),
+      actionPanel("registry", form(p, draw, "registry", "task.submit")),
+      actionPanel("screenshot", form(p, draw, "screenshot", "task.submit")),
+      actionPanel("screen stream", form(p, draw, "screen-stream", "task.submit")),
+      actionPanel("windows", form(p, draw, "windows", "task.list")),
+      actionPanel("clipboard", form(p, draw, "clipboard", "task.submit")),
+      actionPanel("clipboard watch", form(p, draw, "clipboard-watch", "task.submit")),
+      actionPanel("keylog file", form(p, draw, "keylog-file", "artifact.get")),
+      actionPanel("memory", form(p, draw, "memory", "task.submit")),
+      actionPanel("triage", form(p, draw, "triage", "task.submit")),
+      actionPanel("network info", form(p, draw, "netinfo", "task.submit")),
+      actionPanel("scan a network", form(p, draw, "scan", "task.submit")),
+      actionPanel("resolve a name", form(p, draw, "resolve", "armory.resolve")),
+      actionPanel("wifi profiles", form(p, draw, "wifi-profiles", "task.submit")),
+      actionPanel("USB history", form(p, draw, "usb-history", "task.submit")),
+      actionPanel("anti-virus survey", form(p, draw, "av-survey", "task.submit")))));
+
+VIEWS.task = (view) => areaPage(view, "Tasks",
+  "The queue and what came back: one number per state, the tasks themselves, the events, and "
+  + "the ledger that records who asked for what.",
+  (p, draw) => {
+    const q = (p.queue && p.queue.data) || {};
+    return el("div", {},
+      el("div", { class: "cards" }, ["pending", "running", "done", "failed", "dead"].map((k) =>
+        el("div", { class: "card" }, el("div", { class: "n" }, String(q[k] ?? 0)),
+          el("div", { class: "k" }, k)))),
+      (q.breakers_open ? el("div", { class: "note bad" },
+        q.breakers_open + " breaker(s) open for " + (q.breaker_cooldown_s || 0) + "s") : null),
+      el("div", { class: "grid2", style: "margin-bottom:12px" },
+        rowsPanel("tasks", (p.tasks && p.tasks.rows) || [], ["id", "agent_id", "kind", "state", "created"]),
+        rowsPanel("events", (p.events && p.events.rows) || [], ["seq", "kind", "agent_id", "task_id"])),
+      el("div", { class: "grid2" },
+        actionPanel("submit", form(p, draw, "task", "task.submit")),
+        actionPanel("result", form(p, draw, "result", "task.get")),
+        actionPanel("download", form(p, draw, "download", "artifact.get")),
+        actionPanel("upload", form(p, draw, "upload", "artifact.put")),
+        actionPanel("cancel", form(p, draw, "cancel", "task.cancel")),
+        actionPanel("retry", form(p, draw, "retry", "task.retry")),
+        actionPanel("claim", form(p, draw, "claim", "task.claim")),
+        actionPanel("release", form(p, draw, "release", "task.release")),
+        actionPanel("priority", form(p, draw, "priority", "task.priority")),
+        actionPanel("assign", form(p, draw, "assign", "task.assign")),
+        actionPanel("holds", form(p, draw, "queue.holds", "queue.holds")),
+        actionPanel("the ledger", form(p, draw, "journal", "forensics.timeline"))));
+  });
+
+VIEWS.pivot = (view) => areaPage(view, "Pivot & reach",
+  "How the beacons reach each other, what the engagement has a way into, and the transports "
+  + "that carry it.",
+  (p, draw) => el("div", {},
+    el("div", { class: "grid2", style: "margin-bottom:12px" },
+      rowsPanel("tunnels", (p.pivots && p.pivots.rows) || [], ["id", "agent", "via", "kind", "state"]),
+      rowsPanel("transports", (p.transports && p.transports.rows) || [], ["agent", "primary", "fallback", "state"])),
+    el("div", { class: "grid2" },
+      actionPanel("pivots", form(p, draw, "pivot", "pivot.list")),
+      actionPanel("the map", form(p, draw, "domain-map", "pivot.map")),
+      actionPanel("the reach", form(p, draw, "chain", "pivot.list")),
+      actionPanel("recon", form(p, draw, "recon", "forensics.survey")),
+      actionPanel("VPN", form(p, draw, "vpn", "vpn.status")),
+      actionPanel("transports", form(p, draw, "transport", "transport.get")))));
+
+VIEWS.vault = (view) => areaPage(view, "Credentials",
+  "The vault shows the shape of the material and never the value. That is fetched on purpose, "
+  + "by the console, and audited; a browser is not where a secret should land.",
+  (p, draw) => el("div", {},
+    rowsPanel("vault and persistence", [
+      ...((p.credentials && p.credentials.rows) || []),
+      ...((p.persistence && p.persistence.rows) || []).map((r) => ({ ...r, kind: "persistence" })),
+    ], ["agent", "kind", "account", "target", "source", "confidence"]),
+    el("div", { class: "grid2", style: "margin-top:12px" },
+      actionPanel("list", form(p, draw, "creds-list", "creds.list")),
+      actionPanel("search", form(p, draw, "creds-search", "creds.search")),
+      actionPanel("reuse · a secret that works twice", cmdForm("creds-reuse", { rpc: "creds.reuse" })),
+      actionPanel("export", el("div", { class: "note", style: "font-size:11.5px" },
+        "creds.export is not a browser action: an export writes every secret in the "
+        + "engagement to a file the server would have to hand to this page. ",
+        el("code", {}, "umbra creds export --out <file>"), " on the console host does it, "
+        + "behind the same role check and the same audit line.")))));
+
+VIEWS.team = (view) => areaPage(view, "Team",
+  "Who is here, what they are looking at, and what they said. The chat is the record of the "
+  + "decisions that were not written down anywhere else.",
+  (p, draw) => el("div", {},
+    rowsPanel("operators", (p.operators && p.operators.rows) || [], ["name", "role", "focus", "idle"]),
+    el("div", { class: "grid2", style: "margin-top:12px" },
+      actionPanel("say", cmdForm("chat", { rpc: "chat.send" })),
+      actionPanel("history", cmdForm("chat", { rpc: "chat.history" })),
+      actionPanel("who is in the channel", cmdForm("chat", { rpc: "chat.operators" })),
+      actionPanel("handover", cmdForm("handover", { rpc: "team.handover" })),
+      actionPanel("inbox", cmdForm("inbox", { rpc: "task.list" })),
+      actionPanel("sync", cmdForm("team-sync", { rpc: "team.sync" })),
+      actionPanel("tokens", cmdForm("tokens.list", { rpc: "tokens.list" })),
+      actionPanel("keys · rotate", cmdForm("keys.rotate", { rpc: "keys.rotate" })),
+      actionPanel("second factor", cmdForm("otp.status", { rpc: "operator.otp.status" })),
+      actionPanel("the audit log", cmdForm("audit", { rpc: "audit.tail" })))));
+
+VIEWS.approval = (view) => areaPage(view, "Approvals",
+  "The two-person rule: one operator asks, another answers. What the server keeps is above, "
+  + "the verbs below.",
+  (p, draw) => el("div", {},
+    rowsPanel("requests", (p.approvals && p.approvals.rows) || [], ["id", "kind", "agent", "by", "state", "at"]),
+    el("div", { class: "grid2", style: "margin-top:12px" },
+      actionPanel("ask", cmdForm("approval.request", { rpc: "approval.request", after: draw })),
+      actionPanel("list", cmdForm("approval.list", { rpc: "approval.list" })),
+      actionPanel("show", cmdForm("approval.show", { rpc: "approval.get" })),
+      actionPanel("approve", cmdForm("approval.approve", { rpc: "approval.approve", after: draw })),
+      actionPanel("deny", cmdForm("approval.deny", { rpc: "approval.deny", after: draw })))));
+
+VIEWS.casefile = (view) => areaPage(view, "Case file",
+  "The record of an engagement: the cases, the evidence in them, the notes that explain a "
+  + "decision, and the dossier of each host.",
+  (p, draw) => el("div", {},
+    el("div", { class: "grid2", style: "margin-bottom:12px" },
+      rowsPanel("cases", (p.cases && p.cases.rows) || [], ["id", "title", "state", "opened"]),
+      rowsPanel("notes", (p.notes && p.notes.rows) || [], ["id", "agent", "text", "at"]),
+      rowsPanel("dossiers", (p.dossiers && p.dossiers.rows) || [], ["agent", "host", "tasks", "first_seen"])),
+    el("div", { class: "grid2" },
+      actionPanel("open a case", cmdForm("case.create", { rpc: "case.create", after: draw })),
+      actionPanel("list", cmdForm("case.list", { rpc: "case.list" })),
+      actionPanel("show", cmdForm("case.show", { rpc: "case.get" })),
+      actionPanel("add evidence", cmdForm("case.add", { rpc: "case.add", after: draw })),
+      actionPanel("close", cmdForm("case.close", { rpc: "case.close", after: draw })),
+      actionPanel("write a note", cmdForm("note.add", { rpc: "note.add", after: draw })),
+      actionPanel("notes", cmdForm("note.list", { rpc: "note.list" })),
+      actionPanel("dossier", form(p, draw, "dossier.list", "dossier.list")),
+      actionPanel("report", form(p, draw, "report", "case.get")))));
+
+VIEWS.automation = (view) => areaPage(view, "Automation",
+  "What runs without an operator watching: workflows, schedules, the welcome pack a new host "
+  + "gets, the hooks that fire on an event, and the quiet windows.",
+  (p, draw) => el("div", {},
+    el("div", { class: "grid2", style: "margin-bottom:12px" },
+      rowsPanel("workflows", (p.workflows && p.workflows.rows) || [], ["id", "name", "steps", "state"]),
+      rowsPanel("welcome packs", (p.onboard && p.onboard.rows) || [], ["id", "name", "stages"]),
+      rowsPanel("hooks", (p.hooks && p.hooks.rows) || [], ["id", "url", "kinds", "state"]),
+      rowsPanel("silences", (p.silences && p.silences.rows) || [], ["id", "agent", "until", "why"]),
+      rowsPanel("alert rules", (p.alerts && p.alerts.rows) || [], ["id", "kind", "match", "state"])),
+    el("div", { class: "grid2" },
+      actionPanel("workflow", cmdForm("workflow", { rpc: "workflow.list", after: draw })),
+      actionPanel("schedule", cmdForm("schedule", { rpc: "schedule.add", after: draw })),
+      actionPanel("welcome pack", cmdForm("onboard.list", { rpc: "onboard.list", after: draw })),
+      actionPanel("hook", cmdForm("hook.list", { rpc: "hook.list", after: draw })),
+      actionPanel("silence", cmdForm("silence.list", { rpc: "silence.list", after: draw })),
+      actionPanel("tag rule", cmdForm("tag-rule", { rpc: "tag.rule.list", after: draw })),
+      actionPanel("rhythm", form(p, draw, "rhythm", "rhythm.fleet")),
+      actionPanel("quiet", cmdForm("quiet", { rpc: "server.quiet", after: draw })),
+      actionPanel("stats", cmdForm("stats", { rpc: "server.stats" })))));
+
+VIEWS.forensics = (view) => areaPage(view, "Lifecycle",
+  "The end of an engagement, in the order it happens. Every one of these changes the "
+  + "engagement irreversibly, and every one shows the JSON before it sends it.",
+  (p, draw) => el("div", {},
+    el("div", { class: "note bad" }, "A frozen engagement refuses every write, including these."),
+    el("div", { class: "grid2" },
+      actionPanel("freeze", cmdForm("freeze", { rpc: "engagement.freeze", after: draw })),
+      actionPanel("survey", form(p, draw, "survey", "forensics.survey")),
+      actionPanel("verify", form(p, draw, "forensics", "forensics.verify")),
+      actionPanel("report", form(p, draw, "forensics", "forensics.report")),
+      actionPanel("timeline", form(p, draw, "forensics", "forensics.timeline")),
+      actionPanel("deadman", form(p, draw, "deadman", "forensics.deadman")),
+      actionPanel("decommission", form(p, draw, "decommission", "task.submit")),
+      actionPanel("evade posture", form(p, draw, "evade-posture", "task.submit")),
+      actionPanel("wipe", cmdForm("wipe", { rpc: "engagement.wipe", after: draw })),
+      actionPanel("vanish", form(p, draw, "vanish", "engagement.wipe")),
+      actionPanel("compare two hosts", cmdForm("compare", { rpc: "fleet.compare" })),
+      actionPanel("fleet health", cmdForm("health", { rpc: "health.fleet" })))));
+
+VIEWS.armory = (view) => areaPage(view, "Armory",
+  "The extension store, the aliases that save typing, and the stager that makes a new build.",
+  (p, draw) => el("div", {},
+    el("div", { class: "grid2" },
+      actionPanel("list", cmdForm("armory", { rpc: "armory.list", after: draw })),
+      actionPanel("search", cmdForm("armory", { rpc: "armory.search" })),
+      actionPanel("what a host needs", form(p, draw, "armory", "armory.needs")),
+      actionPanel("install", cmdForm("armory", { rpc: "armory.install", after: draw })),
+      actionPanel("run", form(p, draw, "armory", "armory.run")),
+      actionPanel("alias", cmdForm("alias", { rpc: "alias.list", after: draw })),
+      actionPanel("stager", cmdForm("stager", { rpc: "stager.generate", after: draw })),
+      actionPanel("update", form(p, draw, "update", "stager.generate")))));
+
+VIEWS.hunt = (view) => areaPage(view, "Hunt & baselines",
+  "The indicators the team is looking for, the sweep that looks for them, and the baseline of "
+  + "the paths nothing should have changed.",
+  (p, draw) => el("div", {},
+    el("div", { class: "grid2", style: "margin-bottom:12px" },
+      rowsPanel("the hunt", (p.hunt && p.hunt.rows) || [], ["id", "kind", "value", "label", "source"]),
+      rowsPanel("baseline", (p.baseline && p.baseline.rows) || [], ["id", "host", "path", "state"]),
+      rowsPanel("tripwires", (p.trips && p.trips.rows) || [], ["id", "host", "label", "state"])),
+    el("div", { class: "grid2" },
+      actionPanel("add an indicator", cmdForm("hunt.add", { rpc: "hunt.add", after: draw })),
+      actionPanel("list", cmdForm("hunt.list", { rpc: "hunt.list" })),
+      actionPanel("sweep", form(p, draw, "hunt.sweep", "hunt.sweep")),
+      actionPanel("baseline · add", form(p, draw, "baseline.add", "baseline.add")),
+      actionPanel("baseline · check", form(p, draw, "baseline.check", "baseline.check")),
+      actionPanel("attack coverage", cmdForm("attack", { rpc: "attack.coverage" })),
+      actionPanel("search the records", cmdForm("search", { rpc: "search.query" })),
+      actionPanel("what next", cmdForm("suggest", { rpc: "attack.coverage" })))));
+
+VIEWS.canary = (view) => areaPage(view, "Tripwires",
+  "A small file with a secret in it, planted where nothing of the engagement belongs: a file "
+  + "that was read says so.",
+  (p, draw) => el("div", {},
+    rowsPanel("tripwires", (p.trips && p.trips.rows) || [], ["id", "host", "label", "state", "last_look", "kind"]),
+    el("div", { class: "grid2", style: "margin-top:12px" },
+      actionPanel("plant", form(p, draw, "canary.plant", "canary.plant")),
+      actionPanel("list", cmdForm("canary.list", { rpc: "canary.list" })),
+      actionPanel("look at one", cmdForm("canary.show", { rpc: "canary.get" })),
+      actionPanel("check", cmdForm("canary.check", { rpc: "canary.check" })),
+      actionPanel("remove", cmdForm("canary.remove", { rpc: "canary.remove", after: draw })))));
+
+VIEWS.server = (view) => areaPage(view, "Server",
+  "The server's own state: the queue and its breakers, the operators and their claims, the "
+  + "transports, and the fleet's health.",
+  (p, draw) => {
+    const q = (p.queue && p.queue.data) || {};
+    return el("div", {},
+      el("div", { class: "cards" }, ["pending", "running", "done", "failed", "dead", "breakers_open"]
+        .map((k) => el("div", { class: "card" + (k === "breakers_open" && q[k] ? " bad" : "") },
+          el("div", { class: "n" }, String(q[k] ?? 0)),
+          el("div", { class: "k" }, k.replace("_", " "))))),
+      el("div", { class: "grid2" },
+        actionPanel("stats", cmdForm("stats", { rpc: "server.stats" })),
+        actionPanel("holds", cmdForm("queue.holds", { rpc: "queue.holds" })),
+        actionPanel("quiet", cmdForm("quiet", { rpc: "server.quiet", after: draw })),
+        actionPanel("freeze", cmdForm("freeze", { rpc: "engagement.freeze", after: draw })),
+        actionPanel("operators", cmdForm("operators", { rpc: "operators.list" })),
+        actionPanel("transports", cmdForm("transport", { rpc: "transport.list" })),
+        actionPanel("who am I", cmdForm("whoami", { rpc: "whoami" })),
+        actionPanel("health", cmdForm("health", { rpc: "health.fleet" }))));
+  });
 
 // ---------------------------------------------------------------------------
 // Team server
@@ -687,49 +1132,11 @@ async function requireTeam(view) {
   return true;
 }
 
-VIEWS.agents = async (view) => {
-  if (!(await requireTeam(view))) {
-    view.replaceChildren(el("h2", {}, "Agents"),
-      el("div", { class: "note" }, "No team server is connected. The agents table is read from a live server; ",
-        el("a", { href: "#", onclick: (e) => { e.preventDefault(); go("team"); } }, "connect one"), " or start the mock with `make dev-mock`."));
-    return;
-  }
-  const r = await api("/api/agents");
-  const rows = (r.data && (r.data.agents || r.data)) || [];
-  view.replaceChildren(
-    el("h2", {}, "Agents"),
-    el("p", { class: "sub" }, "Live inventory, read with agents.list through the operator protocol. Click a row to focus it in the console."),
-    cards([["agents", rows.length], ["online", rows.filter((a) => (a.state || "").toLowerCase() !== "dead").length, "ok"]]),
-    table(["id", "host", "user", "os", "arch", "transport", "state", "last seen"], rows, (a, h) => {
-      const v = a[h] ?? a[h.replace(" ", "_")] ?? "";
-      if (h === "state") return pill(v || "?", (v || "").toLowerCase() === "alive" ? "ok" : "out");
-      if (h === "id") return el("code", {}, esc(v).slice(0, 16));
-      return esc(v);
-    }));
-};
-
-VIEWS.tasks = async (view) => {
-  if (!(await requireTeam(view))) {
-    view.replaceChildren(el("h2", {}, "Tasks"), el("div", { class: "note" }, "No team server is connected."));
-    return;
-  }
-  const r = await api("/api/rpc", { body: { cmd: "task.list", args: {} } });
-  const rows = (r.data && (r.data.tasks || r.data)) || [];
-  view.replaceChildren(
-    el("h2", {}, "Tasks"),
-    el("p", { class: "sub" }, "Queued, running and finished tasks. Reading is task.list; the Commands page sends them."),
-    table(["id", "agent", "kind", "state", "created"], rows, (t, h) => {
-      if (h === "state") return pill(t[h] || "?", (t[h] || "").toLowerCase() === "done" ? "ok" : "out");
-      if (h === "id") return el("code", {}, esc(t[h]).slice(0, 12));
-      return esc(t[h] ?? "");
-    }));
-};
-
 // ---------------------------------------------------------------------------
 // The pack
 // ---------------------------------------------------------------------------
 let PACK = null;
-VIEWS.pack = async (view) => {
+VIEWS.detect = async (view) => {
   if (!PACK) PACK = await api("/api/pack");
   const kind = el("select", {}, [el("option", { value: "sigma" }, "sigma"),
                                  el("option", { value: "yara" }, "yara")]);
