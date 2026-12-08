@@ -1,0 +1,66 @@
+name: umbra_android_ecs
+# Field mapping for the Android install rule.
+#
+# Why this file exists
+# --------------------
+# defense/MAPPING.md lists `android` under "products with no pipeline at all":
+# the install rule names PackageName, ComponentName and Permissions, and no
+# shipped pipeline translates any of them.  Android telemetry does not arrive
+# the way Windows telemetry does -- there is no auditd and no Sysmon, only what
+# an EMM/MDM exports, and each vendor calls its fields something else.
+#
+# So this pipeline targets the *common denominator* of EMM exports rather than
+# a vendor: the fields Elastic's Android integrations and the Google
+# Workspace / Intune connectors all populate.  Where they disagree the rule is
+# the loser, not the mapping: a field this file renames to something a
+# particular EMM does not emit returns nothing, which is the failure mode
+# MAPPING.md calls "quiet".
+#
+# What it cannot do
+# -----------------
+# There is no field for `Permissions` in any ECS-adjacent Android schema: a
+# package's requested permissions are a property of the APK, not of an event,
+# and an EMM either flattens them into a string or does not export them.  The
+# mapping below points at the flattened form and MAPPING.md says so; a
+# deployment whose EMM does not export it at all has to ask the EMM, which is
+# not something a pipeline can fix.
+
+priority: 30          # ours, above any vendor pipeline
+
+transformations:
+  - id: android_package
+    type: field_name_mapping
+    mapping:
+      PackageName: android.package.name
+    rule_conditions:
+      - type: logsource
+        product: android
+
+  - id: android_component
+    type: field_name_mapping
+    mapping:
+      ComponentName: process.name
+    rule_conditions:
+      - type: logsource
+        product: android
+
+  # The permission list is a flattened string in the EMM exports that have it
+  # at all; ECS has no array field for it, so it keeps a vendor prefix rather
+  # than pretending to be something else.
+  - id: android_permissions
+    type: field_name_mapping
+    mapping:
+      Permissions: android.permissions
+    rule_conditions:
+      - type: logsource
+        product: android
+
+  # Scope the rule to an Android install event, so that it cannot match a
+  # desktop index that happens to have a package-like field.
+  - id: scope_android_install
+    type: add_condition
+    conditions:
+      event.dataset: android.package_install
+    rule_conditions:
+      - type: logsource
+        product: android

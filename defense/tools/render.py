@@ -72,6 +72,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 SIGMA_DIR = os.path.join(ROOT, "defense", "sigma")
 OUT_DIR = os.path.join(ROOT, "defense", "rendered")
 INDEX = os.path.join(ROOT, "defense", "RENDERING.md")
+PIPELINE_DIR = os.path.join(ROOT, "defense", "pipelines")
+
+# Our own field mappings, for the products pySigma does not cover.  Order is
+# priority: ours run after the vendor pipelines (they are priority 30, the
+# vendor ones 20), and a rule whose logsource none of them claims is rendered
+# with the rule's own field names and says so in its header.
+LOCAL_PIPELINES = ("umbra_linux_ecs", "umbra_android_ecs")
 
 # target -> (extension, comment leader, correlation method, one-line note)
 TARGETS = {
@@ -123,39 +130,84 @@ def load():
     return singles_paths, corr_paths, docs, paths, singles, single_names
 
 
-def backend_for(target):
+def our_pipeline(rule):
+    """The first of our pipelines that claims the rule's logsource, or None."""
+    from sigma.processing.pipeline import ProcessingPipeline
+
+    for name in LOCAL_PIPELINES:
+        path = os.path.join(PIPELINE_DIR, name + ".yml")
+        if not os.path.isfile(path):
+            continue
+        pipeline = ProcessingPipeline.from_yaml(open(path, encoding="utf-8").read())
+        if any(rule.logsource in item.logsource
+               for item in _logsource_conditions(pipeline)):
+            return name, pipeline
+    return None, None
+
+
+def _logsource_conditions(pipeline):
+    from sigma.processing.conditions import LogsourceCondition
+
+    out = []
+    for item in pipeline.items:
+        conditions = item.rule_conditions
+        if isinstance(conditions, dict):
+            conditions = list(conditions.values())
+        for condition in conditions or []:
+            if isinstance(condition, LogsourceCondition):
+                out.append(condition)
+    return out
+
+
+def backend_for(target, pipeline=None):
     from sigma.backends.splunk import SplunkBackend
     from sigma.backends.elasticsearch import (
         LuceneBackend, EqlBackend, ESQLBackend)
     from sigma.processing.pipeline import ProcessingPipeline
 
-    empty = ProcessingPipeline([])
+    # A mapping pipeline renames the rule's fields to the deployment's.  Only
+    # the Elastic targets get ours: the pipeline's targets are ECS names, and
+    # Splunk's own CIM pipeline names them differently.
+    applied = pipeline if target != "splunk" else ProcessingPipeline([])
+    applied = applied or ProcessingPipeline([])
     return {
-        "splunk": lambda: SplunkBackend(empty),
-        "lucene": lambda: LuceneBackend(empty),
-        "eql": lambda: EqlBackend(empty),
-        "esql": lambda: ESQLBackend(empty),
+        "splunk": lambda: SplunkBackend(applied),
+        "lucene": lambda: LuceneBackend(applied),
+        "eql": lambda: EqlBackend(applied),
+        "esql": lambda: ESQLBackend(applied),
     }[target]()
 
 
-def convert_all(target, collection, method=None):
+def convert_all(target, collection, method=None, pipeline=None):
     """Convert a whole collection and return {rule name: [query, ...]}.
 
     A new backend per call, because `convert` initialises the pipeline the
     single-rule entry points expect to exist.
     """
-    backend = backend_for(target)
+    backend = backend_for(target, pipeline)
     backend.convert(collection, correlation_method=method)
     return {rule.name: [str(q) for q in (rule.get_conversion_result() or [])]
             for rule in collection.rules}
 
 
 def render_singles(target, docs, single_names):
-    """{name: [queries]} for every single-event rule, rendered standalone."""
-    from sigma.collection import SigmaCollection
+    """{name: [queries]} for every single-event rule, rendered standalone.
 
-    collection = SigmaCollection.from_dicts([docs[n] for n in single_names])
-    return convert_all(target, collection)
+    Each rule is converted with the field mapping that claims its logsource,
+    if any, so that a Linux rule comes out with `file.path` and a Windows one
+    with `TargetImage` -- what each deployment actually has.
+    """
+    from sigma.collection import SigmaCollection
+    from sigma.rule import SigmaRule
+
+    out = {}
+    for name in single_names:
+        rule = SigmaRule.from_dict(docs[name])
+        _pipeline_name, pipeline = our_pipeline(rule)
+        collection = SigmaCollection.from_dicts([docs[name]])
+        converted = convert_all(target, collection, pipeline=pipeline)
+        out.update(converted)
+    return out
 
 
 def render_correlation(target, docs, correlation_doc):
@@ -179,7 +231,8 @@ def render_correlation(target, docs, correlation_doc):
     return out[correlation_doc["name"]]
 
 
-def header(rule_name, target, source, correlated, members, group_by, timespan):
+def header(rule_name, target, source, correlated, members, group_by, timespan,
+           pipeline=None):
     _, comment, method, note = TARGETS[target]
     lines = [
         f"{rule_name} -- {target}",
@@ -193,15 +246,35 @@ def header(rule_name, target, source, correlated, members, group_by, timespan):
             f"timespan:    {timespan}",
             f"method:      {method}",
         ]
+    if pipeline and target != "splunk":
+        field_line = [
+            f"Field mapping applied: defense/pipelines/{pipeline}.yml.  The names",
+            "below are the deployment's (ECS), not the rule's, because no vendor",
+            "pipeline covers this product -- without ours the query would name",
+            "fields no index has and return nothing.",
+        ]
+    elif target == "splunk":
+        field_line = [
+            "No processing pipeline was applied.  The names below are the rule's",
+            "raw fields.  Splunk deployments map them through the CIM pipeline",
+            "(defense/MAPPING.md measures what that does and does not rename).",
+        ]
+    else:
+        field_line = [
+            "No processing pipeline was applied, on purpose: a vendor pipeline",
+            "(ecs_windows, ecs_zeek_beats) renames these fields to the names your",
+            "index has, and which one is right depends on how you collect.  The",
+            "names below are the rule's.  defense/MAPPING.md is the measurement",
+            "of what each shipped pipeline renames.",
+        ]
     lines += [
         "",
         f"GENERATED by defense/tools/render.py from {source}.",
         "Do not edit this file: edit the rule and re-render.",
         "",
-        "No processing pipeline was applied.  The field names below are the ones",
-        "in the rule (Sysmon / Zeek / Android raw fields), not a vendor schema:",
-        "attaching your own pipeline is the deployment step this file leaves open.",
-        "defense/RENDERING.md lists it, and what in here is verified.",
+        *field_line,
+        "",
+        "defense/RENDERING.md lists what in here is verified and what is not.",
         "",
         f"target note: {note}",
     ]
@@ -223,6 +296,8 @@ def output_path(name, target):
 
 def build():
     """Everything to write: {(relative path): content}, plus the gap table."""
+    from sigma.rule import SigmaRule
+
     _, _, docs, paths, _, single_names = load()
     correlated = [n for n in docs if "correlation" in docs[n]]
     files, gaps = {}, []
@@ -236,9 +311,11 @@ def build():
             queries = singles.get(name) or []
             if not queries:
                 raise RuntimeError(f"{name} -> {target}: converted to nothing")
+            applied = our_pipeline(SigmaRule.from_dict(docs[name]))[0]
             files[os.path.relpath(output_path(name, target), ROOT)] = compose(
                 name, target, os.path.relpath(paths[name], ROOT), queries,
-                correlated=False, members=[], group_by=[], timespan="")
+                correlated=False, members=[], group_by=[], timespan="",
+                pipeline=applied)
 
         for name in correlated:
             doc = docs[name]

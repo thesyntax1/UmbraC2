@@ -28,10 +28,13 @@ honest.
 | `ecs_zeek_beats` | Elastic Common Schema, Zeek logs through Filebeat | 2 |
 | `splunk_cim` | Splunk Common Information Model | 3 |
 | `splunk_windows` | Splunk, Windows events from the Splunk Universal Forwarder | 0 |
+| `umbra_android_ecs` | OURS: an EMM's Android export to ECS-adjacent names (pySigma has none) | 1 |
+| `umbra_linux_ecs` | OURS: Linux auditd/Sysmon-for-Linux to ECS (pySigma has none) | 1 |
 
-Android rules are absent on purpose: no pipeline in pySigma maps an
-EMM export, so their fields are *all* deployment work and the count
-would say nothing useful. They are the two `android` rows below.
+The `umbra_*` pipelines are ours, in [`pipelines/`](pipelines/): they
+cover the two products pySigma does not (Linux auditd, an EMM's Android
+export). They are YAML, not code, so a deployment can fork one for its
+own telemetry without touching the tools.
 
 ## Rule by rule
 
@@ -39,9 +42,10 @@ would say nothing useful. They are the two `android` rows below.
 
 `package_install` / `android` -- UmbraC2 Android Implant Installed With Its Permission Set
 
-**No shipped pipeline covers `android`.** Every field below is the deployment's, and the work is not a field rename: it is a pipeline that does not exist yet.
+**`umbra_android_ecs`**
 
-**unmapped:** `ComponentName`, `PackageName`, `Permissions`
+- renamed by the pipeline: `ComponentName` -> `process.name`, `PackageName` -> `android.package.name`, `Permissions` -> `android.permissions`
+- scoped by the pipeline: `event.dataset`
 
 ### `umbra_beacon_http_checkin.yml`
 
@@ -49,7 +53,9 @@ would say nothing useful. They are the two `android` rows below.
 
 **`ecs_zeek_beats`**
 
-- renamed by the pipeline: `entity_body` -> `entity_body`, `event.dataset`, `method` -> `event.dataset`, `http.request.method`, `request_body_len` -> `event.dataset`, `http.request.body.bytes`, `uri` -> `event.dataset`, `url.original`
+- renamed by the pipeline: `method` -> `http.request.method`, `request_body_len` -> `http.request.body.bytes`, `uri` -> `url.original`
+- **unmapped:** `entity_body`
+- scoped by the pipeline: `event.dataset`
 
 ### `umbra_credential_access.yml`
 
@@ -65,7 +71,8 @@ would say nothing useful. They are the two `android` rows below.
 
 **`ecs_zeek_beats`**
 
-- renamed by the pipeline: `qtype_name` -> `dns.question.type`, `event.dataset`, `query` -> `dns.question.name`, `event.dataset`
+- renamed by the pipeline: `qtype_name` -> `dns.question.type`, `query` -> `dns.question.name`
+- scoped by the pipeline: `event.dataset`
 
 ### `umbra_lateral_session.yml`
 
@@ -103,9 +110,10 @@ would say nothing useful. They are the two `android` rows below.
 
 `file_event` / `linux` -- UmbraC2 Linux and macOS Persistence Unit
 
-**No shipped pipeline covers `linux`.** Every field below is the deployment's, and the work is not a field rename: it is a pipeline that does not exist yet.
+**`umbra_linux_ecs`**
 
-**unmapped:** `Image`, `TargetFilename`
+- renamed by the pipeline: `Image` -> `process.executable`, `TargetFilename` -> `file.path`
+- scoped by the pipeline: `event.dataset`
 
 ### `umbra_process_injection.yml`
 
@@ -129,22 +137,12 @@ would say nothing useful. They are the two `android` rows below.
 
 ## Products with no pipeline at all
 
-These are not field-level gaps: pySigma ships no pipeline for
-the product, so *nothing* the rule names is translated. A
-deployment on one of these either writes a pipeline or writes
-the query by hand from the `rendered/` version.
-
-- `android`
-- `linux`
+None.
 
 ## The unmapped fields, with what to do about each
 
 | field | what a deployment does about it |
 |---|---|
-| `ComponentName` | same as PackageName: an EMM field, not an OS field |
-| `Image` | contribute a mapping to the pipeline (or rename in your index); no shipped pipeline knows this field |
-| `PackageName` | comes from the EMM/MDM export; add a pipeline rule for your EMM's schema |
-| `Permissions` | same as PackageName |
-| `TargetFilename` | contribute a mapping to the pipeline (or rename in your index); no shipped pipeline knows this field |
+| `entity_body` | Zeek does not export request bodies by default; enable `HTTP::BODY` in local.zeek and map it to http.request.body.bytes |
 
-5 field(s) need work before every rule in this pack can fire on a stock deployment.
+1 field(s) need work before every rule in this pack can fire on a stock deployment.

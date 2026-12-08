@@ -111,7 +111,13 @@ lives in `defense/` and is not built into any artefact.
   rather than guessed from a diff. Today that is five fields and two products
   (`linux`, `android`) with no pipeline at all — the two findings the document
   exists to make;
-- `tests/test_defense_pack.py` (68 tests) and `tests/test_scan_memory.py` (10
+- `defense/pipelines/`: our own field mappings (`umbra_linux_ecs`,
+  `umbra_android_ecs`) for the two products pySigma ships no pipeline for, in
+  Sigma's YAML pipeline format so a deployment can fork one. They close the
+  "no pipeline at all" gap MAPPING.md had opened, and `render.py` now applies
+  them, so the Linux and Android queries come out with `file.path` and
+  `android.package.name` instead of field names no index has;
+- `tests/test_defense_pack.py` (74 tests) and `tests/test_scan_memory.py` (10
   tests), which run the same checks inside `make test-py`, so a drifted rule
   fails the suite and not only the extra job. The memory tests build real
   minidumps (`tests/minidump_builder.py`) and check that fixture against the

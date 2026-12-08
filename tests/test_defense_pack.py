@@ -425,9 +425,126 @@ def test_every_unmapped_field_has_advice():
         assert len(advice.strip()) > 15, f"{field}: advice is too short to act on"
 
 
-def test_the_mapping_names_the_gap_not_only_the_fields():
-    """`linux` and `android` have no pipeline at all; saying so is the finding."""
+def test_the_mapping_says_which_products_still_have_no_pipeline():
+    """The section that mattered most when it listed `linux` and `android`.
+
+    It is empty now because defense/pipelines/ covers both.  The test asserts
+    the section exists and that every product named in it is one no pipeline
+    -- shipped or ours -- claims: if that list ever grows, something stopped
+    being mapped, and if the section is deleted the finding disappears with
+    it.
+    """
     text = open(os.path.join(PACK, "MAPPING.md"), encoding="utf-8").read()
     assert "## Products with no pipeline at all" in text
-    for product in ("linux", "android"):
-        assert f"- `{product}`" in text, f"{product} is missing from the no-pipeline list"
+    section = text.split("## Products with no pipeline at all")[1].split("##")[0]
+    claimed = set()
+    for name in ("umbra_linux_ecs", "umbra_android_ecs"):
+        path = os.path.join(PACK, "pipelines", name + ".yml")
+        with open(path, encoding="utf-8") as handle:
+            body = handle.read()
+        for product in ("linux", "android"):
+            if f"product: {product}" in body:
+                claimed.add(product)
+    for line in section.splitlines():
+        if line.startswith("- `"):
+            listed = line.strip("- ` ")
+            assert listed not in claimed, (
+                f"{listed} is listed as having no pipeline, but "
+                f"defense/pipelines/ has one")
+
+
+# ---------------------------------------------------------------------------
+# Our own pipelines: the products pySigma does not map
+# ---------------------------------------------------------------------------
+
+def _load_pipeline(name):
+    import yaml
+    from sigma.processing.pipeline import ProcessingPipeline
+    path = os.path.join(PACK, "pipelines", name + ".yml")
+    with open(path, encoding="utf-8") as handle:
+        return ProcessingPipeline.from_yaml(handle.read())
+
+
+def _rename(pipeline, rule_dict, field):
+    """What one field becomes under a pipeline, by probe -- the mapping.py method."""
+    from sigma.rule import SigmaRule, SigmaDetection, SigmaDetectionItem, SigmaDetections
+    from sigma.modifiers import SigmaString
+
+    detection = SigmaDetection([SigmaDetectionItem(
+        field=field, modifiers=[], value=[SigmaString("probe")])])
+    rule = SigmaRule(
+        title="probe", logsource=SigmaRule.from_dict(rule_dict).logsource,
+        detection=SigmaDetections({"selection": detection}, condition=["selection"]))
+    pipeline.apply(rule)
+    return {getattr(item, "field", None)
+            for item in rule.detection.detections["selection"].detection_items}
+
+
+def test_local_pipelines_are_valid_yaml_pysigma_accepts():
+    """A pipeline that will not load is a file that looks like a fix."""
+    for name in ("umbra_linux_ecs", "umbra_android_ecs"):
+        pipeline = _load_pipeline(name)
+        assert pipeline.name == name
+        assert pipeline.items, f"{name} has no transformations"
+
+
+def test_linux_pipeline_maps_the_fields_the_linux_rule_names():
+    import yaml
+    path = os.path.join(PACK, "sigma", "umbra_persistence_systemd_cron.yml")
+    with open(path, encoding="utf-8") as handle:
+        rule = yaml.safe_load(handle)
+    pipeline = _load_pipeline("umbra_linux_ecs")
+    assert _rename(pipeline, rule, "TargetFilename") == {"file.path"}
+    assert _rename(pipeline, rule, "Image") == {"process.executable"}
+
+
+def test_android_pipeline_maps_the_fields_the_install_rule_names():
+    import yaml
+    path = os.path.join(PACK, "sigma", "umbra_android_install.yml")
+    with open(path, encoding="utf-8") as handle:
+        rule = yaml.safe_load(handle)
+    pipeline = _load_pipeline("umbra_android_ecs")
+    assert _rename(pipeline, rule, "PackageName") == {"android.package.name"}
+    assert _rename(pipeline, rule, "ComponentName") == {"process.name"}
+
+
+def test_local_pipelines_do_not_claim_a_logsource_they_are_not_for():
+    """A pipeline that claims everything renames Windows fields on Linux.
+
+    Applying a pipeline to a rule it does not claim is a no-op, so this can
+    only be caught by asking the conditions directly.
+    """
+    from sigma.processing.conditions import LogsourceCondition
+    from sigma.rule import SigmaLogSource
+
+    def claims(pipeline):
+        out = set()
+        for item in pipeline.items:
+            conditions = item.rule_conditions
+            if isinstance(conditions, dict):
+                conditions = list(conditions.values())
+            for condition in conditions or []:
+                if isinstance(condition, LogsourceCondition):
+                    out.add(condition.logsource)
+        return out
+
+    linux = claims(_load_pipeline("umbra_linux_ecs"))
+    android = claims(_load_pipeline("umbra_android_ecs"))
+    assert all(ls.product in (None, "linux") for ls in linux), \
+        f"the linux pipeline names another product: {linux}"
+    assert all(ls.product in (None, "android") for ls in android), \
+        f"the android pipeline names another product: {android}"
+    assert not any(SigmaLogSource(category="process_access", product="windows") in ls
+                   for ls in linux | android)
+
+
+def test_every_rule_has_a_field_mapping_or_says_why_not():
+    """MAPPING.md's claim, asserted: no rule is left 'unmeasured'."""
+    text = open(os.path.join(PACK, "MAPPING.md"), encoding="utf-8").read()
+    for rule in sigma_files():
+        doc_name = os.path.basename(rule)
+        # correlation rules carry no fields of their own and are not measured
+        with open(rule, encoding="utf-8") as handle:
+            if "correlation" in handle.read():
+                continue
+        assert f"### `{doc_name}`" in text, f"{doc_name} is missing from MAPPING.md"

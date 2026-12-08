@@ -35,6 +35,7 @@ defense/
 ├── COVERAGE.md               every task kind in the protocol, against this pack
 ├── RENDERING.md              every rule, translated per target, and what is left open
 ├── MAPPING.md                which fields your deployment already has, and which not
+├── pipelines/                our field mappings for the products pySigma does not cover
 ├── rendered/                 the queries themselves: .spl .lucene .eql .esql
 └── tools/
     ├── verify_pack.py        compiles the rules, checks the positives/negatives
@@ -76,9 +77,16 @@ have those names. [`MAPPING.md`](MAPPING.md) is the answer to "what is left
 for me": every rule put through the pySigma pipelines that claim its
 logsource, with each field measured -- renamed (`SourceImage` ->
 `process.executable`), left alone, or belonging to a product no pipeline
-covers at all (`linux`, `android`). Five fields and two products are the
-deployment's work today, and the document is generated, so that list cannot
-become a lie about what was true six months ago.
+covers at all (`linux`, `android`). When it was first written that was five fields and two products -- `linux`
+and `android`, which no shipped pipeline covers at all. It is now one field:
+[`pipelines/`](pipelines/) holds our own mappings for both, in the same YAML
+format SigmaHQ ships, so a deployment can fork one for its own telemetry
+without touching a line of Python. The remaining field, Zeek's
+`entity_body`, is not a mapping problem at all -- it is a parser setting
+(`HTTP::BODY`), and no pipeline can turn on a log the sensor does not write.
+
+The document is generated, so that list cannot become a lie about what was
+true six months ago.
 
 ## Reading a capture
 

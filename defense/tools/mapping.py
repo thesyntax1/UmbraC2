@@ -45,6 +45,17 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 SIGMA_DIR = os.path.join(ROOT, "defense", "sigma")
 OUT = os.path.join(ROOT, "defense", "MAPPING.md")
 
+PIPELINE_DIR = os.path.join(ROOT, "defense", "pipelines")
+
+# Our own pipelines: the products pySigma does not cover (Linux auditd, an
+# EMM's Android export).  They are YAML files under defense/pipelines/ so that
+# an analyst can write one for their own telemetry without touching Python --
+# the same file format SigmaHQ ships.
+LOCAL_PIPELINES = {
+    "umbra_linux_ecs": "OURS: Linux auditd/Sysmon-for-Linux to ECS (pySigma has none)",
+    "umbra_android_ecs": "OURS: an EMM's Android export to ECS-adjacent names (pySigma has none)",
+}
+
 # Which pipelines are worth reporting, and what they are for.  The names are
 # pySigma's; the sentence is what a deployment lead needs to decide between
 # them.
@@ -123,16 +134,33 @@ def pipeline_logsources(pipeline):
     return out
 
 
-def relevant_pipelines(logsource, rule):
-    """The pipelines whose conditions cover a rule's logsource."""
+def load_pipelines():
+    """{name: (factory, description)} -- pySigma's, plus ours from YAML."""
     from sigma.plugins import InstalledSigmaPlugins
+    from sigma.processing.pipeline import ProcessingPipeline
 
-    available = InstalledSigmaPlugins.autodiscover().pipelines
     out = {}
     for name, why in PIPELINES.items():
-        if name not in available:
+        installed = InstalledSigmaPlugins.autodiscover().pipelines.get(name)
+        if installed is not None:
+            out[name] = (installed, why)
+    for name, why in LOCAL_PIPELINES.items():
+        path = os.path.join(PIPELINE_DIR, name + ".yml")
+        if not os.path.isfile(path):
             continue
-        pipeline = available[name]()
+        # A factory, not a shared instance: applying a pipeline mutates its
+        # state, and a second rule measured through the same object would be
+        # measured through the first rule's leftovers.
+        out[name] = (lambda p=path: ProcessingPipeline.from_yaml(
+            open(p, encoding="utf-8").read()), why)
+    return out
+
+
+def relevant_pipelines(logsource, rule):
+    """The pipelines whose conditions cover a rule's logsource."""
+    out = {}
+    for name, (factory, why) in load_pipelines().items():
+        pipeline = factory()
         claims = pipeline_logsources(pipeline)
         # `logsource in condition` is the same containment operator pySigma
         # uses to decide whether a transformation applies.
@@ -159,7 +187,13 @@ def probe(target_field, rule, pipeline):
                                   condition=["selection"]))
     pipeline.apply(probe_rule)
     out = set()
-    for det in probe_rule.detection.detections.values():
+    # Only the probe's own detection counts.  An `add_condition` scopes the
+    # rule by adding a *new* detection (event.dataset: ...); folding that into
+    # the answer would report every field as becoming event.dataset, which is
+    # how this file was wrong for one commit.
+    for name, det in probe_rule.detection.detections.items():
+        if name != "selection":
+            continue
         stack = list(det.detection_items)
         while stack:
             item = stack.pop()
@@ -240,18 +274,21 @@ def render(results):
         "| pipeline | what it is for | rules it applied to |",
         "|---|---|---|",
     ]
-    counts = {name: 0 for name in PIPELINES}
+    counts = {name: 0 for name in list(PIPELINES) + list(LOCAL_PIPELINES)}
     for _name, _rule, per in results:
         for pipeline in per:
             counts[pipeline] += 1
-    for name, why in sorted(PIPELINES.items()):
+    for name, why in sorted({**PIPELINES, **LOCAL_PIPELINES}.items()):
+        if name not in counts:
+            continue
         lines.append(f"| `{name}` | {why} | {counts[name]} |")
 
     lines += [
         "",
-        "Android rules are absent on purpose: no pipeline in pySigma maps an",
-        "EMM export, so their fields are *all* deployment work and the count",
-        "would say nothing useful. They are the two `android` rows below.",
+        "The `umbra_*` pipelines are ours, in [`pipelines/`](pipelines/): they",
+        "cover the two products pySigma does not (Linux auditd, an EMM's Android",
+        "export). They are YAML, not code, so a deployment can fork one for its",
+        "own telemetry without touching the tools.",
         "",
         "## Rule by rule",
         "",

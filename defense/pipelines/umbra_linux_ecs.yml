@@ -1,0 +1,115 @@
+name: umbra_linux_ecs
+# Field mapping for the rules whose logsource is Linux.
+#
+# Why this file exists
+# --------------------
+# pySigma ships pipelines for Windows (ecs_windows), Zeek (ecs_zeek_beats) and
+# the macOS Endpoint Security Framework -- but not for Linux auditd, and not
+# for file_event on macOS either.  defense/MAPPING.md measures that gap: the
+# linux rule's `Image` and `TargetFilename` are renamed by nothing, so its
+# rendered query names fields no Linux deployment has.
+#
+# This pipeline is the missing piece, written against ECS -- the same target
+# the Windows pipeline produces -- so that an Elastic deployment can index
+# auditd with auditbeat's ECS field set (or Sysmon-for-Linux, which auditbeat
+# and Elastic's own integration both emit) and have the rule work.
+#
+# What it deliberately does not do
+# --------------------------------
+# It does not invent fields.  Every target below is a field ECS defines and
+# auditbeat populates; where auditd has no ECS equivalent (the audit record
+# type, the syscall number) the field is left alone rather than mapped to
+# something plausible.  A wrong mapping is worse than no mapping: no mapping
+# fails loudly the first time you run the query against real data, and a wrong
+# one returns nothing and looks like a clean host.
+#
+# It does not attach itself to anything.  render.py applies it for the rules
+# whose logsource it matches, the same way it applies ecs_windows.
+
+priority: 30          # higher than the vendor pipelines: this one is ours
+
+transformations:
+  # ---- file events: auditd PATH records, auditbeat's file.* set ----------
+  - id: file_paths
+    type: field_name_mapping
+    mapping:
+      TargetFilename: file.path
+    rule_conditions:
+      - type: logsource
+        product: linux
+
+  # The process that performed the write.  auditd records this in SYSCALL
+  # (`exe=`); auditbeat emits it as process.executable, which is also what
+  # ECS's Windows pipeline calls the same concept.
+  - id: process_image
+    type: field_name_mapping
+    mapping:
+      Image: process.executable
+    rule_conditions:
+      - type: logsource
+        product: linux
+
+  - id: user_name
+    type: field_name_mapping
+    mapping:
+      User: user.name
+    rule_conditions:
+      - type: logsource
+        product: linux
+
+  - id: process_command
+    type: field_name_mapping
+    mapping:
+      CommandLine: process.command_line
+      ParentImage: process.parent.executable
+    rule_conditions:
+      - type: logsource
+        product: linux
+
+  # ---- process events: auditd execve, auditbeat's process.* --------------
+  - id: process_events
+    type: field_name_mapping
+    mapping:
+      Image: process.executable
+      CommandLine: process.command_line
+      ParentImage: process.parent.executable
+      User: user.name
+    rule_conditions:
+      - type: logsource
+        product: linux
+
+  # ---- network events ---------------------------------------------------
+  # auditd's SOCKADDR records and auditbeat's network.* set.
+  - id: network_events
+    type: field_name_mapping
+    mapping:
+      DestinationIp: destination.ip
+      DestinationPort: destination.port
+      SourceIp: source.ip
+      User: user.name
+      Image: process.executable
+    rule_conditions:
+      - type: logsource
+        product: linux
+
+  # ---- scope every Linux match to the audit data set --------------------
+  # Without this a rule matches any index that happens to have a file.path --
+  # including the filebeat index of the web server logs.  This is the same
+  # thing the vendor pipelines do with event.dataset.
+  - id: scope_file_events
+    type: add_condition
+    conditions:
+      event.dataset: auditd.file
+    rule_conditions:
+      - type: logsource
+        product: linux
+        category: file_event
+
+  - id: scope_process_events
+    type: add_condition
+    conditions:
+      event.dataset: auditd.process
+    rule_conditions:
+      - type: logsource
+        product: linux
+        category: process_creation
