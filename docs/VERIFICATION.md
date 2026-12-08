@@ -177,7 +177,7 @@ A package is not a command: its evidence is its own test tree. A package with no
 
 | Package | Go files | Test files | Test functions |
 |---|---|---|---|
-| `server/cmd/umbra-server` | 1 | 2 | 20 |
+| `server/cmd/umbra-server` | 1 | 2 | 23 |
 | `server/internal/alias` | 1 | 1 | 16 |
 | `server/internal/approval` | 1 | 2 | 9 |
 | `server/internal/armory` | 3 | 2 | 38 |
@@ -190,7 +190,7 @@ A package is not a command: its evidence is its own test tree. A package with no
 | `server/internal/coff` | 1 | 1 | 24 |
 | `server/internal/config` | 1 | 2 | 15 |
 | `server/internal/crypt` | 1 | 1 | 7 |
-| `server/internal/dash` | 2 | 3 | 24 |
+| `server/internal/dash` | 2 | 3 | 25 |
 | `server/internal/dnstun` | 1 | 1 | 34 |
 | `server/internal/dossier` | 1 | 1 | 19 |
 | `server/internal/health` | 1 | 1 | 8 |
@@ -222,17 +222,17 @@ A package is not a command: its evidence is its own test tree. A package with no
 | `implant/go/internal/upk` | 1 | 1 | 6 |
 | `implant/go/internal/wire` | 1 | 1 | 1 |
 
-44 packages, 730 test functions, 0 without one.
+44 packages, 734 test functions, 0 without one.
 
 ## The components in the other languages
 
 | Component | Path | Test functions | The command |
 |---|---|---|---|
-| The Python suite: the console, the mock and the contract | `tests` | 424 | `.venv/bin/pytest tests/ -q` |
+| The Python suite: the console, the mock and the contract | `tests` | 427 | `.venv/bin/pytest tests/ -q` |
 | The Rust beacon | `implant/rust` | 212 | `cargo test --all-targets` |
 | The Android beacon | `implant/android` | 15 | `gradlew testDebugUnitTest (JVM unit tests) + assembleDebug` |
 | The Go beacon | `implant/go` | 66 | `go test ./... -race` |
-| The Go server | `server` | 664 | `go test ./... -race` |
+| The Go server | `server` | 668 | `go test ./... -race` |
 
 A test *function* is not a test *case*: pytest counts each parametrised case of a function separately, so the number of cases the suite reports is larger than the number of functions here.
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/thesyntax1/UmbraC2/server/internal/config"
 	"github.com/thesyntax1/UmbraC2/server/internal/hub"
+	"github.com/thesyntax1/UmbraC2/server/internal/rbac"
 	"github.com/thesyntax1/UmbraC2/server/internal/store"
 )
 
@@ -188,5 +189,66 @@ func TestAPageWithoutAScriptGetsNoScript(t *testing.T) {
 	policy := buildContentPolicy("<html><body>nothing</body></html>")
 	if !strings.Contains(policy, "script-src 'none'") {
 		t.Fatalf("a page without a script got %q", policy)
+	}
+}
+
+// TestEveryTokenAndItsOwnRole: the middleware, end to end.
+//
+// The role of the token that opened the page is the role its commands run
+// with.  A viewer's token must not be able to borrow an admin's just because
+// the admin signed in first.
+func TestEveryTokenAndItsOwnRole(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	st, err := store.Open("")
+	if err != nil {
+		t.Fatalf("open the store: %v", err)
+	}
+	h := hub.New(config.Default(), st, log)
+	var used string
+	s := New(Config{
+		Token: "admin-token",
+		Role:  rbac.Admin,
+		Tokens: map[string]string{
+			"admin-token":  rbac.Admin,
+			"viewer-token": rbac.Viewer,
+		},
+		Dispatch: func(role, cmd string, args map[string]any) (any, error) {
+			used = role
+			return map[string]any{"ok": true}, nil
+		},
+	}, h, log)
+
+	for _, tc := range []struct {
+		token string
+		want  string
+		code  int
+	}{
+		{"admin-token", rbac.Admin, http.StatusOK},
+		{"viewer-token", rbac.Viewer, http.StatusOK},
+		{"", "", http.StatusUnauthorized},
+		{"not-a-token", "", http.StatusUnauthorized},
+	} {
+		used = ""
+		req := httptest.NewRequest(http.MethodGet, "/api/agents", nil)
+		if tc.token != "" {
+			req.Header.Set("Authorization", "Bearer "+tc.token)
+		}
+		rec := httptest.NewRecorder()
+		s.withAuth(s.mux).ServeHTTP(rec, req)
+		if rec.Code != tc.code {
+			t.Errorf("token %q: %d, want %d", tc.token, rec.Code, tc.code)
+		}
+		if tc.code != http.StatusOK {
+			continue
+		}
+		// and the role it carries reaches the dispatch
+		body := strings.NewReader(`{"cmd":"agents.list","args":{}}`)
+		post := httptest.NewRequest(http.MethodPost, "/api/rpc", body)
+		post.Header.Set("Authorization", "Bearer "+tc.token)
+		postRec := httptest.NewRecorder()
+		s.withAuth(s.mux).ServeHTTP(postRec, post)
+		if used != tc.want {
+			t.Errorf("token %q ran its command as %q, want %q", tc.token, used, tc.want)
+		}
 	}
 }

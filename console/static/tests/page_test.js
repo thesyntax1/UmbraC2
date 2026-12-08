@@ -37,6 +37,8 @@ function walk(node, fn) { if (!node) return; fn(node); (node.children || []).for
 const byId = {};
 const document = {
   createElement: (tag) => new Node_(tag),
+  // the reach is an SVG, and SVG nodes are created by namespace
+  createElementNS: (_ns, tag) => new Node_(tag),
   createTextNode: (t) => { const n = new Node_("#text"); n._text = String(t); return n; },
   querySelector: (sel) => {
     if (!byId[sel]) byId[sel] = new Node_("div");
@@ -65,6 +67,13 @@ async function fetch(url, opts) {
       Session: [{ path: "agents", group: "Session", help: "list", args: [], options: [],
         subcommands: [], runnable: true, reason: "", rpc: ["agents.list"], danger: "", argmap: {}, required: [] }] } };
   else if (url === "/api/agents") data = { ok: true, data: { agents: [{ id: "h1", state: "alive" }] } };
+  else if (url === "/api/panels") data = { connected: true, panels: {
+      agents: { ok: true, rows: [{ id: "h1", host: "lab", state: "alive" }], data: {}, field: "agents" },
+      tasks: { ok: true, rows: [], data: {}, field: "tasks" },
+      queue: { ok: true, rows: [], data: { pending: 1, done: 2 }, field: "" },
+      pivots: { ok: false, error: "refused", rows: [], data: {}, field: "tunnels" },
+      reach: { ok: true, inferred: true, nodes: [{ id: "h1", state: "alive" }],
+               edges: [{ from: "h1", to: "h1" }] } } };
   else if (url === "/api/pack/iocs") data = { indicators: [{ id: 1, kind: "path", confidence: "high",
       value: "v", note: "n", source: "s" }], excluded_on_purpose: [], counts: { total: 1, by_kind: { path: 1 } } };
   else if (url === "/api/pack/coverage") data = { rows: [{ "task kind": "`a`", verdict: "blind", rule: "—",
@@ -106,7 +115,10 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
   const proc = (p) => new Promise((res) => setTimeout(res, p));
   // The page list is the page's own: a view added to PAGES and not walked
   // here would be a view nobody has executed.
-  const declared = [...js.matchAll(/^  \["([a-z]+)", "/gm)].map((m) => m[1]);
+  const pagesBlock = js.match(/const PAGES = \[([\s\S]*?)\n\];/);
+  const declared = pagesBlock
+    ? [...pagesBlock[1].matchAll(/\["([a-z]+)",/g)].map((m) => m[1])
+    : [];
   const pages = declared.length ? declared : ["overview"];
   for (const page of pages) {
     try {

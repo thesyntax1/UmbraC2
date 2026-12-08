@@ -452,7 +452,14 @@ func runWith(fs *flag.FlagSet, out io.Writer) error {
 			logger.Warn("the dashboard is disabled: no operator token is configured")
 		} else {
 			dashSrv := dash.New(dash.Config{
-				Listen:   cfg.Server.DashboardListen,
+				Listen: cfg.Server.DashboardListen,
+				// Every operator's token, with the role it carries.  The
+				// single Token below is what a one-operator deployment
+				// already had; this is what a team needs, because a person
+				// who signs in should be able to sign in with their own
+				// token and get their own role -- and a viewer who signs in
+				// must not run commands as an admin.
+				Tokens:   operatorTokens(cfg),
 				Token:    token,
 				ReadOnly: cfg.Server.DashboardReadOnly,
 				// The dashboard draws the pivots, so it needs the
@@ -616,6 +623,40 @@ func firstOperatorToken(cfg *config.Config) string {
 		return ""
 	}
 	return string(cfg.Keyring.Operators[name])
+}
+
+// operatorTokens maps each operator's token to that operator's role, which
+// is what lets the dashboard accept a token of any operator and run its
+// commands with the role that operator actually has.
+//
+// A token that two operators share is one credential with two roles, and the
+// weaker role wins: the dashboard must not be a way to turn a viewer's token
+// into an admin's by naming the admin first.
+func operatorTokens(cfg *config.Config) map[string]string {
+	out := make(map[string]string, len(cfg.Keyring.Operators))
+	for name, token := range cfg.Keyring.Operators {
+		if len(token) == 0 {
+			continue
+		}
+		role := cfg.Keyring.Roles[name]
+		if !rbac.Valid(role) {
+			role = rbac.Viewer
+		}
+		if existing, seen := out[string(token)]; seen {
+			// The weaker role wins.  AtLeast(existing, role) is true when the
+			// role already recorded is the stronger one, which is exactly
+			// when the one being looked at is the weaker -- so that is when
+			// it replaces it.  The other direction would make the result
+			// depend on the order Go happened to walk the map, and half the
+			// time it would be the admin's role on a viewer's token.
+			if rbac.AtLeast(existing, role) {
+				out[string(token)] = role
+			}
+			continue
+		}
+		out[string(token)] = role
+	}
+	return out
 }
 
 // operatorKeys returns every operator token as a tunnel credential.

@@ -102,6 +102,21 @@
   .grow { flex: 1; min-width: 120px; }
   .kbd { font: 11px var(--mono); border: 1px solid var(--line); border-radius: 3px; padding: 1px 5px; color: var(--dim); }
   .empty { color: var(--faint); padding: 14px 0; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 12px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .panel > h3 { margin: 0; padding: 8px 12px; font-size: 11px; font-weight: 500; letter-spacing: .08em;
+                text-transform: uppercase; color: var(--dim); border-bottom: 1px solid var(--line);
+                display: flex; gap: 8px; align-items: baseline; }
+  .panel > h3 .n { margin-left: auto; font: 11px var(--mono); color: var(--faint); }
+  .panel .body { padding: 8px 12px 10px; max-height: 260px; overflow: auto; }
+  .panel table { font-size: 12px; }
+  .panel td, .panel th { padding: 4px 6px; }
+  .panel .note { margin: 0; font-size: 12px; }
+  #reachbox svg { display: block; width: 100%; height: 200px; }
+  #reachbox .edge { stroke: #2f4a5c; stroke-width: 1.5; }
+  #reachbox .node { fill: #1b2a36; stroke: var(--accent); stroke-width: 1.5; }
+  #reachbox .node.off { stroke: var(--faint); }
+  #reachbox text { fill: var(--ink); font: 10px var(--mono); }
   a { color: var(--accent); }
   dialog { background: var(--panel); color: var(--ink); border: 1px solid var(--line);
            border-radius: 8px; padding: 20px; width: min(440px, 92vw); }
@@ -249,6 +264,7 @@ const levelPill = (lv) => pill(lv || "—", (lv || "").toLowerCase());
 // ---------------------------------------------------------------------------
 const PAGES = [
   ["overview", "Overview"],
+  ["engagement", "Engagement"],
   ["team", "Team server"],
   ["commands", "Commands"],
   ["agents", "Agents"],
@@ -313,6 +329,146 @@ VIEWS.overview = async (view) => {
       if (h === "last line") return el("code", {}, (g.output || "").trim().split("\n").pop() || "");
       return el("code", {}, g.name);
     }));
+};
+
+// ---------------------------------------------------------------------------
+// Engagement: the panels a person opens the page to look at
+// ---------------------------------------------------------------------------
+//
+// The same picture the server's built-in Go dashboard draws, read over the
+// same protocol. Every panel is independent: one refused read shows its own
+// error and leaves the others alone.
+const PANEL_DEFS = [
+  ["agents", "agents", ["id", "host", "os", "state", "transport", "sleep"], []],
+  ["tasks", "tasks", ["id", "agent", "kind", "state", "created"], []],
+  ["events", "events", ["seq", "at", "kind", "agent_id", "task_id"], []],
+  ["persistence", "persistence", ["id", "host", "user", "persistence", "state"], []],
+  ["credentials", "vault", ["agent", "kind", "account", "source", "confidence"], []],
+  ["trips", "tripwires", ["id", "host", "label", "state", "last_look"], []],
+  ["baseline", "baseline", ["id", "host", "path", "state"], []],
+  ["approvals", "approvals", ["request", "kind", "agent", "state"], []],
+  ["silences", "silences", ["id", "agent", "until", "why"], []],
+  ["onboard", "welcome packs", ["id", "name", "stages"], []],
+  ["workflows", "workflows", ["id", "name", "steps", "state"], []],
+  ["alerts", "alert rules", ["id", "kind", "match", "state"], []],
+  ["cases", "cases", ["id", "title", "state", "opened"], []],
+  ["dossiers", "dossiers", ["agent", "host", "tasks", "first_seen"], []],
+  ["notes", "notes", ["id", "agent", "text", "at"], []],
+  ["hooks", "the wires", ["id", "url", "kinds", "state"], []],
+  ["transports", "transport", ["agent", "primary", "fallback", "state"], []],
+  ["pivots", "pivots", ["id", "agent", "via", "kind", "state"], []],
+  ["health", "health", ["agent_id", "grade", "score", "last_seen"], []],
+];
+
+function panel(title, body) {
+  return el("div", { class: "panel" }, el("h3", {}, title), el("div", { class: "body" }, body));
+}
+
+function panelTable(rows, columns) {
+  if (!rows.length) return el("div", { class: "empty" }, "nothing yet");
+  // the columns are declared by the panel, but a row that carries a key the
+  // declaration did not know about is still worth showing, so the first row's
+  // keys are appended once
+  const extra = Object.keys(rows[0]).filter((k) => !columns.includes(k) && typeof rows[0][k] !== "object").slice(0, 3);
+  const cols = [...columns, ...extra];
+  return el("table", {},
+    el("thead", {}, el("tr", {}, cols.map((c) => el("th", {}, c)))),
+    el("tbody", {}, rows.slice(0, 60).map((r) => el("tr", {}, cols.map((c) => {
+      const v = r[c];
+      if (c === "state" || c === "grade") return el("td", {}, pill(v || "?", String(v).toLowerCase() === "alive" || v === "a" ? "ok" : "out"));
+      if (v && typeof v === "object") return el("td", {}, el("code", {}, JSON.stringify(v).slice(0, 40)));
+      return el("td", {}, esc(v ?? "—"));
+    })))));
+}
+
+function reachBox(reach) {
+  if (!reach || !reach.nodes || !reach.nodes.length) {
+    return el("div", { class: "empty" }, "no agents in reach");
+  }
+  const W = 600, H = 200, NS = "http://www.w3.org/2000/svg";
+  const nodes = reach.nodes;
+  const pos = {};
+  nodes.forEach((n, i) => {
+    const a = (i / nodes.length) * Math.PI * 2 - Math.PI / 2;
+    pos[n.id] = { x: W / 2 + Math.cos(a) * (nodes.length === 1 ? 0 : 220),
+                  y: H / 2 + Math.sin(a) * (nodes.length === 1 ? 0 : 70) };
+  });
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  for (const e of reach.edges || []) {
+    const a = pos[e.from], b = pos[e.to];
+    if (!a || !b) continue;
+    const line = document.createElementNS(NS, "line");
+    line.setAttribute("class", "edge");
+    for (const [k, v] of Object.entries({ x1: a.x, y1: a.y, x2: b.x, y2: b.y })) line.setAttribute(k, v);
+    svg.append(line);
+  }
+  for (const n of nodes) {
+    const p = pos[n.id];
+    const c = document.createElementNS(NS, "circle");
+    c.setAttribute("class", "node" + (String(n.state || "").toLowerCase() === "alive" ? "" : " off"));
+    for (const [k, v] of Object.entries({ cx: p.x, cy: p.y, r: 9 })) c.setAttribute(k, v);
+    const label = document.createElementNS(NS, "text");
+    label.setAttribute("x", p.x + 13);
+    label.setAttribute("y", p.y + 4);
+    label.textContent = String(n.id || "?").slice(0, 18);
+    svg.append(c, label);
+  }
+  return el("div", {}, svg,
+    reach.inferred ? el("div", { class: "sub", style: "margin:6px 0 0;font-size:11px" },
+      "edges inferred from each agent's pivots; the server did not send a topology") : null);
+}
+
+VIEWS.engagement = async (view) => {
+  await refreshTeam();
+  if (!conn.state || !conn.state.connected) {
+    view.replaceChildren(el("h2", {}, "Engagement"),
+      el("div", { class: "note" }, "No team server is connected. These panels are the state of a live "
+        + "engagement; ", el("a", { href: "#", onclick: (e) => { e.preventDefault(); go("team"); } }, "connect one"),
+        " or run `make dev-mock` for a server with three fake agents."));
+    return;
+  }
+  view.replaceChildren(el("h2", {}, "Engagement"),
+    el("p", { class: "sub" }, "Read live over the operator protocol, one round of reads, rendered as it "
+      + "arrives. Each panel is independent: a refused read says so and the rest keep working."),
+    el("div", { class: "empty" }, el("span", { class: "spin" }), " reading…"));
+  let data;
+  try { data = await api("/api/panels"); }
+  catch (e) { view.replaceChildren(el("h2", {}, "Engagement"), el("div", { class: "note bad" }, e.message)); return; }
+  const panels = data.panels || {};
+  const grid = el("div", { class: "grid2" });
+
+  // the queue is a set of numbers, not rows: it gets a card row
+  const q = panels.queue && panels.queue.data;
+  if (q && panels.queue.ok) {
+    grid.append(panel("queue", el("div", {},
+      el("div", { class: "row", style: "gap:14px;flex-wrap:wrap" },
+        ["pending", "running", "done", "failed", "dead"].map((k) =>
+          el("div", {}, el("div", { class: "n mono" }, String(q[k] ?? 0)), el("div", { class: "k", style: "font-size:10px;color:var(--dim)" }, k)))),
+      (q.breakers_open ? el("div", { class: "note bad" }, q.breakers_open + " breaker(s) open") : null),
+      (q.dead_letter_count ? el("div", { class: "note" }, q.dead_letter_count + " in the dead letter queue") : null))));
+  }
+
+  // the reach, as a picture
+  grid.append(panel("reach", reachBox(panels.reach)));
+
+  for (const [key, title, cols] of PANEL_DEFS) {
+    const p = panels[key];
+    if (!p) continue;
+    if (!p.ok) {
+      grid.append(panel(title, el("div", { class: "note bad", style: "font-size:11.5px" }, esc(p.error || "refused"))));
+      continue;
+    }
+    const rows = p.rows || [];
+    grid.append(panel(title + " · " + rows.length, panelTable(rows, cols)));
+  }
+  view.replaceChildren(
+    el("h2", {}, "Engagement"),
+    el("p", { class: "sub" }, "Read live over the operator protocol, all at once. Each panel is independent: "
+      + "a refused read says so and the rest keep working."),
+    el("div", { class: "row", style: "margin-bottom:12px" },
+      el("button", { class: "btn", onclick: () => VIEWS.engagement(view) }, "refresh")),
+    grid);
 };
 
 // ---------------------------------------------------------------------------

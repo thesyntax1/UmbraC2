@@ -612,6 +612,72 @@ def test_the_views_in_the_nav_are_the_views_that_exist():
     """A nav entry with no VIEWS function is a button that clears the screen."""
     html = open(os.path.join(ROOT, "console", "static", "index.html"), encoding="utf-8").read()
     import re
-    pages = set(re.findall(r'^  \["([a-z]+)", "', html, re.M))
+    # only the PAGES array: PANEL_DEFS starts the same way and is a list of
+    # panels, not of views.  The first version of this test counted them.
+    block = re.search(r"const PAGES = \[([\s\S]*?)\n\];", html).group(1)
+    pages = set(re.findall(r'\["([a-z]+)",', block))
     views = set(re.findall(r"VIEWS\.([a-z]+) = async", html))
     assert pages == views, f"nav without a view: {pages - views}, view without a nav: {views - pages}"
+
+
+# ---------------------------------------------------------------------------
+# The engagement panels: the state of an engagement, not a command list
+# ---------------------------------------------------------------------------
+
+def test_the_panels_read_the_engagement(console):
+    """The panels the server's Go dashboard draws, over the console's client.
+
+    The assertions are about shape, not about a fresh server's emptiness:
+    every panel must answer `ok`, and the queue must carry its own numbers.
+    A panel that fails is rendered as its own error by the page, but it is a
+    finding here because on a mock server none of these reads should be
+    refused.
+    """
+    address, token = console
+    status, body = _request(address, "/api/panels", token=token)
+    assert status == 200 and body["connected"] is True
+    panels = body["panels"]
+    from umbra_console.panels import PANELS
+    for name, _rpc, _field in PANELS:
+        assert name in panels, f"{name} is declared and was not collected"
+        assert panels[name]["ok"], f"{name}: {panels[name].get('error')}"
+        assert isinstance(panels[name]["rows"], list)
+    assert panels["queue"]["data"]["pending"] is not None
+    assert "reach" in panels
+    assert panels["agents"]["rows"], "the mock server has an agent and the panel is empty"
+
+
+def test_a_panel_that_fails_does_not_blank_the_page():
+    """One refused read is one panel's problem.
+
+    `collect` is given a reader that refuses one command, and every other
+    panel still answers -- which is the property that keeps a page usable
+    when one RPC is not implemented by the server in front of it.
+    """
+    from umbra_console.panels import collect
+
+    def reader(cmd, args):
+        if cmd == "pivot.list":
+            return {"ok": False, "error": "unknown command 'pivot.list'"}
+        return {"ok": True, "data": {"agents": [{"id": "h1"}], "count": 1}, "error": ""}
+
+    panels = collect(reader)
+    assert panels["pivots"]["ok"] is False
+    assert "pivot.list" in panels["pivots"]["error"] + panels["pivots"]["rpc"]
+    assert panels["agents"]["ok"] is True
+    assert panels["agents"]["rows"] == [{"id": "h1"}]
+
+
+def test_the_reach_is_a_picture_or_says_it_was_inferred():
+    """The topology is the server's answer when it has one; otherwise the
+    edges are inferred from the pivots, and the page has to be able to say
+    which of the two it is showing."""
+    from umbra_console.panels import _reach
+    given = {"pivots": {"data": {"topology": {"nodes": [{"id": "a"}], "edges": []}}},
+             "agents": {"rows": []}}
+    assert _reach(given)["inferred"] is False
+    inferred = {"pivots": {"data": {"tunnels": [{"agent": "b", "via": "a"}]}},
+                "agents": {"rows": [{"id": "a", "state": "alive"}, {"id": "b"}]}}
+    picture = _reach(inferred)
+    assert picture["inferred"] is True
+    assert {"from": "a", "to": "b", "kind": "tunnel"} in picture["edges"]

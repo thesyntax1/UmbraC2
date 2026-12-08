@@ -40,16 +40,27 @@ type Config struct {
 	Listen string
 	// Token is the operator token the dashboard accepts.  It is compared
 	// in constant time and it is never written to a log.
+	//
+	// It is the *first* operator's token and it is kept for the single-token
+	// deployments that already exist.  Tokens is the real thing: every
+	// operator token, with the role each one carries, so a team can sign in
+	// to the dashboard with its own token instead of sharing one.  An
+	// operator who typed a valid token of their own and got 401 is what made
+	// this a map.
 	Token string
+	// Tokens maps a token to the role of the operator it belongs to.  A
+	// token in this map is accepted; the role it names is the one the
+	// dashboard's commands run with.  It is compared in constant time
+	// against every entry, and never written to a log.
+	Tokens map[string]string
 	// ReadOnly refuses the endpoints that change something.
 	ReadOnly bool
 	// Topology returns the picture of the reach: the agents, the pivots
 	// between them and the clients of the proxy.  It is nil when the
 	// server has no pivot manager, and the panel stays empty then.
 	Topology func() any
-	// Role is the authorisation level of the dashboard.  The operator
-	// commands the dashboard runs are checked against it, exactly like
-	// the commands of a console.
+	// Role is the authorisation level of the dashboard when Token is used.
+	// Tokens carries its own role per token; Role is the fallback.
 	Role string
 	// Dispatch runs one operator command on behalf of the dashboard.  It
 	// is nil when the server does not expose the operator commands to
@@ -205,13 +216,60 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 		} else if r.URL != nil {
 			got = r.URL.Query().Get("token")
 		}
-		if got == "" || !equalSecret(got, s.cfg.Token) {
+		role, ok := s.roleFor(got)
+		if !ok {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="umbra"`)
-			http.Error(w, "the dashboard needs the operator token", http.StatusUnauthorized)
+			http.Error(w, "the dashboard needs an operator token", http.StatusUnauthorized)
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(withRole(r.Context(), role)))
 	})
+}
+
+// roleFor is the RBAC decision of the dashboard: which role, if any, a
+// presented token carries.
+//
+// Every token is compared, and no early exit is taken, so the time does not
+// say which token was close to the one presented.  Token is checked as well
+// as Tokens so a deployment that sets one and not the other behaves exactly
+// as it did before.
+func (s *Server) roleFor(got string) (string, bool) {
+	if got == "" {
+		return "", false
+	}
+	role, found := "", false
+	if s.cfg.Token != "" && equalSecret(got, s.cfg.Token) {
+		role, found = s.cfg.Role, true
+	}
+	for token, tokenRole := range s.cfg.Tokens {
+		if equalSecret(got, token) {
+			role, found = tokenRole, true
+		}
+	}
+	if !found {
+		return "", false
+	}
+	if role == "" {
+		role = s.cfg.Role
+	}
+	if role == "" {
+		role = "viewer"
+	}
+	return role, true
+}
+
+// roleContext is how the role of the caller reaches the handlers.  A map is
+// not used: the request is the only thing that has one caller.
+type roleContextKey struct{}
+
+func withRole(ctx context.Context, role string) context.Context {
+	return context.WithValue(ctx, roleContextKey{}, role)
+}
+
+// RoleOf is the role the token that made this request carried.
+func RoleOf(ctx context.Context) string {
+	role, _ := ctx.Value(roleContextKey{}).(string)
+	return role
 }
 
 // equalSecret compares two secrets in constant time.
@@ -685,7 +743,13 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 	if body.Args == nil {
 		body.Args = map[string]any{}
 	}
-	role := s.cfg.Role
+	// The role of the token that opened the page, not the role of the
+	// dashboard: two operators with two tokens are two roles, and a viewer
+	// who signs in must not borrow an admin's.
+	role := RoleOf(r.Context())
+	if role == "" {
+		role = s.cfg.Role
+	}
 	if role == "" {
 		role = "viewer"
 	}

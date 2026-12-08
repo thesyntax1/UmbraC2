@@ -57,11 +57,17 @@
   #reach .label { fill: var(--dim); font: 11px ui-monospace, monospace; }
   #reach .name { fill: var(--ink); font: 11px ui-monospace, monospace; }
   #reach .summary { color: var(--dim); padding: 4px 0 0; }
+  .badge {
+    font: 10px/1.4 ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--dim); border: 1px solid var(--line); border-radius: 9px; padding: 1px 7px;
+    cursor: help;
+  }
 </style>
 </head>
 <body>
 <header>
   <h1>UMBRA C2</h1>
+  <span class="badge" title="This is the server's built-in dashboard (server/internal/dash), served by umbra-server on dashboard_listen. It is not the console in console/ — that one has every command and the detection pack, and it runs with `make console`.">dashboard</span>
   <input id="token" type="password" placeholder="operator token" size="26">
   <button id="connect">connect</button>
   <span id="state" class="dim">not connected</span>

@@ -47,6 +47,7 @@ sys.path.insert(0, os.path.join(ROOT, "operator"))
 
 from umbra_console import catalog as catalog_mod          # noqa: E402
 from umbra_console import pack as pack_mod               # noqa: E402
+from umbra_console import panels as panels_mod           # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -229,6 +230,10 @@ def api_get(path: str, query: dict) -> tuple:
         return 200, pack_mod.gates()
     if path == "/api/agents":
         return 200, TEAM.rpc("agents.list", {})
+    if path == "/api/panels":
+        if TEAM.client is None:
+            return 200, {"connected": False, "panels": {}}
+        return 200, {"connected": True, "panels": panels_mod.collect(TEAM.rpc)}
     if path == "/api/search":
         needle = (query.get("q", [""])[0] or "").lower()
         if not needle:

@@ -304,3 +304,65 @@ func TestTheFingerprintsAreNotTheTokens(t *testing.T) {
 }
 
 var _ = time.Now
+
+// TestEveryOperatorTokenOpensTheDashboard: a person signs in with their own
+// token and gets their own role.
+//
+// The dashboard used to accept one token -- the first operator's, in keyring
+// order -- so an operator who typed a valid token of their own was told 401
+// by a server that had just accepted it over the console.  This is the test
+// that says every token works, and that the role travels with it.
+func TestEveryOperatorTokenOpensTheDashboard(t *testing.T) {
+	cfg := &config.Config{Keyring: config.Keyring{
+		Operators: map[string][]byte{
+			"alice": []byte("token-of-alice"),
+			"bob":   []byte("token-of-bob"),
+			"carol": []byte("token-of-carol"),
+		},
+		Roles: map[string]string{
+			"alice": rbac.Admin, "bob": rbac.Operator, "carol": rbac.Viewer,
+		},
+	}}
+	tokens := operatorTokens(cfg)
+	want := map[string]string{
+		"token-of-alice": rbac.Admin,
+		"token-of-bob":   rbac.Operator,
+		"token-of-carol": rbac.Viewer,
+	}
+	if len(tokens) != len(want) {
+		t.Fatalf("the dashboard was given %d tokens, want %d", len(tokens), len(want))
+	}
+	for token, role := range want {
+		if got := tokens[token]; got != role {
+			t.Errorf("%s carries %q, want %q", token, got, role)
+		}
+	}
+}
+
+// TestASharedTokenIsTheWeakerRole: two operators with one token is one
+// credential in two hands, and the dashboard must not be a way to promote
+// the viewer.
+func TestASharedTokenIsTheWeakerRole(t *testing.T) {
+	cfg := &config.Config{Keyring: config.Keyring{
+		Operators: map[string][]byte{
+			"alice": []byte("shared-token"),
+			"bob":   []byte("shared-token"),
+		},
+		Roles: map[string]string{"alice": rbac.Admin, "bob": rbac.Viewer},
+	}}
+	if got := operatorTokens(cfg)["shared-token"]; got != rbac.Viewer {
+		t.Fatalf("a shared token carries %q, want %q", got, rbac.Viewer)
+	}
+}
+
+// TestAnOperatorWithNoTokenIsNotOnTheDashboard: an empty token is not a
+// token, and a map with an empty key would accept an empty password.
+func TestAnOperatorWithNoTokenIsNotOnTheDashboard(t *testing.T) {
+	cfg := &config.Config{Keyring: config.Keyring{
+		Operators: map[string][]byte{"alice": {}, "bob": []byte("t")},
+		Roles:     map[string]string{"alice": rbac.Admin, "bob": rbac.Admin},
+	}}
+	if _, ok := operatorTokens(cfg)[""]; ok {
+		t.Fatal("the dashboard accepts an empty token")
+	}
+}
