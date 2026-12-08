@@ -993,3 +993,90 @@ def test_the_deep_fields_are_accepted_by_the_server(connected, catalog, path, rp
     if not result.ok:
         assert not any(marker in (result.error or "").lower()
                        for marker in SHAPE_ERRORS), result.error
+
+
+# ---------------------------------------------------------------------------
+# The console's own history, and the fan-out
+# ---------------------------------------------------------------------------
+
+def test_a_write_is_remembered_with_its_answer(connected, console):
+    """The history is what the operator reads to answer "did that land".
+
+    A dry run is not remembered -- nothing was sent -- and the row carries
+    the answer, not the intention.
+    """
+    address, token = console
+    status, before = _request(address, "/api/history", token=token)
+    assert status == 200 and "rows" in before
+    # a dry run first: it must not appear
+    status, _ = _request(address, "/api/command", method="POST", token=token, body={
+        "command": "sleep", "rpc": "agents.sleep",
+        "args": {"agent": "host-1", "seconds": "30"}, "dry_run": True})
+    assert status == 200
+    status, after_dry = _request(address, "/api/history", token=token)
+    assert len(after_dry["rows"]) == len(before["rows"]), "a dry run was recorded"
+
+    status, answer = _request(address, "/api/command", method="POST", token=token, body={
+        "command": "sleep", "rpc": "agents.sleep",
+        "args": {"agent": "host-1", "seconds": "30"}})
+    assert status == 200
+    assert "seq" in answer, "the answer does not carry its history row"
+    status, after = _request(address, "/api/history", token=token)
+    assert after["rows"][0]["seq"] == answer["seq"]
+    row = after["rows"][0]
+    assert row["command"] == "sleep" and row["rpc"] == "agents.sleep"
+    assert row["wire"].get("id") == "host-1"
+    assert "ok" in row and "ms" in row
+
+
+def test_the_history_can_be_read_back_one_row(connected, console):
+    address, token = console
+    _request(address, "/api/command", method="POST", token=token, body={
+        "command": "agents", "rpc": "agents.list", "args": {}})
+    status, data = _request(address, "/api/history", token=token)
+    row = data["rows"][0]
+    assert row["args"] is not None and row["rpc"] == "agents.list"
+
+
+def test_a_fanout_sends_to_every_host_and_reports_each(connected, console):
+    """One call, many hosts, and a per-host answer.
+
+    The report is the feature: a fan-out that only said "ok" would hide the
+    hosts that refused, which is the part that matters.
+    """
+    address, token = console
+    status, report = _request(address, "/api/fanout", method="POST", token=token, body={
+        "command": "sleep", "rpc": "agents.sleep",
+        "agents": ["host-1", "host-2"], "args": {"seconds": "45"}})
+    assert status == 200, report
+    assert report["agents"] == 2
+    assert report["ok"] + report["failed"] == 2
+    assert len(report["results"]) == 2
+    for row in report["results"]:
+        assert row["agent"] in ("host-1", "host-2")
+        assert "ok" in row and "ms" in row
+    # each host got its own id in the wire, which is the whole point
+    wires = {r["agent"]: r.get("wire") or {} for r in report["results"]}
+    assert wires["host-1"].get("id") == "host-1"
+    assert wires["host-2"].get("id") == "host-2"
+
+
+def test_a_fanout_dry_run_sends_nothing(connected, console):
+    address, token = console
+    status, before = _request(address, "/api/history", token=token)
+    status, report = _request(address, "/api/fanout", method="POST", token=token, body={
+        "command": "sleep", "rpc": "agents.sleep",
+        "agents": ["host-1", "host-2"], "args": {"seconds": "60"}, "dry_run": True})
+    assert status == 200 and report["dry_run"] is True
+    assert all(r.get("dry_run") for r in report["results"])
+    assert all("wire" in r for r in report["results"])
+    status, after = _request(address, "/api/history", token=token)
+    assert len(after["rows"]) == len(before["rows"]), "a dry-run fan-out was recorded"
+
+
+def test_a_fanout_refuses_a_call_the_command_does_not_declare(connected, console):
+    address, token = console
+    status, body = _request(address, "/api/fanout", method="POST", token=token, body={
+        "command": "sleep", "rpc": "engagement.wipe",
+        "agents": ["host-1"], "args": {"seconds": "30"}})
+    assert status == 400 and "not one of" in body["error"]

@@ -33,6 +33,9 @@ with the token in the fragment, which browsers do not send to the server.
 | Scan a host | the scanner, over any path this process can read | `defense/tools/scan.py` |
 | Gates | the seven checks CI runs | the tools, in-process |
 | Audit ledger | a seized `audit.log`, verified against its chain | `defense/tools/audit_ledger.py` |
+| One host | one agent in full: config, health, tasks, sessions, tunnels, credentials, transports, alerts, events, and the verbs that belong to it | `GET /api/agent?id=`, eight reads |
+| Fleet actions | one call to every host you pick, eight at a time, with a per-host report | `POST /api/fanout` |
+| History | what this console ran in this process, with the answer it got, and a re-run | `GET /api/history` |
 
 `Commands` is the part worth the word "interface". It is not a curated
 menu: it is a walk of `umbra_cli.cli.build_parser()`, so every command, every
@@ -59,6 +62,30 @@ command's declared RPCs, and the form's fields. The server:
 
 Destructive commands ask first, and the dialogue shows the exact JSON that
 will be sent -- the same body `dry_run` returns.
+
+## Two things a table cannot do
+
+**One host, in full.** The inventory says which hosts exist; clicking one
+opens `One host`, which reads eight panels about that agent in one round trip
+and puts the verbs that belong to it underneath. A panel the server refuses
+says so and the other seven keep working -- an agent with no route has no
+`transports` panel, and that is information, not an error page.
+
+**One call, many hosts.** A sweep is what an operator does most often, and
+twenty tabs is not a workflow. `Fleet actions` picks the hosts, picks the
+call, and sends it through `POST /api/fanout`, which runs eight at a time so
+the console keeps answering. The answer is per host -- including the hosts
+that refused, because a fan-out that reported one "ok" for twenty calls would
+hide exactly the part worth reading. Each host is its own call to the team
+server, so it has its own role check and its own audit line.
+
+The console also keeps its own history (`GET /api/history`): what this
+session ran, in order, with the answer and the milliseconds. It is **not** an
+audit log and does not pretend to be one -- the server writes that, it is
+signed, and it is the one that survives a restart. The history is the working
+view: "did that land", "what did I send", "the same three calls again". It
+dies with the process, because a file on the console host listing every
+command an operator ran is a file worth stealing.
 
 **A command is not runnable here when it needs something a browser does not
 have.** `clean`, `scrub` and `hygiene` read the operator's own machine;

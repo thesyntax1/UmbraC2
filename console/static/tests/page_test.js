@@ -63,9 +63,11 @@ const calls = [];
 async function fetch(url, opts) {
   lastUrl = url; lastOpts = opts;
   calls.push(url);
-  const body = JSON.parse((opts && opts.body) || "{}");
+  let body = {};
+  try { body = JSON.parse((opts && opts.body) || "{}"); } catch (e) { body = {}; }
   let data;
   if (url === "/api/health") data = { ok: true, version: "0.1.0", commands: 180 };
+  else if (url === "/api/history/clear") data = { cleared: 3 };
   else if (url === "/api/team") data = { connected: true, address: "127.0.0.1:4000",
     operator: "alice", role: "admin", session: "abc123" };
   else if (url === "/api/pack/gates") data = { gates: [{ name: "lint", ok: true, exit: 0, output: "ok" }],
@@ -81,6 +83,19 @@ async function fetch(url, opts) {
   // form but one render "the catalogue has no X" and still pass.
   else if (url === "/api/catalog") data = CATALOG;
   else if (url === "/api/agents") data = { ok: true, data: { agents: [{ id: "h1", state: "alive" }] } };
+  else if (url.startsWith("/api/history/summary"))
+    data = { total: 3, failed: 1, ms: 40, dropped: 0 };
+  else if (url.startsWith("/api/history"))
+    data = { total: 2, dropped: 0, rows: [
+      { seq: 2, at: 1700000000, command: "sleep", rpc: "agents.sleep", ok: false, ms: 9, error: "refused" },
+      { seq: 1, at: 1699999990, command: "agents", rpc: "agents.list", ok: true, ms: 12, error: "" }] };
+  else if (url.startsWith("/api/agent"))
+    data = { id: "h1", panels: { agent: { ok: true, rows: [], data: { id: "h1" } } } };
+  else if (url === "/api/fanout")
+    data = { command: body.command, rpc: body.rpc, agents: (body.agents || []).length,
+      ok: (body.agents || []).length, failed: 0, partial: false, ms: 22,
+      results: (body.agents || []).map((a) => ({ agent: a, ok: true, ms: 5, error: "",
+                                                 wire: body.args })) };
   else if (url === "/api/command") data = { ok: true, dry_run: !!body.dry_run,
       wire: body.args, command: body.command, rpc: body.rpc, data: { task_id: "t1" } };
   else if (url === "/api/panels") data = { connected: true, panels: {
@@ -196,7 +211,7 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
     // The pages that are reports by design: their data is the deliverable.
     const READ_ONLY = new Set(["overview", "team", "detect", "iocs", "coverage",
                                "telemetry", "mapping", "rendered", "scan", "gates",
-                               "ledger", "commands"]);
+                               "ledger", "commands", "history"]);
     for (const page of pages) {
       sandbox.go(page); await proc(90);
       const view = byId["#view"];
@@ -212,7 +227,11 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
       walk(view, (n) => {
         if (n.tagName !== "button" || !n.listeners.click) return;
         const label = String((n.children[0] && n.children[0]._text) || "");
-        if (!["run", "run (destructive)", "sweep", "plant", "refresh"].includes(label)) return;
+        // A form's submit button is the one that sends; the label is the
+        // page's own wording ("run", "plant", "send", "sweep"), so the check
+        // is for the class the page gives a submit button, not for a word.
+        if (!/(^|\s)btn(\s|$)/.test(n.className || "")) return;
+        if (!/^(run|send|sweep|plant|check|install|approve|deny|create|close|add|kill|freeze|wipe|vanish|apply|set|submit|persist|unpersist|clean|import|resolve|start|stop|test|rotate|remove|delete|fire)\b/i.test(label)) return;
         if (label === "refresh") return;
         pressed++;
         n.listeners.click.forEach((f) => f({ preventDefault() {}, target: n }));
@@ -221,10 +240,8 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
       // A page may legitimately have no verbs: the defence package's pages
       // (iocs, coverage, gates) are read-only reports.  What is not allowed is
       // a page whose commands are all runnable and that offers none of them.
-      const forms = [];
-      walk(view, (n) => { if (n.className === "panel") forms.push(n); });
-      if (!pressed && page !== "overview" && page !== "team" && !READ_ONLY.has(page))
-        if (viewHasRunnableCommands) errors.push(`${page}: no run button found on the area page`);
+      if (!pressed && !READ_ONLY.has(page))
+        errors.push(`${page}: no run button found on the area page`);
     }
     sandbox.fetch = realFetch;
     const dry = sends.filter((s) => s.dry_run);

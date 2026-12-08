@@ -48,6 +48,7 @@ sys.path.insert(0, os.path.join(ROOT, "operator"))
 from umbra_console import catalog as catalog_mod          # noqa: E402
 from umbra_console import pack as pack_mod               # noqa: E402
 from umbra_console import panels as panels_mod           # noqa: E402
+from umbra_console.history import HISTORY                # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -179,6 +180,166 @@ def _command(path: str):
     return None
 
 
+# ---------------------------------------------------------------------------
+# One host, in full
+# ---------------------------------------------------------------------------
+
+def _agent_detail(agent_id: str) -> dict:
+    """Everything the server will say about one host, in one round trip.
+
+    The page used to draw a table of agents and nothing about any one of them;
+    "what is this host running" was six separate calls in the CLI.  One call
+    per panel, and a panel that fails says so without taking the others down.
+    """
+    # The RPCs and their field names, read off the client rather than guessed:
+    # `health` is a fleet call with no per-host form, persistence is a *task*
+    # the beacon answers, and `transport.get` reads `agent`, not `target`.
+    panels = {
+        "agent": ("agents.info", {"id": agent_id}),
+        "tasks": ("task.list", {"id": agent_id, "limit": 25}),
+        "sessions": ("sessions.list", {"agent": agent_id}),
+        "pivots": ("pivot.list", {"agent": agent_id}),
+        "credentials": ("creds.list", {"agent": agent_id, "limit": 20}),
+        "transports": ("transport.get", {"agent": agent_id}),
+        "alerts": ("alerts.list", {"agent": agent_id}),
+        "events": ("events.list", {"kind": "task", "limit": 20}),
+    }
+    out: dict = {"id": agent_id, "panels": {}}
+    for name, (rpc, args) in panels.items():
+        try:
+            result = TEAM.rpc(rpc, args)
+        except Exception as exc:                          # noqa: BLE001
+            out["panels"][name] = {"ok": False, "error": f"{type(exc).__name__}: {exc}",
+                                   "rows": [], "data": {}}
+            continue
+        payload = result.get("data") if isinstance(result, dict) else None
+        if not isinstance(payload, dict):
+            payload = {}
+        rows = payload.get("agents") or payload.get("tasks") or \
+            payload.get("sessions") or payload.get("tunnels") or \
+            payload.get("credentials") or payload.get("records") or \
+            payload.get("alerts") or payload.get("events") or []
+        if isinstance(rows, dict):
+            rows = [rows]
+        out["panels"][name] = {
+            "ok": bool(result.get("ok")),
+            "error": str(result.get("error") or ""),
+            "data": payload,
+            "rows": rows if isinstance(rows, list) else [],
+        }
+    return out
+
+
+def _fanout(body: dict) -> dict:
+    """One command, many hosts, one report.
+
+    A sweep is the operator's most common write and the one a browser is
+    worst at: twenty tabs, or twenty clicks that each block.  The work is
+    done here, in threads, and the answer says per host what happened --
+    including the hosts that refused, which is the part a fan-out must never
+    hide behind a single "ok".
+
+    The bound is real.  A hundred hosts at once is a hundred sockets to the
+    team server and a console that stops answering while it waits; eight at
+    a time is a sweep that finishes and stays usable.
+    """
+    name = str(body.get("command", "")).strip()
+    command = _command(name)
+    if command is None:
+        return 404, {"error": f"no such command: {name}"}
+    if not command.runnable:
+        return 403, {"error": f"{name} is not runnable from the browser: {command.reason}"}
+    agents = body.get("agents") or []
+    if isinstance(agents, str):
+        agents = [a.strip() for a in agents.split(",") if a.strip()]
+    if not agents:
+        return 400, {"error": "at least one agent is required"}
+    # The host is the one field the fan-out supplies, so the coercion runs
+    # with a placeholder in it: `_coerce` refuses a required positional, and
+    # refusing the call before it was aimed anywhere would be the wrong error.
+    raw = dict(body.get("args") or {})
+    host_field = next((a.dest for a in command.args if a.dest == "agent"), None) or \
+        next((o.dest for o in command.options
+              if o.dest in ("agent", "filter")), None)
+    if host_field:
+        raw.setdefault(host_field, "__host__")
+    try:
+        args = _coerce(command, raw)
+    except ValueError as exc:
+        return 400, {"error": str(exc)}
+    if host_field:
+        for key in ("agent", "filter"):
+            args.pop(key, None)
+    rpc = str(body.get("rpc", "")).strip() or (command.rpc[0] if command.rpc else "")
+    if rpc not in command.rpc:
+        return 400, {"error": f"{rpc or '(none)'} is not one of {name}'s calls: "
+                              f"{', '.join(command.rpc) or '(none)'}"}
+    dry_run = bool(body.get("dry_run"))
+    results = []
+    lock = threading.Lock()
+    queue = list(agents)
+    started = time.time()
+
+    def worker() -> None:
+        while True:
+            with lock:
+                if not queue:
+                    return
+                agent_id = queue.pop(0)
+            # The host is what the fan-out varies; everything else in the form
+            # is the same call, which is the point.
+            payload = dict(args)
+            for key in ("agent", "filter"):
+                if key in payload or key == "agent":
+                    payload[key] = agent_id
+            try:
+                wire = catalog_mod.to_wire(command, payload)
+            except ValueError as exc:
+                with lock:
+                    results.append({"agent": agent_id, "ok": False,
+                                    "error": str(exc), "ms": 0})
+                continue
+            if dry_run:
+                with lock:
+                    results.append({"agent": agent_id, "ok": True, "dry_run": True,
+                                    "wire": wire, "ms": 0})
+                continue
+            at = time.time()
+            try:
+                answer = TEAM.rpc(rpc, wire)
+                ok = bool(answer.get("ok"))
+                error = str(answer.get("error") or "")
+                data = answer.get("data") or {}
+            except Exception as exc:                      # noqa: BLE001
+                ok, error, data = False, f"{type(exc).__name__}: {exc}", {}
+            elapsed = int((time.time() - at) * 1000)
+            with lock:
+                results.append({"agent": agent_id, "ok": ok, "error": error,
+                                "data": data, "wire": wire, "ms": elapsed})
+            if not dry_run:
+                HISTORY.add({"command": f"{name} (fan-out)", "rpc": rpc,
+                             "args": payload, "wire": wire, "ok": ok,
+                             "ms": elapsed, "error": error[:300],
+                             "danger": command.danger, "operator": TEAM.operator})
+
+    workers = [threading.Thread(target=worker, daemon=True)
+               for _ in range(min(8, len(agents)))]
+    for thread in workers:
+        thread.start()
+    for thread in workers:
+        thread.join(timeout=90)
+    results.sort(key=lambda r: str(r.get("agent")))
+    answered = [r for r in results if r["ok"]]
+    return 200, {
+        "command": name, "rpc": rpc, "dry_run": dry_run,
+        "agents": len(agents), "ok": len(answered),
+        "failed": len(results) - len(answered),
+        "partial": 0 < len(answered) < len(results),
+        "ms": int((time.time() - started) * 1000),
+        "results": results,
+    }
+
+
 def _coerce(command, payload: dict) -> dict:
     """Browser strings into the types the CLI declares, and nothing else.
 
@@ -249,6 +410,22 @@ def api_get(path: str, query: dict) -> tuple:
         if TEAM.client is None:
             return 200, {"connected": False, "panels": {}}
         return 200, {"connected": True, "panels": panels_mod.collect(TEAM.rpc)}
+    if path == "/api/history":
+        try:
+            limit = int((query.get("limit", ["100"])[0] or "100"))
+        except ValueError:
+            limit = 100
+        only = (query.get("command", [""])[0] or "").strip()
+        state = (query.get("ok", [""])[0] or "").strip().lower()
+        ok = True if state == "true" else False if state == "false" else None
+        return 200, HISTORY.rows(limit=min(max(limit, 1), 500), command=only, ok=ok)
+    if path == "/api/history/summary":
+        return 200, HISTORY.summary()
+    if path == "/api/agent":
+        agent_id = (query.get("id", [""])[0] or "").strip()
+        if not agent_id:
+            return 400, {"error": "id is required"}
+        return 200, _agent_detail(agent_id)
     if path == "/api/search":
         needle = (query.get("q", [""])[0] or "").lower()
         if not needle:
@@ -272,6 +449,11 @@ def api_post(path: str, body: dict) -> tuple:
         if not address or not token:
             return 400, {"error": "address and token are required"}
         return 200, TEAM.configure(address, token, operator)
+
+    if path == "/api/history/clear":
+        # the console's own working view only: the server's audit ledger is
+        # written by the server and is not reachable from here
+        return 200, {"cleared": HISTORY.clear()}
 
     if path == "/api/disconnect":
         TEAM.close()
@@ -310,17 +492,32 @@ def api_post(path: str, body: dict) -> tuple:
         if body.get("dry_run"):
             return 200, {"dry_run": True, "command": name, "rpc": rpc,
                          "args": args, "wire": wire}
+        started = time.time()
         try:
-            started = time.time()
             result = TEAM.rpc(rpc, wire)
-            result["command"] = name
-            result["args"] = args
-            result["wire"] = wire
-            result["total_ms"] = int((time.time() - started) * 1000)
-            return 200, result
         except Exception as exc:                          # noqa: BLE001
-            return 200, {"ok": False, "command": name, "rpc": rpc,
-                         "error": f"{type(exc).__name__}: {exc}", "data": {}}
+            result = {"ok": False, "error": f"{type(exc).__name__}: {exc}",
+                      "data": {}}
+        elapsed = int((time.time() - started) * 1000)
+        result["command"] = name
+        result["args"] = args
+        result["wire"] = wire
+        result["total_ms"] = elapsed
+        # The history is written here, after the answer, so the row says what
+        # actually happened and not what was attempted.  A dry run is not
+        # recorded: nothing was sent.
+        entry = HISTORY.add({
+            "command": name, "rpc": rpc, "args": args, "wire": wire,
+            "ok": bool(result.get("ok")), "ms": elapsed,
+            "error": str(result.get("error") or "")[:300],
+            "danger": command.danger, "operator": TEAM.operator,
+        })
+        result["seq"] = entry["seq"]
+        return 200, result
+
+    if path == "/api/fanout":
+        code, report = _fanout(body)
+        return code, report
 
     if path == "/api/scan":
         paths = body.get("paths") or []

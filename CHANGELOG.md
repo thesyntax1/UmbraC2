@@ -147,6 +147,20 @@ lives in `defense/` and is not built into any artefact.
   for every runnable command to the reference server and executes the page
   against a DOM shim, which is how a missing parenthesis that blanked the
   commands page was found before anybody opened it.
+- **The console's fleet view.** `POST /api/fanout` sends one call to many
+  hosts, eight at a time, and answers per host -- each one is its own call to
+  the team server with its own role check and audit line, so a partial result
+  is a real answer and the page says which hosts are done and which are not.
+  `GET /api/agent?id=` reads eight panels about a single agent in one round
+  trip (config, tasks, sessions, pivots, credentials, transports, alerts,
+  events); a panel the server refuses says so and the rest keep working. The
+  agents table links every id to that page, and the page links back.
+- **The console remembers its own session.** `GET /api/history` is a bounded
+  ring of what this process ran, with the answer and the milliseconds, filtered
+  by command and by outcome; a dry run is not recorded, because nothing was
+  sent. It is deliberately not the audit ledger: it lives in memory, dies with
+  the process, and is not the record that survives a restart. A file on the
+  console host listing every command an operator ran is a file worth stealing.
 
 ### Changed
 

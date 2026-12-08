@@ -268,6 +268,7 @@ const levelPill = (lv) => pill(lv || "—", (lv || "").toLowerCase());
 const AREAS = [
   ["overview", "Overview", "ops"],
   ["session", "Agents", "ops"],
+  ["agent", "One host", "ops"],
   ["operator", "Target operations", "ops"],
   ["task", "Tasks", "ops"],
   ["pivot", "Pivot & reach", "ops"],
@@ -278,6 +279,7 @@ const AREAS = [
   ["automation", "Automation", "ops"],
   ["forensics", "Lifecycle", "ops"],
   ["armory", "Armory", "ops"],
+  ["fleet", "Fleet actions", "ops"],
   ["detect", "Rules", "def"],
   ["iocs", "Indicators", "def"],
   ["coverage", "Coverage", "def"],
@@ -290,6 +292,7 @@ const AREAS = [
   ["gates", "Gates", "def"],
   ["ledger", "Audit ledger", "def"],
   ["server", "Server", "def"],
+  ["history", "History", "def"],
   ["commands", "All commands", "def"],
 ];
 
@@ -308,7 +311,17 @@ function drawNav() {
   }
 }
 
-function go(id) { page = id; drawNav(); render(); $("#view").scrollTop = 0; }
+// `go(page, params)` -- the params are a way to say "this page, about this
+// thing" (one host, one case) without a router.  They land in the hash so a
+// link to a page is a link to what is on it.
+function go(id, params) {
+  page = id;
+  const hash = Object.entries(params || {})
+    .map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
+  if (hash) history.replaceState(null, "", "#" + hash);
+  else history.replaceState(null, "", location.pathname);
+  drawNav(); render(); $("#view").scrollTop = 0;
+}
 
 async function render() {
   const view = $("#view");
@@ -393,6 +406,14 @@ function panelTable(rows, columns) {
     el("tbody", {}, rows.slice(0, 60).map((r) => el("tr", {}, cols.map((c) => {
       const v = r[c];
       if (c === "state" || c === "grade") return el("td", {}, pill(v || "?", String(v).toLowerCase() === "alive" || v === "a" ? "ok" : "out"));
+      // A host id is a link to that host: the table says which hosts exist and
+      // the one thing an operator wants next is "this one, in full".
+      const isAgentCell = (c === "id" || c === "agent" || c === "agent_id") &&
+        typeof v === "string" && v && !v.includes(" ");
+      if (isAgentCell) {
+        return el("td", {}, el("a", { href: "#", class: "mono",
+          onclick: (e) => { e.preventDefault(); go("agent", { agent: v }); } }, esc(v)));
+      }
       if (v && typeof v === "object") return el("td", {}, el("code", {}, JSON.stringify(v).slice(0, 40)));
       return el("td", {}, esc(v ?? "—"));
     })))));
@@ -525,6 +546,11 @@ function cmdForm(path, opts) {
   const form = el("div", {});
   const add = (name, label, node, hint) => {
     inputs[name] = node;
+    // the destination on the node itself: a form is read by more than the one
+    // button that made it (the fan-out builds one per page and reads it per
+    // host), and reading a form by walking its DOM is how that stays possible
+    node.dataset = node.dataset || {};
+    node.dataset.dest = name;
     form.append(el("div", { class: "field" }, el("label", {}, label), node,
       hint ? el("div", { class: "hint" }, hint) : null));
   };
@@ -651,6 +677,207 @@ const firstAgent = (p) => (agentsOf(p)[0] || {}).id || "";
 // page is looking at, and a write re-reads the page it was made on.
 const form = (p, draw, path, rpc, extra) =>
   cmdForm(path, { rpc, prefill: { agent: firstAgent(p) }, after: draw, extra });
+
+
+// ---------------------------------------------------------------------------
+// Fleet actions: one call, many hosts, one report
+// ---------------------------------------------------------------------------
+//
+// The forms send to one host at a time.  A sweep is what an operator does most
+// often, and twenty tabs is not a workflow.  The work happens in the console
+// (POST /api/fanout), eight hosts at a time, so the page stays usable while a
+// sweep runs and the answer says per host what happened -- including the ones
+// that refused.
+//
+// A field can only be one of three things here: the host (which the fan-out
+// varies, so it is never typed), a field the call declares (drawn by the same
+// cmdForm every other page uses), or the call itself.
+
+const FANOUT_CALLS = [
+  ["health.fleet", "fleet health", null],
+  ["agents.tag", "tag the host", "tag"],
+  ["agents.policy", "apply a policy", "policy"],
+  ["agents.sleep", "set the sleep", "sleep"],
+  ["task.submit", "submit a task", "task"],
+  ["persist", "install persistence", "persist"],
+  ["unpersist", "remove persistence", "unpersist"],
+  ["survey", "survey the host", "survey"],
+  ["hunt.sweep", "sweep for indicators", "hunt.sweep"],
+  ["canary.check", "check the tripwires", "canary.check"],
+  ["cleanup", "clean the traces", "cleanup"],
+  ["freeze", "freeze the engagement", "freeze"],
+  ["agents.kill", "kill the beacon", "kill"],
+];
+
+// The console's own word for a call that cannot be taken back.  The server
+// still asks; this only decides whether to show the wire first.
+const FANOUT_DANGER = new Set(["agents.kill", "freeze", "persist", "unpersist", "cleanup"]);
+
+VIEWS.fleet = (view) => areaPage(view, "Fleet actions",
+  "One call, every host you pick, one report. Each host is its own call with its own role "
+  + "check and audit line, so a partial result is a real answer and is shown as one.",
+  (p, draw) => {
+    const agents = agentsOf(p);
+    const picked = new Set(agents.map((a) => a.id));
+    const count = el("div", { class: "sub", style: "margin:8px 0 0" }, "");
+    const out = el("div", {});
+
+    // one checkbox per host, and the two buttons that set them all
+    const boxes = [];
+    const hostList = el("div", {});
+    for (const agent of agents) {
+      const box = el("input", { type: "checkbox" });
+      box.checked = true;
+      box.dataset.agent = agent.id;
+      box.addEventListener("change", () => {
+        if (box.checked) picked.add(agent.id); else picked.delete(agent.id);
+        showCount();
+      });
+      boxes.push(box);
+      hostList.append(el("label", { class: "row", style: "gap:7px;margin:2px 0" },
+        box, el("span", { class: "mono", style: "font-size:12px" }, agent.id),
+        el("span", { class: "sub", style: "margin:0;font-size:11.5px" }, agent.host || "")));
+    }
+    const showCount = () => { count.textContent = picked.size + " of " + agents.length + " selected"; };
+    const setAll = (on) => {
+      picked.clear();
+      for (const box of boxes) { box.checked = on; if (on) picked.add(box.dataset.agent); }
+      showCount();
+    };
+    showCount();
+
+    // the call: a select, and the argument boxes from the catalogue
+    const select = el("select", {},
+      [el("option", { value: "" }, "(choose a call)"),
+       ...FANOUT_CALLS.map(([rpc, label]) => el("option", { value: rpc }, rpc + " — " + label))]);
+    const argsHost = el("div", {});
+    const send = el("button", { class: "btn primary", disabled: "disabled" }, "send");
+    let formValues = null;
+    select.addEventListener("change", async () => {
+      await catalogue();
+      argsHost.replaceChildren();
+      formValues = null;
+      send.setAttribute("disabled", "disabled");
+      const entry = FANOUT_CALLS.find(([rpc]) => rpc === select.value);
+      if (!entry) return;
+      if (!entry[2]) {
+        // a call that takes no argument but the host
+        send.removeAttribute("disabled");
+        argsHost.append(el("div", { class: "note", style: "font-size:11.5px" },
+          entry[0] + " takes only the host; the fan-out supplies each one."));
+        return;
+      }
+      const cmd = (CATALOG_CMDS || []).find((c) => c.path === entry[2]);
+      if (!cmd) { argsHost.append(el("div", { class: "note bad" }, "the catalogue has no " + entry[2])); return; }
+      // the same form every other page draws, with the host field removed:
+      // typing a host per host is the thing this page exists to avoid
+      const form = cmdForm(entry[2], { rpc: entry[0] });
+      const hidden = [];
+      walkNode(form, (n) => {
+        if (n.tagName === "INPUT" && n.dataset && n.dataset.dest === "agent") hidden.push(n);
+      });
+      for (const input of hidden) {
+        const fieldOf = input.parentElement;
+        if (fieldOf) fieldOf.style.display = "none";
+      }
+      formValues = () => {
+        const values = {};
+        walkNode(form, (n) => {
+          if (!n.dataset || !n.dataset.dest) return;
+          if (n.dataset.dest === "agent") return;
+          if (n.type === "checkbox") { if (n.checked) values[n.dataset.dest] = true; }
+          else if (n.value !== "") values[n.dataset.dest] = n.value;
+        });
+        return values;
+      };
+      send.removeAttribute("disabled");
+      argsHost.append(form);
+    });
+
+    const report = el("div", {}, el("div", { class: "empty" }, "nothing sent yet"));
+    send.addEventListener("click", () => {
+      const entry = FANOUT_CALLS.find(([rpc]) => rpc === select.value);
+      if (!entry) return;
+      const hosts = [...picked];
+      if (!hosts.length) {
+        report.replaceChildren(el("div", { class: "note bad" }, "pick at least one host"));
+        return;
+      }
+      const args = formValues ? formValues() : {};
+      const fire = async (dry) => {
+        report.replaceChildren(el("div", { class: "empty" }, el("span", { class: "spin" }),
+          dry ? " checking the wire…" : " sending to " + hosts.length + " host(s)…"));
+        let answer;
+        try {
+          answer = await api("/api/fanout", { body: { command: entry[2] || entry[0],
+                                                      rpc: entry[0], agents: hosts,
+                                                      args, dry_run: dry } });
+        } catch (e) {
+          report.replaceChildren(el("div", { class: "note bad" }, e.message));
+          return;
+        }
+        if (dry) {
+          const first = (answer.results || [])[0] || {};
+          confirmBox("fan-out · " + entry[0] + " × " + hosts.length,
+            entry[0] + " changes the engagement and the server audits every host separately. "
+            + "The first host will send:\n\n```\n" + JSON.stringify(first.wire || {}, null, 2)
+            + "\n```", () => fire(false));
+          return;
+        }
+        report.replaceChildren(fanoutReport(answer));
+      };
+      if (FANOUT_DANGER.has(entry[0])) fire(true); else fire(false);
+    });
+
+    out.append(panel("the hosts", el("div", {},
+      el("div", { class: "row", style: "margin-bottom:8px" },
+        el("button", { class: "btn", onclick: () => setAll(true) }, "all"),
+        el("button", { class: "btn", onclick: () => setAll(false) }, "none"),
+        el("button", { class: "btn", onclick: () => {
+          picked.clear();
+          for (const box of boxes) {
+            const keep = box.dataset.agent.indexOf("host-") === 0 ? true : false;
+            box.checked = keep;
+            if (keep) picked.add(box.dataset.agent);
+          }
+          showCount();
+        } }, "host-*")),
+      hostList, count)),
+      panel("the call", el("div", {}, select, argsHost)));
+
+    return el("div", {},
+      el("div", { class: "grid2", style: "margin-bottom:12px" }, out),
+      el("div", { class: "row", style: "margin-bottom:14px" }, send),
+      report);
+  });
+
+// walk a subtree: the page test's DOM shim has no querySelectorAll, so this
+// is the interface every walk in this file uses
+function walkNode(node, fn) {
+  if (!node) return;
+  fn(node);
+  const kids = node.children || node.childNodes || [];
+  for (const kid of kids) walkNode(kid, fn);
+}
+
+function fanoutReport(r) {
+  const rows = r.results || [];
+  const refused = rows.filter((x) => !x.ok);
+  return el("div", {},
+    el("div", { class: "cards" },
+      el("div", { class: "card" + (refused.length ? " warn" : " ok") },
+        el("div", { class: "n" }, String(r.ok)), el("div", { class: "k" }, "answered")),
+      el("div", { class: "card" + (refused.length ? " bad" : "") },
+        el("div", { class: "n" }, String(r.failed)), el("div", { class: "k" }, "refused")),
+      el("div", { class: "card" }, el("div", { class: "n" }, String(r.ms)),
+        el("div", { class: "k" }, "milliseconds"))),
+    (r.partial ? el("div", { class: "note bad", style: "margin-bottom:10px" },
+      "Partial: " + r.ok + " of " + r.agents + " answered. Each host is its own call, so the "
+      + "ones that answered are done; the ones below are not.") : null),
+    rowsPanel(r.command + " · per host", rows, ["agent", "ok", "ms", "error"]),
+    (refused.length ? el("div", { class: "note", style: "margin-top:10px;font-size:11.5px" },
+      "The first refusal in full: ", el("code", {}, refused[0].error || "no error text")) : null));
+}
 
 // ---------------------------------------------------------------------------
 // The engagement: one page per area, data on top and its verbs below
@@ -1029,6 +1256,130 @@ VIEWS.team = async (view) => {
 // Commands: the catalogue, with a form per command
 // ---------------------------------------------------------------------------
 let CATALOG = null;
+
+// ---------------------------------------------------------------------------
+// History: what this console ran, and what it answered
+// ---------------------------------------------------------------------------
+//
+// Not an audit log -- the server writes that, and it is the one that survives.
+// This is the operator's own view of the session: "did that land", "what did I
+// send", "the same three calls again".  Re-running is one click, and a re-run
+// is shown with its wire before it goes, exactly like the first time.
+
+VIEWS.history = async (view) => {
+  const draw = async (only) => {
+    view.replaceChildren(el("h2", {}, "History"),
+      el("p", { class: "sub" }, "What this console ran in this process, newest first. The server's "
+        + "own audit ledger is the record that survives a restart; this is the working view. "),
+      el("div", { class: "empty" }, el("span", { class: "spin" }), " reading…"));
+    let data;
+    try { data = await api("/api/history?limit=300" + (only ? "&ok=" + only : "")); }
+    catch (e) { view.replaceChildren(el("h2", {}, "History"), el("div", { class: "note bad" }, e.message)); return; }
+    const rows = data.rows || [];
+    const failed = rows.filter((r) => !r.ok).length;
+    view.replaceChildren(
+      el("h2", {}, "History"),
+      el("p", { class: "sub" }, "What this console ran in this process, newest first. The server's "
+        + "own audit ledger is the record that survives a restart; this is the working view."),
+      el("div", { class: "cards" },
+        el("div", { class: "card" }, el("div", { class: "n" }, String(data.total || 0)),
+          el("div", { class: "k" }, "calls")),
+        el("div", { class: "card" + (failed ? " bad" : "") },
+          el("div", { class: "n" }, String(failed)), el("div", { class: "k" }, "refused")),
+        el("div", { class: "card" + (data.dropped ? " warn" : "") },
+          el("div", { class: "n" }, String(data.dropped || 0)),
+          el("div", { class: "k" }, "older, dropped"))),
+      el("div", { class: "row", style: "margin-bottom:12px" },
+        el("button", { class: "btn", onclick: () => draw("") }, "all"),
+        el("button", { class: "btn", onclick: () => draw("false") }, "refused only"),
+        el("button", { class: "btn danger", onclick: () => confirmBox("clear the history",
+          "This clears the console's own view of the session. The server's audit ledger is "
+          + "not touched; nothing it recorded is removed.", async () => {
+            await api("/api/history/clear", { body: {} });
+            draw("");
+          }) }, "clear")),
+      rowsPanel("calls", rows.map((r) => ({
+        seq: r.seq, at: new Date(r.at * 1000).toLocaleTimeString(),
+        command: r.command, rpc: r.rpc, ok: r.ok, ms: r.ms,
+        error: r.error ? String(r.error).slice(0, 60) : "",
+      })), ["seq", "at", "command", "rpc", "ok", "ms", "error"]));
+  };
+  draw("");
+};
+
+
+// ---------------------------------------------------------------------------
+// One host, in full
+// ---------------------------------------------------------------------------
+//
+// The agents table says which hosts exist.  This says what one of them is
+// doing: its config, its health, its tasks, its sessions, its tunnels, its
+// persistence, the credentials it gave up.  One call (GET /api/agent), eight
+// panels, and a panel that fails says so without taking the others down.
+
+VIEWS.agent = (view) => {
+  const draw = async (agentId) => {
+    if (needTeam(view, "One host")) return;
+    let data;
+    try { data = await api("/api/agent?id=" + encodeURIComponent(agentId || "")); }
+    catch (e) { view.replaceChildren(el("h2", {}, "One host"), el("div", { class: "note bad" }, e.message)); return; }
+    const panels = data.panels || {};
+    const grid = el("div", { class: "grid2" });
+
+    for (const [name, panelData] of Object.entries(panels)) {
+      if (!panelData.ok) {
+        grid.append(panel(name, el("div", { class: "note bad", style: "font-size:11.5px" },
+          esc(panelData.error || "refused"))));
+        continue;
+      }
+      const rows = panelData.rows || [];
+      const info = panelData.data || {};
+      if (rows.length) {
+        const cols = Object.keys(rows[0]).filter((k) => typeof rows[0][k] !== "object").slice(0, 6);
+        grid.append(rowsPanel(name + " · " + rows.length, rows, cols));
+      } else {
+        // a data panel with no rows is still information: show its keys
+        const flat = Object.entries(info).filter(([, v]) => typeof v !== "object" || v === null).slice(0, 12);
+        grid.append(panel(name, flat.length
+          ? el("table", {}, el("tbody", {}, flat.map(([k, v]) =>
+              el("tr", {}, el("td", { style: "color:var(--dim);width:40%" }, k),
+                el("td", { class: "mono" }, String(v ?? "—"))))))
+          : el("div", { class: "empty" }, "nothing yet")));
+      }
+    }
+
+    const verbs = el("div", { class: "grid2", style: "margin-top:12px" },
+      actionPanel("sleep", cmdForm("sleep", { rpc: "agents.sleep", prefill: { agent: agentId }, after: () => draw(agentId) })),
+      actionPanel("tag", cmdForm("tag", { rpc: "agents.tag", prefill: { agent: agentId }, after: () => draw(agentId) })),
+      actionPanel("policy", cmdForm("policy", { rpc: "agents.policy", prefill: { agent: agentId }, after: () => draw(agentId) })),
+      actionPanel("survey", cmdForm("survey", { rpc: "forensics.survey", prefill: { agent: agentId }, after: () => draw(agentId) })),
+      actionPanel("persist", cmdForm("persist", { rpc: "task.submit", prefill: { agent: agentId }, after: () => draw(agentId) })),
+      actionPanel("kill", cmdForm("kill", { rpc: "agents.kill", prefill: { agent: agentId }, after: () => draw(agentId) })));
+
+    view.replaceChildren(
+      el("h2", {}, "One host · " + (agentId || "(none)")),
+      el("p", { class: "sub" }, "Everything the server will say about a single host in one round trip, "
+        + "with the verbs that belong to it. A refused panel says so and the rest keep working."),
+      el("div", { class: "row", style: "margin-bottom:14px" },
+        el("button", { class: "btn", onclick: () => draw(agentId) }, "refresh"),
+        el("a", { href: "#", onclick: (e) => { e.preventDefault(); go("session"); } }, "back to the inventory")),
+      grid, verbs);
+  };
+  // the page reads its own parameter from the hash: a link to one host is
+  // `#agent=h1`, and the nav entry (`#agent`) still lands on the first one
+  const wanted = (location.hash.match(/agent=([^&]+)/) || [])[1];
+  (async () => {
+    if (wanted) return draw(decodeURIComponent(wanted));
+    // no hash: the first host the inventory knows, so the page is never blank
+    if (needTeam(view, "One host")) return;
+    let panels;
+    try { panels = await api("/api/panels"); }
+    catch (e) { view.replaceChildren(el("h2", {}, "One host"), el("div", { class: "note bad" }, e.message)); return; }
+    const first = ((panels.panels && panels.panels.agents && panels.panels.agents.rows) || [])[0];
+    draw(first ? first.id : "");
+  })();
+};
+
 let selected = null;
 
 VIEWS.commands = async (view) => {
