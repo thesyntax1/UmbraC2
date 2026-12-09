@@ -199,6 +199,8 @@ mod windows {
         pub flags: u32,
     }
 
+mod kernel32 {
+    use std::os::raw::c_void;
     extern "system" {
         pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
         pub fn CloseHandle(object: *mut c_void) -> i32;
@@ -252,6 +254,7 @@ mod windows {
         pub fn LoadLibraryA(name: *const u8) -> *mut c_void;
         pub fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
     }
+}
 
 
 #[cfg(windows)]
