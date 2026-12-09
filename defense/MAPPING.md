@@ -26,10 +26,10 @@ honest.
 | `ecs_macos_esf` | Elastic Common Schema, macOS Endpoint Security Framework | 0 |
 | `ecs_windows` | Elastic Common Schema, Windows events from Winlogbeat/Sysmon | 6 |
 | `ecs_zeek_beats` | Elastic Common Schema, Zeek logs through Filebeat | 2 |
-| `splunk_cim` | Splunk Common Information Model | 3 |
+| `splunk_cim` | Splunk Common Information Model | 4 |
 | `splunk_windows` | Splunk, Windows events from the Splunk Universal Forwarder | 0 |
 | `umbra_android_ecs` | OURS: an EMM's Android export to ECS-adjacent names (pySigma has none) | 1 |
-| `umbra_linux_ecs` | OURS: Linux auditd/Sysmon-for-Linux to ECS (pySigma has none) | 1 |
+| `umbra_linux_ecs` | OURS: Linux auditd/Sysmon-for-Linux to ECS (pySigma has none) | 2 |
 
 The `umbra_*` pipelines are ours, in [`pipelines/`](pipelines/): they
 cover the two products pySigma does not (Linux auditd, an EMM's Android
@@ -81,6 +81,19 @@ own telemetry without touching the tools.
 **`ecs_windows`**
 
 - renamed by the pipeline: `DestinationIp` -> `destination.ip`, `DestinationPort` -> `destination.port`, `Initiated` -> `network.direction`
+
+### `umbra_linux_desktop_capture.yml`
+
+`process_creation` / `linux` -- UmbraC2 Linux Desktop Capture — Screen, Clipboard and the Input Device
+
+**`splunk_cim`**
+
+- renamed by the pipeline: `CommandLine` -> `Processes.process`, `Image` -> `Processes.process_path`
+
+**`umbra_linux_ecs`**
+
+- renamed by the pipeline: `CommandLine` -> `process.command_line`, `Image` -> `process.executable`
+- scoped by the pipeline: `event.dataset`
 
 ### `umbra_persistence_run_key.yml`
 

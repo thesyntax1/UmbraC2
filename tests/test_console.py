@@ -1123,10 +1123,13 @@ def test_a_verdict_names_files_that_are_there():
 
 def test_a_blind_kind_says_so_and_names_nothing():
     from umbra_console import exposure
-    row = exposure.for_kind("keylog")
+    # `ps` reads the process table, which every process can already see: it is
+    # the archetype of a blind kind and it is what `keylog` used to be before
+    # the Linux desktop became a stack of processes (see the test below)
+    row = exposure.for_kind("ps")
     assert row["verdict"] == "blind"
     assert row["rule"] == "" and not row["detail"]["found"]
-    assert "no rule fires" in exposure.rehearse("keylog", "host-1")["sentence"]
+    assert "no rule fires" in exposure.rehearse("ps", "host-1")["sentence"]
 
 
 def test_a_kind_the_protocol_does_not_name_is_not_a_blind_kind():
@@ -1209,9 +1212,12 @@ def test_the_session_counts_a_blind_kind_apart_from_a_typo():
     ]
     report = exposure.score_history(rows)
     assert report["total"] == 3 and report["not_a_task"] == 1
-    assert [r["kind"] for r in report["silent"]] == ["keylog"]
+    # nothing in this session is silent any more, and that is the honest
+    # answer: `shell` is covered, `keylog` is partial (the Linux desktop rule
+    # reads the device open), and only the typo is unknown
+    assert [r["kind"] for r in report["silent"]] == []
     assert [r["kind"] for r in report["unknown"]] == ["made.up"]
-    assert report["counts"] == {"covered": 1, "blind": 1, "unclassified": 1}
+    assert report["counts"] == {"covered": 1, "partial": 1, "unclassified": 1}
     assert "never classified" in report["sentence"]
 
 
@@ -1477,10 +1483,10 @@ def test_a_silent_and_available_kind_is_the_finding():
     """
     from umbra_console import blindspot, exposure
     kinds = [r["kind"] for r in exposure.kinds()]
-    agent = {"id": "h1", "caps": ["shell", "keylog", "inject"]}
+    agent = {"id": "h1", "caps": ["shell", "ps", "inject"]}
     report = blindspot.host(agent, kinds)
-    assert "keylog" in report["silent"]
-    assert "shell" in report["covered"] and "keylog" not in report["covered"]
+    assert "ps" in report["silent"]
+    assert "shell" in report["covered"] and "ps" not in report["covered"]
     assert report["available"] == 3
     assert 0 < report["silent_pct"] < 100
 
@@ -1493,12 +1499,12 @@ def test_a_kind_silent_on_every_host_that_has_it_is_the_strong_claim():
     """
     from umbra_console import blindspot, exposure
     kinds = [r["kind"] for r in exposure.kinds()]
-    agents = [{"id": "h1", "caps": ["keylog"]}, {"id": "h2", "caps": ["keylog"]}]
+    agents = [{"id": "h1", "caps": ["ps"]}, {"id": "h2", "caps": ["ps"]}]
     report = blindspot.fleet(agents, kinds)
-    assert "keylog" in report["silent_everywhere"]
-    single = blindspot.fleet([{"id": "h1", "caps": ["keylog"]},
+    assert "ps" in report["silent_everywhere"]
+    single = blindspot.fleet([{"id": "h1", "caps": ["ps"]},
                               {"id": "h2", "caps": ["shell"]}], kinds)
-    assert "keylog" in single["silent_everywhere"]
+    assert "ps" in single["silent_everywhere"]
     assert single["counts"]["silent_everywhere"] == 1
 
 
@@ -1775,8 +1781,10 @@ def test_a_techniques_verdict_is_its_kinds_verdicts():
     wall = matrix.wall(None)
     squares = {s["id"]: s for col in wall["columns"] for s in col["squares"]}
     assert squares["T1055"]["state"] in ("seen", "partly")
-    assert squares["T1056"]["state"] == "silent"
-    assert "keylog" in squares["T1056"]["silent"]
+    # T1056 (Input Capture) is `keylog`, which used to be blind: the Linux
+    # desktop rule made the act visible, and the square moved with it
+    assert squares["T1056"]["state"] == "seen"
+    assert "keylog" in squares["T1056"]["seen"]
 
 
 def test_a_technique_of_mixed_kinds_is_partly_not_seen():
@@ -2126,7 +2134,9 @@ def test_the_reach_endpoint_measures_the_connected_fleet(connected, console):
     address, token = console
     status, report = _request(address, "/api/reach", token=token)
     assert status == 200
-    assert report["counts"]["rules"] == 12
+    # 11 single rules plus the correlation: the Linux desktop rule is the
+    # twelfth single one and the only one that reaches the Linux fleet alone
+    assert report["counts"]["rules"] == 13
     assert report["platforms"] == ["linux"]
 
 
@@ -2172,7 +2182,7 @@ def test_a_field_from_the_same_source_is_surveyed_not_promised():
 def test_the_evidence_report_reads_the_real_pack():
     from umbra_console import evidence
     report = evidence.report()
-    assert report["rules"] == 10
+    assert report["rules"] == 11
     assert report["fields"] >= 20
     # the promise is graded, never assumed: every field has one of four states
     assert set(report["counts"]) <= {"selected", "mapped", "surveyed", "never seen"}
@@ -2183,5 +2193,152 @@ def test_the_evidence_endpoint_grades_every_single_rule(connected, console):
     address, token = console
     status, report = _request(address, "/api/evidence", token=token)
     assert status == 200
-    assert report["rules"] == 10
+    assert report["rules"] == 11
     assert all(r["promised"] for r in report["rows"])
+
+
+# ---------------------------------------------------------------------------
+# The Linux desktop: the senses the beacon used to refuse
+# ---------------------------------------------------------------------------
+#
+# `screen`, `clipboard` and `keylog` answered "that is a Windows or macOS
+# capability" on Linux, on a fleet that is Linux.  The refusal was the finding:
+# the desktop senses were the part of the pack that could never fire.  These
+# pin both halves -- the act became possible, and it became visible.
+
+
+def test_the_linux_beacon_no_longer_refuses_its_own_desktop():
+    """The three functions exist for Linux and are not blanket refusals."""
+    import re
+    source = open("implant/rust/src/desktop.rs", encoding="utf-8").read()
+    # the blanket refusal is gone: a `not(any(windows, macos))` arm that only
+    # returns an error is not a capability
+    refusals = re.findall(
+        r'#\[cfg\(not\(any\(windows, target_os = "macos"\)\)\)\]\s*\n'
+        r'pub fn (screen|clipboard|keylog|keylog_to_file)\([^)]*\)[^{]*\{\s*\n\s*'
+        r'Err\("that is a Windows or macOS capability"', source)
+    assert refusals == [], f"still refusing on Linux: {refusals}"
+
+
+def test_the_linux_senses_have_a_way_in_each():
+    """Every Linux sense names the tools or the device it reads."""
+    source = open("implant/rust/src/desktop.rs", encoding="utf-8").read()
+    for tool in ("xwd", "import", "gnome-screenshot", "grim"):
+        assert f'"{tool}"' in source, f"the screen capture lost {tool}"
+    for tool in ("xclip", "xsel", "wl-paste"):
+        assert f'"{tool}"' in source, f"the clipboard lost {tool}"
+    assert "/proc/bus/input/devices" in source
+    assert "/dev/input/" in source
+
+
+def test_a_linux_capture_is_no_longer_a_blind_kind():
+    """The rule that sees it exists, so the coverage table moved with it."""
+    from umbra_console import exposure
+    for kind in ("screenshot", "clipboard", "keylog", "keylog.file"):
+        row = exposure.for_kind(kind)
+        assert row["verdict"] != "blind", f"{kind} is still blind"
+    # the key logger is an input device on Linux, and the rule names it
+    assert "linux" in exposure.for_kind("keylog")["source"].lower() or \
+        "linux" in exposure.for_kind("keylog")["rule"].lower()
+
+
+def test_the_input_capture_technique_moved_out_of_the_silent_column():
+    """T1056 is `keylog`; the wall's verdict follows the kind's."""
+    from umbra_console import matrix
+    wall = matrix.wall(None)
+    squares = {s["id"]: s for col in wall["columns"] for s in col["squares"]}
+    assert squares["T1056"]["state"] in ("seen", "partly")
+    assert "keylog" in squares["T1056"]["seen"]
+
+
+def test_the_linux_desktop_rule_is_in_the_pack_and_reaches_linux():
+    from umbra_console import pack, reach
+    names = [r["name"] for r in pack.rules()["sigma"]]
+    assert "umbra_linux_desktop_capture" in names
+    report = reach.report([{"id": "h1", "os": "linux"}])
+    row = next(r for r in report["rows"] if r["rule"] == "umbra_linux_desktop_capture")
+    assert row["reaches"] == ["h1"], "the Linux rule must reach a Linux host"
+
+
+# ---------------------------------------------------------------------------
+# Will it fire?  The three axes folded into one answer
+# ---------------------------------------------------------------------------
+
+
+def test_a_rule_with_a_sensor_and_a_host_is_live():
+    from umbra_console import willitfire
+    state = willitfire.verdict("ready", {"bound": True, "reaches": ["h1"]})
+    assert state == "live"
+
+
+def test_the_right_platform_with_no_sensor_cannot_fire():
+    from umbra_console import willitfire
+    # auditd is not installed: the rule is for the right host and still silent
+    assert willitfire.verdict("needs-setting", {"bound": True, "reaches": ["h1"]}) == "no sensor"
+
+
+def test_a_ready_sensor_with_no_host_of_that_platform_cannot_fire():
+    from umbra_console import willitfire
+    # Sysmon is in place and there is no Windows host: nothing to watch
+    assert willitfire.verdict("ready", {"bound": True, "reaches": []}) == "no host"
+
+
+def test_both_missing_is_said_as_both():
+    from umbra_console import willitfire
+    state = willitfire.verdict("needs-product", {"bound": True, "reaches": []})
+    assert state == "neither"
+
+
+def test_a_sensor_rule_is_judged_on_the_sensor_alone():
+    from umbra_console import willitfire
+    # a Zeek rule reaches every host through traffic; reach cannot rule it out
+    assert willitfire.verdict("ready", {"bound": False, "reaches": ["h1", "h2"]}) == "unbound"
+    assert willitfire.verdict("needs-setting", {"bound": False, "reaches": ["h1"]}) == "no sensor"
+
+
+def test_a_rule_nobody_classified_is_unchecked_not_live():
+    from umbra_console import willitfire
+    # "the map does not mention it" is the answer a deployment ignores, and
+    # rounding it to live would hide every rule nobody has reasoned about
+    assert willitfire.verdict("unknown", {"bound": True, "reaches": ["h1"]}) == "unchecked"
+
+
+def test_a_correlation_takes_the_worst_of_its_members():
+    from umbra_console import willitfire
+    report = willitfire.report(
+        [{"id": "w1", "os": "windows"}],
+        deployment_report={"rows": [
+            {"rule": "umbra_staged_copy", "state": "ready", "needs": []},
+            {"rule": "umbra_persistence_run_key", "state": "ready", "needs": []},
+            {"rule": "umbra_beacon_http_checkin", "state": "not-on-host", "needs": []}]},
+        reach_report={"hosts": [{"agent": "w1", "os": "windows", "platform": "windows"}],
+                      "platforms": ["windows"], "rows": [
+                          {"rule": "umbra_staged_copy", "bound": True, "platforms": ["windows"],
+                           "reaches": ["w1"]},
+                          {"rule": "umbra_persistence_run_key", "bound": True,
+                           "platforms": ["windows"], "reaches": ["w1"]},
+                          {"rule": "umbra_beacon_http_checkin", "bound": False,
+                           "platforms": [], "reaches": ["w1"]}]})
+    chain = next(r for r in report["rows"] if r["rule"] == "umbra_foothold_chain")
+    # the chain fires no more often than its weakest link, and one member whose
+    # traffic is not recorded on the host makes the whole sequence deaf
+    assert chain["verdict"] == "no sensor"
+
+
+def test_the_report_against_the_real_pack_says_how_many_can_fire():
+    from umbra_console import willitfire
+    report = willitfire.report([{"id": "h1", "os": "linux"}])
+    assert report["total"] == 13
+    assert sum(report["counts"].values()) == 13
+    # on a Linux-only fleet nothing in this pack can fire: the Windows rules
+    # have no host, the Linux ones have no auditd, and the sensors are absent
+    assert report["live"] == []
+    assert "never fire" in report["sentence"]
+
+
+def test_the_will_it_fire_endpoint_answers(connected, console):
+    address, token = console
+    status, report = _request(address, "/api/willitfire", token=token)
+    assert status == 200
+    assert report["total"] >= 13
+    assert "counts" in report and "sentence" in report

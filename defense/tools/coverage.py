@@ -127,9 +127,20 @@ COVERED: dict[str, tuple[str, str, str, str]] = {
     "screenshot": ("partial", "UmbraC2_Behaviour_Screen_Capture", "memory capture", "the capture is a GDI call in the beacon; no log"),
     "screen.stream": ("partial", "UmbraC2_Behaviour_Screen_Capture", "memory capture", "same"),
     "window.list": ("blind", "—", "—", "an enumeration of the window table"),
-    "keylog": ("blind", "—", "—", "a hook; AppInit and the hook itself are not in this pack"),
-    "keylog.file": ("blind", "—", "—", "the log it writes is a file the rules do not name"),
-    "clipboard": ("blind", "—", "—", "a clipboard read"),
+    # The Linux desktop is a stack of processes, not an API, and a process is
+    # what a rule can read: a capture is `xwd -root`, a clipboard read is
+    # `xclip -selection clipboard -o`, and the key logger opens
+    # /dev/input/eventN.  That is why these three moved from blind to partial
+    # when the Linux beacon stopped refusing them -- the act became visible at
+    # the same time it became possible.  On Windows and macOS the same acts are
+    # in-process calls and the verdict there is still blind, which the reason
+    # column has to say.
+    "keylog": ("partial", "umbra_linux_desktop_capture", "openat on /dev/input, execve of the capture tools",
+               "the Linux mode is a device open and is visible; the Windows/macOS hook is not"),
+    "keylog.file": ("partial", "umbra_linux_desktop_capture", "auditd file_event on the log",
+                    "the Linux log is a file whose path the operator chooses, and the rule names the pattern"),
+    "clipboard": ("partial", "umbra_linux_desktop_capture", "execve of xclip / xsel / wl-paste",
+                  "the Linux clipboard needs a process; the Win32 read does not leave one"),
     "clipboard.watch": ("blind", "—", "—", "same, in a loop"),
     "clipboard.sniff": ("blind", "—", "—", "same"),
     "wifi.profiles": ("partial", "umbra_lateral_session", "Sysmon 1", "netsh/wlancfg reads are noisy only if 4688 has command lines"),

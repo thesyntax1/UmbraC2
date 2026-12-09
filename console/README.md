@@ -52,6 +52,7 @@ with the token in the fragment, which browsers do not send to the server.
 | The price of a run | how many rules one kind lights up, on the sensors this deployment runs | `GET /api/noise`, `GET /api/noise?kind=` |
 | The reach of a rule | which rules are written for the platforms this fleet actually runs | `GET /api/reach`, each agent's `os` |
 | The evidence | the columns a rule promises, against the ones it can fill | `GET /api/evidence`, the rules' `fields` |
+| Will it fire? | the three axes folded into one verdict: sensor, platform, and the correlation's members | `GET /api/willitfire` |
 
 `Commands` is the part worth the word "interface". It is not a curated
 menu: it is a walk of `umbra_cli.cli.build_parser()`, so every command, every
@@ -387,6 +388,44 @@ That last row is a *map* gap as much as a rule gap, and the page says which is
 which instead of deleting a column from a rule that probably needs it. The
 number an analyst actually cares about is on the cards: of 43 promised fields,
 39 are backed and 4 are not.
+
+## Will it fire?  Three pages were answering one question
+
+`Deployment fit` asks whether the log source exists. `The reach of a rule` asks
+whether the platform is on the fleet. `The claim wall` asks whether the
+technique is in the server's own table. Each is right alone, and a person had
+to read three of them to decide whether one file in `defense/sigma` was worth
+deploying.
+
+`Will it fire?` multiplies them. A rule fires here only when all three hold --
+and, for a correlation, when its members do, because a chain fires no more
+often than its weakest link.
+
+| verdict | means |
+|---|---|
+| **live** | the log exists, a host of its platform is connected |
+| **no sensor** | the right platform, and nothing records what it reads (no auditd, no Sysmon) |
+| **no host** | the sensor is fine and no host of that platform is connected |
+| **neither** | both of the above: it cannot fire twice over |
+| **sensor only** | it reads a sensor rather than an endpoint, so reach cannot rule it out |
+| **unchecked** | nobody classified it -- and that is *not* live |
+
+Live, on the demo fleet: **13 rules, 0 can fire**, 11 of them parse, render,
+pass lint and deploy exactly as written. That number is the honest answer to
+"is the pack protecting this engagement", and it is deliberately not dressed
+up: the page says what it is *not*, too -- a probability of detection. `live`
+means the pieces are in place, not that the traffic will happen.
+
+`unchecked` is drawn separately and never rounded to live. A rule the
+telemetry map does not mention is a rule nobody reasoned about, and "nobody
+said it is broken" is precisely the answer a deployment gets away with
+ignoring.
+
+A correlation has no `logsource` of its own, so `Deployment fit` reports it
+`unknown` -- which would show the strongest rule in the pack as unexamined
+while every member was measured. It takes the **worst** of its members
+instead: `not-on-host` if any member's traffic is not recorded, `ready` only if
+every member is.
 
 **A command is not runnable here when it needs something a browser does not
 have.** `clean`, `scrub` and `hygiene` read the operator's own machine;

@@ -121,6 +121,19 @@ async function fetch(url, opts) {
                     kinds: ["shell"], state: "seen", rules: ["umbra_staged_copy"],
                     sources: ["Sysmon 1"], seen: ["shell"], silent: [], tasks: 0,
                     agents: [], last: null, used: false }] }] };
+  else if (url === "/api/willitfire")
+    data = { total: 3, hosts: 1, platforms: ["linux"], live: ["umbra_staged_copy"],
+      counts: { live: 1, "no host": 1, unchecked: 1 },
+      sentence: "3 rule(s) against 1 host(s) on linux. 1 can fire here today, and 2 cannot.",
+      rows: [{ rule: "umbra_staged_copy", verdict: "live", deployment: "ready", needs: [],
+               bound: true, platforms: ["windows"], hosts: 1,
+               why: "the log source is there and a host of its platform is connected" },
+             { rule: "umbra_persistence_run_key", verdict: "no host", deployment: "ready",
+               needs: [], bound: true, platforms: ["windows"], hosts: 0,
+               why: "it needs no setting, and no host on windows is connected" },
+             { rule: "umbra_lateral_session", verdict: "unchecked", deployment: "unknown",
+               needs: [], bound: true, platforms: ["windows"], hosts: 0,
+               why: "the telemetry map does not mention this rule" }] };
   else if (url === "/api/reach")
     data = { hosts: [{ agent: "h1", os: "linux", platform: "linux", state: "online" }],
       platforms: ["linux"], unknown_hosts: [],
@@ -340,7 +353,7 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
   // is one: the session panel says "sent and not seen" for a blind kind, which
   // is the finding the panel exists to show, not an error the page hit.
   const ALLOWED_BAD = new Set(["forensics", "pivot", "overview", "everything", "exposure", "blind", "matrix",
-    "claims", "noise", "reach", "evidence"]);
+    "claims", "noise", "reach", "evidence", "willitfire"]);
   const proc = (p) => new Promise((res) => setTimeout(res, p));
   // The page list is the page's own: a view added to PAGES and not walked
   // here would be a view nobody has executed.
@@ -410,7 +423,7 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
                                "telemetry", "mapping", "rendered", "scan", "gates",
                                "ledger", "commands", "history", "exposure", "caps", "capskind", "drift", "blind", "playbook",
                                "deployfit", "timeline", "matrix", "targeting",
-                               "claims", "noise", "reach", "evidence"]);
+                               "claims", "noise", "reach", "evidence", "willitfire"]);
     for (const page of pages) {
       sandbox.go(page); await proc(90);
       const view = byId["#view"];

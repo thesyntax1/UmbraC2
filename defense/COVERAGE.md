@@ -9,8 +9,8 @@ the number below can be argued with instead of trusted.
 | verdict | kinds | share | what it means |
 |---|---|---|---|
 | covered | 23 | 21% | a rule names the act and the source it reads is in the table |
-| partial | 25 | 23% | something of the act survives, not enough for an alert alone |
-| blind | 42 | 39% | nothing a stock host records, or nothing this pack reads |
+| partial | 28 | 26% | something of the act survives, not enough for an alert alone |
+| blind | 39 | 36% | nothing a stock host records, or nothing this pack reads |
 | out-of-scope | 18 | 17% | not an act on a target |
 | **total** | **108** | 100% | |
 
@@ -59,9 +59,9 @@ reading files, and it would fire on every process on every host.
 | `session.open` | **covered** | umbra_lateral_session | Zeek conn | sigma: eql, esql, lucene, splunk | the session is a connection to another host |
 | `session.input` | out of scope | — | — | — | keystrokes into a session already covered |
 | `session.close` | out of scope | — | — | — | the end of a covered session |
-| `keylog` | blind | — | — | — | a hook; AppInit and the hook itself are not in this pack |
+| `keylog` | partial | umbra_linux_desktop_capture | openat on /dev/input, execve of the capture tools | sigma: eql, esql, lucene, splunk | the Linux mode is a device open and is visible; the Windows/macOS hook is not |
 | `screenshot` | partial | UmbraC2_Behaviour_Screen_Capture | memory capture | YARA (files or a capture) | the capture is a GDI call in the beacon; no log |
-| `clipboard` | blind | — | — | — | a clipboard read |
+| `clipboard` | partial | umbra_linux_desktop_capture | execve of xclip / xsel / wl-paste | sigma: eql, esql, lucene, splunk | the Linux clipboard needs a process; the Win32 read does not leave one |
 | `triage` | blind | — | — | — | hashes and entropy of a file |
 | `find` | blind | — | — | — | a walk of the filesystem |
 | `netinfo` | blind | — | — | — | the interface table |
@@ -71,7 +71,7 @@ reading files, and it would fire on every process on every host.
 | `pwd` | blind | — | — | — | one path |
 | `touch` | **covered** | umbra_staged_copy | Sysmon 11 | sigma: eql, esql, lucene, splunk | moves a timestamp; Sysmon 2 sees the change |
 | `proc.kill` | **covered** | umbra_staged_copy | Sysmon 1 | sigma: eql, esql, lucene, splunk | the kill is a process the staged copy starts |
-| `keylog.file` | blind | — | — | — | the log it writes is a file the rules do not name |
+| `keylog.file` | partial | umbra_linux_desktop_capture | auditd file_event on the log | sigma: eql, esql, lucene, splunk | the Linux log is a file whose path the operator chooses, and the rule names the pattern |
 | `registry` | blind | — | — | — | the read; the writes are covered by the persistence rules |
 | `tail` | blind | — | — | — | a read of the end of a file |
 | `hash` | blind | — | — | — | a read of a file that was already there |

@@ -63,6 +63,7 @@ from umbra_console import claims as claims_mod            # noqa: E402
 from umbra_console import noise as noise_mod              # noqa: E402
 from umbra_console import reach as reach_mod              # noqa: E402
 from umbra_console import evidence as evidence_mod        # noqa: E402
+from umbra_console import willitfire as willitfire_mod    # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -552,6 +553,15 @@ def api_get(path: str, query: dict) -> tuple:
         # rule actually matches on and the column the telemetry map names.  A
         # field nobody can point at a source for may arrive empty in the alert.
         return 200, evidence_mod.report()
+
+    if path == "/api/willitfire":
+        # The three axes folded into one verdict.  `Deployment fit` asks about
+        # the sensor, `The reach of a rule` about the platform, and `The claim
+        # wall` about the technique; a rule fires here only when all of them
+        # hold.  A rule that fails is a file that parses, renders, passes lint,
+        # deploys and is silent forever -- and nothing anywhere reports an
+        # error.
+        return 200, willitfire_mod.report(_agents())
 
     if path == "/api/timeline":
         # The engagement as a sequence rather than a state.  Assembled from the

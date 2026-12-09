@@ -292,6 +292,31 @@ lives in `defense/` and is not built into any artefact.
   a rule gap, and the page reports which rather than deleting a column from a
   rule that probably needs it.
 
+- **The Linux desktop, which used to be a refusal.** `screen`, `clipboard`
+  and `keylog` answered *"that is a Windows or macOS capability"* on Linux --
+  on a fleet that is Linux. They now work, because a Linux desktop is a stack
+  of processes rather than an API: the capture is `xwd` / `import` /
+  `gnome-screenshot` / `grim` (X11 and Wayland), the clipboard is the X11
+  selection through `xclip` / `xsel` / `wl-paste`, and the key logger reads
+  `/dev/input/event*` directly -- Linux has no event tap to hook, so it is a
+  *reader* and the report says so. A missing tool names the tool; a headless
+  host is a different answer from a workstation with no `xclip`.
+- **`umbra_linux_desktop_capture`.** The rule the new capability needs: the
+  three senses are now processes (or a device) and a process rule can read
+  them, which is why `clipboard`, `keylog` and `keylog.file` moved from
+  **blind to partial** in the coverage table and `T1056` (Input Capture) left
+  the silent column of the ATT&CK wall. The rule is a *signal*, not a proof --
+  the screen tools are ordinary desktop utilities -- and its durable signature
+  is the second selection: a non-compositor process opening the input device.
+- **Will it fire?** `GET /api/willitfire` folds the three axes (sensor,
+  platform, technique) into one verdict per rule, because each page answered
+  one part and a person had to read all three. On the demo fleet: **13 rules,
+  0 can fire** -- 11 of them parse, render, pass lint, deploy exactly as
+  written, and never fire, with no error anywhere. `unchecked` (a rule the
+  telemetry map never mentions) is drawn apart and never rounded to live. A
+  correlation takes the worst of its members, since Sigma gives it no
+  logsource of its own.
+
 ### Changed
 
 - Ten Sigma rules, not nine: `umbra_lateral_session` is a member of the

@@ -4,7 +4,7 @@ Every Sigma rule in this pack, translated into the query languages a
 SOC runs, by [pySigma](https://github.com/SigmaHQ/pySigma) -- the
 reference implementation, not a hand-written approximation.
 
-**44 of 48 rule/target pairs have a rendered query.**
+**48 of 52 rule/target pairs have a rendered query.**
 The remainder are capability gaps in the target, listed below with the
 backend's own words for why.
 
@@ -34,6 +34,7 @@ number that goes stale silently.
 | `umbra_credential_access` | single | yes | yes | yes | yes |
 | `umbra_dns_tunnel_txt` | single | yes | yes | yes | yes |
 | `umbra_lateral_session` | single | yes | yes | yes | yes |
+| `umbra_linux_desktop_capture` | single | yes | yes | yes | yes |
 | `umbra_persistence_run_key` | single | yes | yes | yes | yes |
 | `umbra_persistence_scheduled_task` | single | yes | yes | yes | yes |
 | `umbra_persistence_systemd_cron` | single | yes | yes | yes | yes |

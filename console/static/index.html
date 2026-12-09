@@ -296,6 +296,7 @@ const AREAS = [
   ["claims", "The claim wall", "def"],
   ["reach", "The reach of a rule", "def"],
   ["evidence", "The evidence", "def"],
+  ["willitfire", "Will it fire?", "def"],
   ["coverage", "Coverage", "def"],
   ["telemetry", "Telemetry", "def"],
   ["mapping", "Mapping", "def"],
@@ -1690,6 +1691,80 @@ VIEWS.matrix = async (view) => {
       chips, grid);
   };
   draw("");
+};
+
+// ---------------------------------------------------------------------------
+// Will it fire?  Three axes, one verdict
+// ---------------------------------------------------------------------------
+//
+// Three pages each answered one part of the same question and a person had to
+// read all three to decide whether a single file in `defense/sigma` was worth
+// deploying.  A rule fires here only when its log source exists, its platform
+// is on the fleet, and (for a correlation) its members can fire.  Everything
+// else -- "no sensor", "no host", "neither", "unchecked" -- is a rule that
+// parses, renders, passes lint, deploys exactly as written, and never fires.
+//
+// `unchecked` is drawn separately and never rounded to live: "nobody said it
+// is broken" is the answer a deployment gets away with ignoring.
+
+const FIRE_TONE = {
+  live: ["live", "ok"],
+  unbound: ["sensor only", "warn"],
+  "no host": ["no host", "warn"],
+  "no sensor": ["no sensor", "bad"],
+  neither: ["cannot fire", "bad"],
+  unchecked: ["unchecked", "out"],
+};
+
+VIEWS.willitfire = async (view) => {
+  view.replaceChildren(el("h2", {}, "Will it fire?"),
+    el("div", { class: "empty" }, el("span", { class: "spin" }), " folding three answers…"));
+  let data;
+  try { data = await api("/api/willitfire"); }
+  catch (e) {
+    view.replaceChildren(el("h2", {}, "Will it fire?"), el("div", { class: "note bad" }, e.message));
+    return;
+  }
+  const counts = data.counts || {};
+  const row = (r) => {
+    const [word, tone] = FIRE_TONE[r.verdict] || ["?", ""];
+    return el("div", { class: "panel", style: "margin-bottom:6px;padding:8px 10px" },
+      el("div", { class: "row", style: "gap:6px" },
+        el("span", { class: "mono", style: "font-size:11.5px" }, r.rule),
+        pill(word, tone),
+        r.platforms && r.platforms.length
+          ? el("span", { class: "pill", style: "font-size:10px;opacity:.7" }, r.platforms.join(", "))
+          : null,
+        r.hosts ? el("span", { class: "sub", style: "margin:0;font-size:10.5px" },
+          r.hosts + " host(s)") : null),
+      el("div", { class: "sub", style: "margin:4px 0 0;font-size:10.5px" }, r.why || ""));
+  };
+  const live = (data.live || []).length;
+  view.replaceChildren(
+    el("h2", {}, "Will it fire?"),
+    el("p", { class: "sub" }, "A rule fires here only when three things hold at once: "
+      + "the log source it reads exists, a host of the platform it is written for is "
+      + "connected, and -- for a correlation -- its members can fire too. Each of the "
+      + "other pages answered one of those. This one multiplies them, because a rule that "
+      + "fails any of the three parses, renders, passes lint, deploys exactly as written, "
+      + "and never fires. Nothing anywhere reports an error."),
+    el("div", { class: "cards" },
+      el("div", { class: "card " + (live ? "ok" : "bad") },
+        el("div", { class: "n" }, String(live)), el("div", { class: "k" }, "can fire")),
+      el("div", { class: "card bad" }, el("div", { class: "n" },
+        String((counts.neither || 0) + (counts["no sensor"] || 0) + (counts["no host"] || 0))),
+        el("div", { class: "k" }, "cannot")),
+      el("div", { class: "card" }, el("div", { class: "n" }, String(counts.unchecked || 0)),
+        el("div", { class: "k" }, "unchecked")),
+      el("div", { class: "card" }, el("div", { class: "n" }, String(data.hosts || 0)),
+        el("div", { class: "k" }, "hosts"))),
+    el("div", { class: "note " + (live ? "" : "bad"), style: "margin-bottom:10px" },
+      data.sentence || ""),
+    el("div", {}, ...(data.rows || []).map(row)),
+    el("div", { class: "note", style: "margin-top:12px" },
+      "What this is not: a probability of detection. \"" + live + " can fire\" means the pieces "
+      + "a rule needs are in place -- the log exists, the platform is there, the file renders. "
+      + "It says nothing about whether the traffic the rule describes will happen."));
 };
 
 // ---------------------------------------------------------------------------

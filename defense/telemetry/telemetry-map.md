@@ -64,6 +64,24 @@ host name. The two things it cannot hide on a normal host are
 exist, the second is a directory that belongs to no package
 (`dpkg -S` / `rpm -qf` knows nothing about it).
 
+**The desktop of the Linux beacon.** The three senses are not an API on
+Linux, so each one is a process or a device, and each leaves its own trace.
+
+| Trace | Source | Field to look at | Out of the box | Rule |
+|---|---|---|---|---|
+| Screen captured | herd/execve audit, `xwd`, `import`, `gnome-screenshot`, `grim` | `CommandLine` = `xwd -root -silent -out /tmp/umbra-screen-<pid>.xwd` | auditd with an execve watch, or an EDR | `umbra_linux_desktop_capture.yml` |
+| Clipboard read | execve audit, `xclip -selection clipboard -o`, `wl-paste` | `CommandLine`; the parent is the beacon, not the terminal | auditd with the execve watch | `umbra_linux_desktop_capture.yml` |
+| Input device opened | `openat` audit on `/dev/input/event*` | `Path` = `/dev/input/eventN`, `Comm` = the beacon | auditd with `-w /dev/input` and `-p r` | `umbra_linux_desktop_capture.yml` |
+| Keys written to a file | file_event on the path the operator chose | `TargetFilename` = `/tmp/umbra-keys-<pid>.log` | auditd file watch | `umbra_linux_desktop_capture.yml` (notes) |
+
+The first two are cheap and loud: every capture is a process with a
+recognisable command line. The third is the one worth the page, because it
+is a *permission* as much as an act -- a beacon that runs as an ordinary
+user cannot open `/dev/input/eventN` at all, and the rule fires on the
+failed attempt only if the kernel logs it (`-p r` on the device). A
+deployment that cannot afford the execve watch still gets the file_event
+row, which is the one that survives the beacon closing its file.
+
 ---
 
 ## 2b. The correlations — three acts, one host

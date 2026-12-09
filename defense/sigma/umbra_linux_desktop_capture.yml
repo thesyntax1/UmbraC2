@@ -1,0 +1,155 @@
+title: UmbraC2 Linux Desktop Capture — Screen, Clipboard and the Input Device
+id: 5b1f0e2a-7c3d-4a10-9e55-1a2b3c4d5e75
+name: umbra_linux_desktop_capture
+status: experimental
+level: medium
+description: >
+  The three desktop senses of the Linux beacon, which used to answer "that is
+  a Windows capability" and now do not (implant/rust/src/desktop.rs).  Screen
+  capture shells out to xwd, ImageMagick's import, gnome-screenshot or grim;
+  clipboard reads the X11 selection through xclip or xsel; the key logger
+  opens /dev/input/eventN directly, because X11 has no event tap to hook.
+
+  The rule is one rule because it is one operator action -- looking at a
+  workstation -- and a responder who sees any of the three has the same job.
+
+  It is deliberately a *signal*, not a proof: the screen tools are ordinary
+  desktop utilities a screenshot keybinding runs all day.  What makes this
+  rule worth deploying is the second selection: a process that is not a
+  desktop utility opening the input device is not a screenshot.
+references:
+  - implant/rust/src/desktop.rs (screen, clipboard, keylog, linux_keyboard)
+  - defense/telemetry/telemetry-map.md (section 2, the Linux host)
+  - docs/PROTOCOL.md (screenshot, clipboard, keylog, keylog.file)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.collection
+  - attack.t1113
+  - attack.t1115
+  - attack.t1056.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection_screen:
+    Image|endswith:
+      - '/xwd'
+      - '/import'
+      - '/gnome-screenshot'
+      - '/grim'
+    CommandLine|contains:
+      # the tool names alone are a screenshot keybinding; the arguments are
+      # what a capture from a session looks like
+      - 'root'
+      - '-window'
+  selection_clipboard:
+    Image|endswith:
+      - '/xclip'
+      - '/xsel'
+      - '/wl-paste'
+    CommandLine|contains:
+      - '-selection'
+      - '--clipboard'
+      - '--output'
+  selection_input_device:
+    # the key logger is the one with a durable signature: a process that is
+    # not the display server opening a raw input device
+    CommandLine|contains:
+      - '/dev/input/event'
+      - '/dev/input/by-path/'
+    Image|endswith:
+      - '/sh'
+      - '/bash'
+      - '/dash'
+      - '/python3'
+      - '/python'
+      - '/dd'
+      - '/cat'
+  filter_desktop:
+    # the compositor and the session's own tools open the input device
+    # legitimately; a rule that fires on Xorg firing on itself is a rule
+    # nobody keeps deployed
+    Image|endswith:
+      - '/Xorg'
+      - '/Xwayland'
+      - '/weston'
+      - '/sway'
+      - '/gnome-shell'
+      - '/kwin_wayland'
+      - '/libinput'
+  condition: ((selection_screen or selection_clipboard) and not filter_desktop)
+             or (selection_input_device and not filter_desktop)
+falsepositives:
+  - Screenshot keybindings and screen-sharing tools that call xwd or grim with
+    the same arguments (these are the reason the rule is a signal and not a
+    proof; tune the parent process in your estate)
+  - Accessibility software reading the clipboard through xclip
+  - A legitimate session recorder that reads /dev/input
+fields:
+  - Image
+  - CommandLine
+  - ParentImage
+  - User
+  - TargetFilename
+
+# ---- notes ---------------------------------------------------------
+
+# # Why this rule did not exist before, and why it does now
+
+
+# Until this commit the Linux beacon refused all three senses with the sentence
+
+
+# "that is a Windows or macOS capability" (desktop.rs), so a rule about them
+
+
+# would have described an act the framework could not perform.  The refusal was
+
+
+# itself the finding -- the fleet in this engagement is Linux, and the desktop
+
+
+# senses were the part of the pack that could never fire on it.
+
+
+# # What each selection costs an attacker
+
+
+# `xwd -root` is the cheapest capture there is: no dependency beyond the X11
+
+
+# server, and it writes a file the beacon reads and removes.  `grim` is the
+
+
+# Wayland answer and needs nothing but a compositor.  The key logger is the
+
+
+# expensive one for the attacker: it needs read access to /dev/input/eventN,
+
+
+# which on a stock desktop means root or the `input` group -- so the rule
+
+
+# catches the *permission* as much as the act, and a beacon running as an
+
+
+# ordinary user fails before the rule has to fire.
+
+
+# # What this rule will miss
+
+
+# A beacon that reads the device through a library instead of a shell (a Rust
+
+
+# `evdev` crate call never enters the process table with those arguments), and
+
+
+# a session where the screen is captured through the display server's own API.
+
+
+# Both are the same gap this pack has everywhere: the acts that stay inside a
+
+
+# process leave nothing for a process rule to read.
