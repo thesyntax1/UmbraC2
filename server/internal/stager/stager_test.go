@@ -281,14 +281,25 @@ func TestThePOSIXStagerRuns(t *testing.T) {
 		if err != nil {
 			t.Fatalf("run %d: the stager failed to run: %v\n%s\n%s", run, err, out, script)
 		}
+		// The payload writes `seen` with a shell redirection, and a
+		// redirection *creates* the file before `printf` puts anything in
+		// it.  So "the file exists" is not "the write finished": a reader
+		// that stops at the first successful ReadFile can see a zero-byte
+		// file and compare against nothing.  That is not hypothetical -- it
+		// is what failed in CI under load while passing 240 runs locally,
+		// and it read as a stager fault ("the beacon never saw the
+		// server") when the stager had done nothing wrong.
+		//
+		// The wait is for *content*, not for existence, and it also gives
+		// up after three seconds instead of reporting whatever it had.
 		var got []byte
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
-			var err error
-			if got, err = os.ReadFile(seen); err == nil {
+			if data, err := os.ReadFile(seen); err == nil && len(data) > 0 {
+				got = data
 				break
 			}
-			time.Sleep(5 * time.Millisecond)
+			time.Sleep(2 * time.Millisecond)
 		}
 		for _, want := range []string{o.Server, TransportTCP, hex.EncodeToString(o.PSK), "5"} {
 			if !strings.Contains(string(got), want) {

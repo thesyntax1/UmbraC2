@@ -274,6 +274,14 @@ lives in `defense/` and is not built into any artefact.
   the intersection of its members' reach; an `os` the console does not know is
   reported, not guessed; and an empty fleet prints "nothing to measure" rather
   than `0 of 12`.
+- **A stager test that failed under load, and had nothing to do with the
+  stager.** `TestThePOSIXStagerRuns` waits for the payload to write what it
+  sees, but the payload writes it with a shell redirection -- which *creates*
+  the file before `printf` fills it. The test stopped at the first successful
+  `ReadFile`, compared a zero-byte file against the expected values, and
+  reported "the beacon never saw the server" about a beacon that had run
+  correctly. It passed 240 runs locally and failed in CI; the wait is now for
+  **content**, not for existence.
 - **The evidence.** `GET /api/evidence` grades the promise a rule makes with
   its `fields` list against the two files that answer it: the rule's own
   condition (a column it matches on must exist) and the telemetry map (the
