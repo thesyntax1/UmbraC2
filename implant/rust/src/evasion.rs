@@ -1,6 +1,8 @@
 //! Evasion: the AMSI and ETW interfaces the implant may blunt.
 //! Windows only; raw FFI, no new crates.
 
+use std::os::raw::c_void;
+
 /// Blunt AmsiScanBuffer: make its first byte a RET so the scan always
 /// reports "clean".  The page is flipped to PAGE_EXECUTE_READWRITE for
 /// the write and restored afterwards.

@@ -264,7 +264,7 @@ mod ntdll {
     }
 }
 
-    fn last_error() -> String {
+    pub fn last_error() -> String {
         format!("windows error {}", unsafe { GetLastError() })
     }
 
