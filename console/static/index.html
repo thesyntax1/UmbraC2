@@ -272,6 +272,7 @@ const AREAS = [
   ["operator", "Target operations", "ops"],
   ["task", "Tasks", "ops"],
   ["pivot", "Pivot & reach", "ops"],
+  ["p2p", "Peer link", "ops"],
   ["vault", "Credentials", "ops"],
   ["team", "Team", "ops"],
   ["approval", "Approvals", "ops"],
@@ -2501,6 +2502,16 @@ VIEWS.pivot = (view) => areaPage(view, "Pivot & reach",
       actionPanel("transports", form(p, draw, "transport", "transport.get")),
       actionPanel("the map, from the server", form(p, draw, "pivot-map", "pivot.map")),
       actionPanel("sessions to pivot from", form(p, draw, "session", "sessions.list")))));
+
+VIEWS.p2p = (view) => areaPage(view, "Peer link",
+  "The client half of a pivot: an agent dials the listener instead of the server dialling it. "
+  + "Over TCP it is a port; over a Windows named pipe it is nothing a network sensor can see, "
+  + "which is the point and also the reason this page says which one you are asking for.",
+  (p, draw) => el("div", { class: "grid2" },
+    actionPanel("dial a peer (TCP)", form(p, draw, "p2p", "task.submit")),
+    actionPanel("dial a named pipe", form(p, draw, "p2p", "task.submit")),
+    actionPanel("the pivots that exist", form(p, draw, "pivot", "pivot.list")),
+    actionPanel("queue anything else", form(p, draw, "task", "task.submit"))));
 
 VIEWS.vault = (view) => areaPage(view, "Credentials",
   "The vault shows the shape of the material and never the value. That is fetched on purpose, "

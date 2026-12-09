@@ -22,6 +22,10 @@ pub const COMPILED_HTTP_PATH: &str = match option_env!("UMBRA_HTTP_PATH") {
     Some(v) => v,
     None => "/api/v1/beacon",
 };
+pub const COMPILED_HTTP_PROFILE: &str = match option_env!("UMBRA_HTTP_PROFILE") {
+    Some(v) => v,
+    None => "",
+};
 pub const COMPILED_PSK: &str = match option_env!("UMBRA_PSK") {
     Some(v) => v,
     None => "",
@@ -148,6 +152,10 @@ pub struct Config {
     /// The Host header of the HTTP requests (domain fronting). An empty
     /// value means "host:port".
     pub http_host_header: String,
+    /// The HTTP traffic profile: a built-in name (`stock`, `office365`, `cdn`,
+    /// `health`) or profile text.  Empty means the stock channel, which is
+    /// what every beacon before profiles existed spoke.
+    pub http_profile: String,
     /// The bucket size the HTTP request bodies are padded to (0 = off).
     pub http_pad: u32,
     /// The SOCKS5 proxy the beacon dials through (empty = direct).
@@ -292,6 +300,7 @@ impl Config {
             ws_path: pick("UMBRA_WS_PATH", COMPILED_WS_PATH),
             ws_host_header: pick("UMBRA_WS_HOST_HEADER", COMPILED_WS_HOST_HEADER),
             http_host_header: pick("UMBRA_HTTP_HOST_HEADER", COMPILED_HTTP_HOST_HEADER),
+            http_profile: pick("UMBRA_HTTP_PROFILE", COMPILED_HTTP_PROFILE),
             http_pad: pick("UMBRA_HTTP_PAD", COMPILED_HTTP_PAD)
                 .parse::<u32>()
                 .map_err(|_| "UMBRA_HTTP_PAD must be an integer".to_string())?,
@@ -339,6 +348,9 @@ impl Config {
                 "UMBRA_HTTP_HOST_HEADER".to_string(),
                 self.http_host_header.clone(),
             ));
+        }
+        if !self.http_profile.is_empty() {
+            env.push(("UMBRA_HTTP_PROFILE".to_string(), self.http_profile.clone()));
         }
         if self.http_pad > 0 {
             env.push(("UMBRA_HTTP_PAD".to_string(), self.http_pad.to_string()));

@@ -239,6 +239,77 @@ jobs:
             sh ../../scripts/ci_tail.sh cargo check --locked --all-targets --target "$target" --message-format=short || exit $?
           done
 
+  rust-macos-runtime:
+    # The job above proves the macOS code *compiles*.  This one proves it
+    # *runs*, which is the only claim worth making: `cargo check` on Linux
+    # type-checks the frameworks without linking them, and a framework that
+    # does not link is a beacon that does not start.
+    #
+    # The runner is a real mac (macos-latest, arm64).  It has no display, so
+    # `screen` and `keylog` fail there for the reason a headless Mac fails:
+    # no window server, no accessibility permission.  The steps assert on
+    # exactly that, and on the capabilities that must work headless --
+    # which is what makes the green tick mean something.
+    name: rust beacon (runs on a real macOS host)
+    runs-on: macos-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: implant/rust
+    steps:
+      - uses: actions/checkout@v4           # zizmor: ignore[unpinned-uses]
+      - uses: dtolnay/rust-toolchain@stable # zizmor: ignore[unpinned-uses]
+      - name: the host the run happens on
+        run: |
+          uname -a
+          sw_vers
+          rustc --version
+          # the frameworks the beacon links, present or the build below fails
+          ls -1 /System/Library/Frameworks/CoreGraphics.framework \
+                /System/Library/Frameworks/CoreFoundation.framework
+      - name: the tests of the target
+        run: sh ../../scripts/ci_tail.sh cargo test --locked --all-targets --message-format=short
+      - name: build the binary for this host
+        run: sh ../../scripts/ci_tail.sh cargo build --locked
+      - name: the artefact is a Mach-O for this architecture
+        run: |
+          file target/debug/umbra-beacon
+          file target/debug/umbra-beacon | grep -q 'Mach-O'
+      - name: the desktop probe on a real Mac
+        run: |
+          # `--selftest` prints one line per capability with what it did.
+          # The exit code is the protocol half; the desktop half is asserted
+          # here because a headless runner is allowed to fail capture and is
+          # not allowed to fail *silently*.
+          set -o pipefail
+          target/debug/umbra-beacon --selftest | tee /tmp/selftest.txt
+          grep -q '^desktop: macos$' /tmp/selftest.txt
+          grep -qE '^  screen +built +' /tmp/selftest.txt
+          grep -qE '^  clipboard +built +' /tmp/selftest.txt
+          grep -qE '^  keylog +built +' /tmp/selftest.txt
+          # every capability says why it failed, and none of them claim to have
+          # run while carrying an error: the line format is the guarantee
+          if grep -E '^  [a-z]+ +built +ran +.*(could not|refused|no such)' /tmp/selftest.txt; then
+            echo "a capability claims to have run and reports a failure" >&2
+            exit 1
+          fi
+      - name: the clipboard really works on this host
+        run: |
+          # pbpaste is what the macOS clipboard path calls, and a runner with
+          # no window server still has a pasteboard.  This is the one desktop
+          # capability a headless Mac has, so it is the one asserted as *ran*.
+          printf 'umbra probe' | pbcopy
+          out=$(target/debug/umbra-beacon --selftest | grep -E '^  clipboard')
+          echo "$out"
+          echo "$out" | grep -q 'ran'
+      - name: upload the report
+        if: always()
+        uses: actions/upload-artifact@v4     # zizmor: ignore[unpinned-uses]
+        with:
+          name: macos-runtime-report
+          path: /tmp/selftest.txt
+          if-no-files-found: warn
+
   rust-windows:
     name: rust beacon (the windows target compiles)
     runs-on: ubuntu-latest

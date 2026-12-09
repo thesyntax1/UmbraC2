@@ -890,3 +890,144 @@ pub fn keylog_to_file(path: &str, seconds: u64) -> Result<String, String> {
     });
     Ok(report)
 }
+
+// ---------------------------------------------------------------------------
+// The runtime probe
+// ---------------------------------------------------------------------------
+
+/// What one desktop capability did when it was actually called.
+///
+/// The difference between "the macOS code compiles" and "the macOS code runs"
+/// is the whole reason this type exists.  A cross-compiled `cargo check` on
+/// Linux proves the first and says nothing about the second: the frameworks
+/// are linked only on a mac, `screencapture` exists only on a mac, and the
+/// accessibility permission an event tap needs is granted only by a mac.  So
+/// the checks below *call* the code and report what happened, and the caller
+/// -- `--selftest` in CI, an operator on a target -- sees the truth instead of
+/// a compile result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Probe {
+    /// The capability: `screen`, `clipboard`, `keylog`, `persistence`.
+    pub what: &'static str,
+    /// Whether the capability is built for this platform at all.
+    pub built: bool,
+    /// Whether calling it succeeded.
+    pub ran: bool,
+    /// What the call said: the byte count, the reason it was refused.
+    pub detail: String,
+}
+
+impl Probe {
+    /// The one line the operator and the CI log both read.
+    pub fn line(&self) -> String {
+        format!(
+            "{:<12} {:<6} {:<6} {}",
+            self.what,
+            if self.built { "built" } else { "absent" },
+            if self.ran { "ran" } else { "failed" },
+            self.detail
+        )
+    }
+}
+
+/// Call every desktop capability and report what each one did.
+///
+/// The probe is deliberately not a test: a test asserts, and this reports.
+/// A CI runner has no display, so `screen` fails there and that is a *fact
+/// about the runner*, not a broken build -- the probe says which, and the
+/// workflow asserts on the capabilities a headless runner can actually have.
+pub fn probe() -> Vec<Probe> {
+    let mut out = Vec::new();
+
+    match screen() {
+        Ok(bytes) => out.push(Probe {
+            what: "screen",
+            built: true,
+            ran: true,
+            detail: format!("{} bytes", bytes.len()),
+        }),
+        Err(e) => out.push(Probe {
+            what: "screen",
+            built: true,
+            ran: false,
+            detail: e,
+        }),
+    }
+
+    match clipboard() {
+        Ok(text) => out.push(Probe {
+            what: "clipboard",
+            built: true,
+            ran: true,
+            detail: format!("{} chars", text.chars().count()),
+        }),
+        Err(e) => out.push(Probe {
+            what: "clipboard",
+            built: true,
+            ran: false,
+            detail: e,
+        }),
+    }
+
+    // The key logger is opened for a second and then dropped: enough for the
+    // tap to be created or refused, short enough that a CI run does not sit
+    // on it.  The tap is the one capability that fails for a *reason worth
+    // reporting* -- no accessibility permission -- so its failure is a fact
+    // the operator needs, not a fault of the build.
+    match keylog(1) {
+        Ok(stream) => {
+            drop(stream);
+            out.push(Probe {
+                what: "keylog",
+                built: true,
+                ran: true,
+                detail: "the event tap opened and was closed".to_string(),
+            });
+        }
+        Err(e) => out.push(Probe {
+            what: "keylog",
+            built: true,
+            ran: false,
+            detail: e,
+        }),
+    }
+
+    out
+}
+
+#[cfg(test)]
+mod probe_tests {
+    use super::*;
+
+    #[test]
+    fn the_probe_reports_every_capability_it_has() {
+        let probes = probe();
+        let names: Vec<&str> = probes.iter().map(|p| p.what).collect();
+        for want in ["screen", "clipboard", "keylog"] {
+            assert!(names.contains(&want), "{want} is missing from {names:?}");
+        }
+    }
+
+    #[test]
+    fn a_failed_probe_says_why_and_does_not_lie_about_running() {
+        // on this runner there is no display, so at least one of them fails --
+        // and the point of the test is that a failure carries a reason and a
+        // false `ran`, never a "true" with an error in the detail
+        for probe in probe() {
+            if probe.ran {
+                assert!(!probe.detail.contains("could not"), "{}", probe.line());
+            } else {
+                assert!(!probe.detail.is_empty(), "{} says nothing about why", probe.line());
+            }
+        }
+    }
+
+    #[test]
+    fn every_line_names_the_capability_and_the_verdict() {
+        for probe in probe() {
+            let line = probe.line();
+            assert!(line.contains(probe.what));
+            assert!(line.contains(if probe.ran { "ran" } else { "failed" }), "{line}");
+        }
+    }
+}

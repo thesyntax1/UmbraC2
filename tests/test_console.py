@@ -853,6 +853,14 @@ def test_every_declared_field_survives_to_wire(catalog):
             target = argmap.get(dest, argmap.get("--" + dest, "missing"))
             if target in (None, "missing"):
                 continue                      # dropped on purpose, or not mapped
+            if target.startswith("args:"):
+                # the field is a member of the call's `args` object, not a
+                # top-level field: `p2p` posts one task whose args carry the
+                # action and the address or pipe name it dials
+                member = target[5:]
+                if member not in wire.get("args", {}):
+                    problems.append(f"{command.path}: {dest} is drawn and never sent (args.{member})")
+                continue
             sent = target[:-5] if target.endswith(":list") else target
             if sent not in wire:
                 problems.append(f"{command.path}: {dest} is drawn and never sent")

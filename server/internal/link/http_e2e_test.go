@@ -32,7 +32,15 @@ type httpAgent struct {
 
 func newHTTPServer(t *testing.T) (*link.Server, *hub.Hub, string) {
 	t.Helper()
+	return newHTTPServerWith(t, nil)
+}
+
+// newHTTPServerWith is newHTTPServer with traffic profiles: the map is what the
+// server is configured with, so a test can add a shape and dial it.
+func newHTTPServerWith(t *testing.T, profiles map[string]string) (*link.Server, *hub.Hub, string) {
+	t.Helper()
 	cfg := config.Default()
+	cfg.Server.HTTPProfiles = profiles
 	cfg.Server.AgentListen = ""
 	cfg.Server.OperatorListen = ""
 	cfg.Server.HTTPListen = "127.0.0.1:0"
@@ -99,6 +107,19 @@ func (a *httpAgent) post(t *testing.T, url string, frames ...[]byte) ([][]byte, 
 // dialHTTP performs the bootstrap POST and returns an authenticated agent.
 func dialHTTP(t *testing.T, addr, id string) *httpAgent {
 	t.Helper()
+	return dialWith(t, id, "http://"+addr+"/api/v1/beacon", func(frame []byte) ([]byte, int) {
+		return postRaw(t, "http://"+addr+"/api/v1/beacon", frame)
+	})
+}
+
+// dialWith is the handshake, with the wire left to the caller: the stock
+// channel posts plain bytes to the beacon route, and a profiled channel posts
+// base64 to wherever its profile says.  Everything below the first POST -- the
+// key exchange, the HELLO_ACK check, the session derivation -- is one code
+// path, because the profile is a wrapper around the protocol and not a second
+// protocol.
+func dialWith(t *testing.T, id, base string, send func([]byte) ([]byte, int)) *httpAgent {
+	t.Helper()
 	suite := wire.SuiteAES256GCM
 	kp, err := crypt.NewX25519Keypair()
 	if err != nil {
@@ -131,18 +152,9 @@ func dialHTTP(t *testing.T, addr, id string) *httpAgent {
 		t.Fatal(err)
 	}
 
-	agent := &httpAgent{base: "http://" + addr + "/api/v1/beacon"}
-	resp, err := http.Post(agent.base, "application/octet-stream", bytes.NewReader(frame))
-	if err != nil {
-		t.Fatalf("bootstrap post: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("bootstrap rejected: %d", resp.StatusCode)
-	}
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
+	raw, status := send(frame)
+	if status != http.StatusOK {
+		t.Fatalf("bootstrap rejected: %d", status)
 	}
 	ackFrames, err := wire.SplitFrames(raw)
 	if err != nil {
@@ -189,6 +201,7 @@ func dialHTTP(t *testing.T, addr, id string) *httpAgent {
 	if err != nil {
 		t.Fatal(err)
 	}
+	agent := &httpAgent{base: base}
 	agent.sess = sess
 	agent.sid = hex.EncodeToString(sid)
 	return agent
@@ -377,4 +390,62 @@ func TestHTTPRepliesAreLengthDelimitedAndReusable(t *testing.T) {
 	if reused == 0 {
 		t.Fatal("the second POST opened a new connection instead of reusing the first")
 	}
+}
+
+// postRaw sends one POST whose body is exactly body and returns the reply.
+func postRaw(t *testing.T, url string, body []byte) ([]byte, int) {
+	t.Helper()
+	resp, err := http.Post(url, "application/octet-stream", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("post %s: %v", url, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read %s: %v", url, err)
+	}
+	return raw, resp.StatusCode
+}
+
+// dialHTTPProfile completes the handshake through a traffic profile: the
+// bootstrap goes to the profile's path with no session id yet, and every body
+// is wrapped the way the profile wraps it.
+func dialHTTPProfile(t *testing.T, addr, id string, profile link.HTTPProfile) *httpAgent {
+	t.Helper()
+	base := "http://" + addr + profile.Prefix
+	return dialWith(t, id, base, func(frame []byte) ([]byte, int) {
+		raw, status := postRaw(t, base+"?n=0", profile.Encode(frame))
+		if status != http.StatusOK {
+			return raw, status
+		}
+		plain, err := profile.DecodeBody(raw)
+		if err != nil {
+			t.Fatalf("decode HELLO_ACK: %v", err)
+		}
+		return plain, status
+	})
+}
+
+// postProfile sends frames through a profile, with the session id where the
+// profile puts it.
+func (a *httpAgent) postProfile(t *testing.T, profile link.HTTPProfile, frames ...[]byte) ([][]byte, int) {
+	t.Helper()
+	var body bytes.Buffer
+	for _, f := range frames {
+		body.Write(f)
+	}
+	url := a.base + "?cid=" + a.sid + "&n=1"
+	raw, status := postRaw(t, url, profile.Encode(body.Bytes()))
+	if status != http.StatusOK {
+		return nil, status
+	}
+	plain, err := profile.DecodeBody(raw)
+	if err != nil {
+		t.Fatalf("decode reply: %v", err)
+	}
+	replies, err := wire.SplitFrames(plain)
+	if err != nil {
+		t.Fatalf("split reply: %v", err)
+	}
+	return replies, status
 }

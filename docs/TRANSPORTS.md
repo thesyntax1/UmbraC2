@@ -233,6 +233,59 @@ prefix of the body grows with the body.
 The bucket has to be between 256 and 65536 bytes; `0` switches the padding
 off.
 
+### The shape of the traffic
+
+Padding changes the *length* of a request; a traffic profile changes what the
+request *is*. A profile is a short list of directives, and both ends read the
+same list — the beacon to write, the server to read:
+
+```
+method: POST
+uri: /owa/service.svc?action=GetItem&id={sid}
+type: text/plain; charset=utf-8
+encode: base64
+header Accept: text/html,application/xhtml+xml
+header User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
+```
+
+| directive | meaning |
+|---|---|
+| `method` | `GET`, `POST`, `PUT` or `PATCH`. A `GET` carries the frame in the query string, so its `encode` must be `raw` |
+| `uri` | where the request goes. `{sid}` is the session id and `{n}` the body length; a template that names neither gets the id after the path, which is what the stock channel does |
+| `type` | the `Content-Type` of the request |
+| `encode` | `raw`, `base64` or `hex` — in both directions: the reply comes back in the encoding of the request |
+| `header` | any header except `Host`, `Content-Length` and `Connection`, which belong to the transport. A value may not break the line and may not pass 900 bytes |
+
+Four profiles ship in both ends so a name is enough:
+`stock` (the old channel, byte for byte), `office365`, `cdn` and `health`.
+
+```bash
+# the beacon, at build time
+UMBRA_HTTP_PROFILE=office365 cargo build --release
+umbra-beacon --http-profile office365 --check     # prints what it resolved to
+
+# the server, in its config: the same text, so the two sides cannot drift
+#   [server.http_profiles]
+#   office365 = """method: POST
+#   uri: /owa/service.svc?action=GetItem&id={sid}
+#   ..."""
+```
+
+The stock profile is a profile like any other, so a beacon built before
+profiles existed still reaches a server that has them: the older shape was
+never a special case, it was the shape nobody had to name.
+
+**The bug this feature had, and why it is written down.** The implant's own
+parser split a line on the first `:`. That is right for `method: POST` and
+wrong for `header Accept: text/html`, where the first colon is inside the
+value: the key came out `header Accept` and **every profile the build shipped
+was refused by the build that shipped it**. Two things hid it — the unit test
+called `resolve(name, "")`, which returns the default profile without parsing
+anything, and no compiler on the maintenance machine could run the test. The
+fix is to split at the first `:` *or* whitespace, whichever comes first, and
+the guard is a Go test that reads the Rust source, parses the same strings and
+fails if the two ends disagree.
+
 ## 9. Choosing a transport
 
 | situation | transport |

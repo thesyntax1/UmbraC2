@@ -428,10 +428,17 @@ impl Beacon {
                 c.connect().map_err(|e| format!("connect {server}: {e}"))?;
                 Box::new(c)
             }
-            Transport::Http => Box::new(
-                HttpChannel::new(server, &self.cfg.http_path, &self.cfg.http_host_header)
-                    .map_err(|e| format!("http channel: {e}"))?,
-            ),
+            Transport::Http => {
+                let channel =
+                    HttpChannel::new(server, &self.cfg.http_path, &self.cfg.http_host_header)
+                        .map_err(|e| format!("http channel: {e}"))?;
+                // The profile is resolved once, here, so a name that does not
+                // exist is an error at the first connection instead of a
+                // beacon that looks configured and speaks the stock shape.
+                let profile = crate::profile_http::resolve(&self.cfg.http_profile, "")
+                    .map_err(|e| format!("http profile: {e}"))?;
+                Box::new(channel.with_profile(profile))
+            }
             Transport::Dns => Box::new(
                 crate::dns::DnsChannel::new(
                     &self.cfg.dns_resolver,
@@ -1280,6 +1287,7 @@ mod tests {
             ws_path: "/api/v1/beacon".into(),
             ws_host_header: String::new(),
             http_host_header: String::new(),
+            http_profile: String::new(),
             http_pad: 0,
             sleep_obfuscate: true,
             proxy: String::new(),
@@ -1323,6 +1331,7 @@ mod tests {
             ws_path: "/api/v1/beacon".into(),
             ws_host_header: String::new(),
             http_host_header: String::new(),
+            http_profile: String::new(),
             http_pad: 0,
             sleep_obfuscate: false,
             proxy: String::new(),

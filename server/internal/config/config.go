@@ -56,8 +56,14 @@ type Server struct {
 	OperatorListen string `json:"operator_listen"`
 	HTTPListen     string `json:"http_listen"`
 	HTTPPath       string `json:"http_path"`
-	HTTPTLSCert    string `json:"http_tls_cert"`
-	HTTPTLSKey     string `json:"http_tls_key"`
+	// HTTPProfiles are the traffic profiles the HTTP listener also accepts,
+	// by name.  The stock route is always served; a name in this map adds a
+	// second shape (see link.ParseHTTPProfile).  The value is the profile text
+	// -- the same directives the implant reads -- so a server and a beacon are
+	// configured from one description.
+	HTTPProfiles map[string]string `json:"http_profiles,omitempty"`
+	HTTPTLSCert  string            `json:"http_tls_cert"`
+	HTTPTLSKey   string            `json:"http_tls_key"`
 	// HTTPHostHeader is the Host header the beacon is expected to send.
 	// It is what makes domain fronting possible: the TCP connection goes
 	// to the C2 address, the Host header names a fronting domain.

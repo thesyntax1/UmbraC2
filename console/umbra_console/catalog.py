@@ -206,6 +206,11 @@ SCHEMES: Dict[str, Dict[str, Any]] = {
     "kill": {"rpc": ["agents.kill"], "danger": "destructive"},
     "pivot": {"rpc": ["pivot.list", "pivot.open", "pivot.extend", "pivot.close",
                       "pivot.claim", "pivot.release", "pivot.map"], "danger": "write"},
+    # `p2p` is a task, not an RPC: the agent runs the client half of the
+    # peer link, and the reply is the task result.  Its pipe form opens no
+    # port, which is why it is a separate verb an operator can find rather
+    # than a flag on a page about listeners.
+    "p2p": {"rpc": ["task.submit"], "danger": "write"},
     "vpn": {"rpc": ["vpn.status", "vpn.peers", "vpn.allocate", "vpn.routes",
                     "vpn.route", "vpn.ping"], "danger": "write"},
     "armory": {"rpc": ["armory.list", "armory.search", "armory.needs", "armory.versions",
@@ -348,6 +353,14 @@ ARG_MAP: Dict[str, Dict[str, Any]] = {
     "info": {"agent": "id"},
     # `armory.run` posts the extension's own `args` object
     "run": {"agent": "id", "command": "name", "args": "args"},
+    # `p2p` posts one task whose args name the half of the link this agent
+    # runs: the action, and the host/port or pipe name it dials.
+    # The task is `task.submit {id, kind: "p2p", args: {...}}`: three form
+    # fields collapse into one object, which is the one place a plain
+    # destination map cannot say what it means.  `args:` is the marker the
+    # mapping code reads for it, and the fields it names are the args.
+    "p2p": {"agent": "id", "action": "args:action", "host": "args:host",
+            "port": "args:port", "name": "args:name"},
     "workflow": {"*": True},
     "task": {"agent": "id", "kind": "kind", "args": "args",
              "deadline": "deadline"},
@@ -865,7 +878,8 @@ _GROUPS = {
                 "browser-creds", "keylog-file", "scan", "recon", "domain-map", "migrate",
                 "persist", "unpersist", "persist-list", "persist-verify", "persist-migrate",
                 "persist-health", "persist-report"],
-    "Pivot": ["pivot", "vpn", "armory", "alias", "run", "stager", "session", "suggest"],
+    "Pivot": ["pivot", "p2p", "vpn", "armory", "alias", "run", "stager", "session",
+              "suggest"],
     "Credentials": ["creds-list", "creds-search", "creds-export"],
     "Defence": ["hunt", "baseline", "canary", "silence", "onboard", "tag-rule", "tag",
                 "policy", "health", "compare", "hygiene", "clean", "scrub"],
@@ -882,6 +896,21 @@ def _group_of(name: str) -> str:
     return _GROUP_OF.get(name, "Other")
 
 
+def wire_of(command: Command, dest: str):
+    """The destination of one form field, or None when the form does not send it.
+
+    Both spellings of a declaration are read, the way `to_wire` reads them, and
+    a `args:name` target means the field is sent -- as a member of the call's
+    `args` object rather than at its top level.  Asking this question in one
+    place is what keeps the page and the call in step: a field the page draws
+    and this function hides is a field that would be dropped silently.
+    """
+    argmap = command.argmap
+    if argmap.get("*"):
+        return dest
+    return argmap.get(dest, argmap.get("--" + dest, None))
+
+
 def sent_fields(command: Command) -> List[str]:
     """The form destinations this command actually puts on the wire.
 
@@ -891,19 +920,17 @@ def sent_fields(command: Command) -> List[str]:
     asks the operator for values that change nothing.  The page draws only
     what the map keeps.
     """
-    argmap = command.argmap
     dests = [a.dest for a in command.args] + [o.dest for o in command.options]
-    if argmap.get("*"):
+    if command.argmap.get("*"):
         return [d for d in dests if d not in _CLI_ONLY]
     kept = []
     for dest in dests:
-        target = argmap.get(dest, argmap.get("--" + dest, ""))
+        target = wire_of(command, dest)
         # A name in `_CLI_ONLY` is the CLI's own -- unless this command's map
         # names it as a field of the call.  `source` is which shelf an alias
         # came from for `run`, and the host a migration starts on for
         # `persist-migrate`; the flag is the same word and the meaning is not.
-        named = argmap.get(dest, argmap.get("--" + dest, None))
-        if dest in _CLI_ONLY and named is None:
+        if dest in _CLI_ONLY and target is None:
             continue
         if target not in (None, ""):
             kept.append(dest)
@@ -947,7 +974,22 @@ def to_wire(command: Command, values: Dict[str, Any]) -> Dict[str, Any]:
             wire = wire[:-5]
             out[wire] = [part.strip() for part in str(value).split(",") if part.strip()]
             continue
+        # `args:` means the field is a member of the RPC's `args` object, not a
+        # top level field of it: `p2p` posts one task whose args carry the
+        # action and the address or the pipe name.
+        if wire.startswith("args:"):
+            member = wire[5:]
+            # a zero port and an empty host are the CLI's defaults, not
+            # instructions: the agent decides what an absent key means, and a
+            # key that says "0" is not absent
+            if value in (None, "", 0):
+                continue
+            out.setdefault("args", {})[member] = value
+            continue
         out[wire] = value
+    # `kind` is not a form field of a task wrapper: the verb is the kind
+    if command.path == "p2p":
+        out["kind"] = "p2p"
     return out
 
 

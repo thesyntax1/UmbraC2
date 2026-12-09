@@ -435,10 +435,10 @@
       "kind": "name",
       "confidence": "low",
       "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-      "note": "the implanted User-Agent is a common browser string and is NOT an indicator by itself; listed so a defender knows what a default build sends, and does not chase it",
-      "source": "implant/rust/src/transport.rs",
+      "note": "the stock HTTP profile's User-Agent is a common browser string and is NOT an indicator by itself; listed so a defender knows what a default build sends, and does not chase it. The other built-in profiles (office365, cdn, health) each send their own, so this one is the *stock* profile only",
+      "source": "implant/rust/src/profile_http.rs",
       "source_literal": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-      "source_ref": "509"
+      "source_ref": "237"
     },
     {
       "id": "android.package",

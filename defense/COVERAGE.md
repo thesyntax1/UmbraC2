@@ -39,7 +39,7 @@ reading files, and it would fire on every process on every host.
 | `exit` | out of scope | — | — | — | the end of a session |
 | `ping` | out of scope | — | — | — | a keepalive |
 | `tunnel` | **covered** | UmbraC2_Peer_And_Tunnel_Strings | memory rule | YARA (files or a capture) | the tunnel labels in a capture |
-| `p2p` | **covered** | UmbraC2_Peer_And_Tunnel_Strings | memory rule | YARA (files or a capture) | the p2p hello and ack labels |
+| `p2p` | **covered** | UmbraC2_Peer_And_Tunnel_Strings | memory rule | YARA (files or a capture) | the p2p hello and ack labels, over TCP and over a Windows named pipe (no port to see in the pipe case) |
 | `bof` | partial | umbra_process_injection | Sysmon 8 | sigma: eql, esql, lucene, splunk | the COFF object runs in memory; only the thread it creates is visible |
 | `ext` | partial | umbra_process_injection | Sysmon 8 | sigma: eql, esql, lucene, splunk | a module mapped into the beacon; the load itself leaves no file |
 | `wasm` | blind | — | — | — | an interpreter inside the beacon: no syscall, no file, no log |

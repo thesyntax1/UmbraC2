@@ -108,6 +108,7 @@ of this page is CI-only.  Three jobs, one commit (`93b679c`):
 | `rust beacon` | `cargo check --locked --all-targets` + `cargo test --locked --all-targets` + `cargo build --locked --release` + `--selftest` | **green** |
 | `rust beacon (--features chacha)` | the same four, with `--features chacha` | **green** |
 | `rust beacon (the macOS target compiles)` | `cargo check --locked --all-targets --target x86_64-apple-darwin` and `aarch64-apple-darwin` | **green** |
+| `rust beacon (runs on a real macOS host)` | `cargo test` + `cargo build` + `--selftest` on `macos-latest` | **green when the run job passes; see §4a** |
 
 The test log of the run — read from the temporary `ci/log-rust` branch, because
 the job log itself sits on a blob host this machine cannot reach — says:
@@ -150,11 +151,47 @@ code, not a wrong assertion:
 
 **What this does not prove.**  It compiles and its own tests pass; it has not
 been run against a real server from Rust (the Go and Python beacons have been),
-the macOS target is type-checked on Linux and never linked or executed, the
+the macOS target is type-checked on Linux, and the new run job on a real Mac
+has not been green yet at the time of this line -- it is asserted by a
+workflow, not by a run in this checkout -- the
 `chacha` job proves the suite runs with that feature, not that an operator uses
 it, and **no job in the matrix compiles the Windows-gated code** — 118
 `cfg(windows)` blocks across 18 files, including its own `keylog_to_file`.
 Round 5 fixed the Windows twin by reading it.  That is a reading, not a build.
+
+### 4a. The macOS target, executed
+
+**The gap this closes.**  The macOS job above cross-compiles from Linux and
+runs `cargo check`: it proves the macOS code *type-checks* against the two
+Apple targets, and it links **nothing** — a framework that is declared but
+never linked is a beacon that fails at load, on the target, where nobody is
+watching.  Every claim about macOS in this repository was a compile claim.
+
+**What now runs.**  `rust beacon (runs on a real macOS host)` runs on
+`macos-latest` (arm64) and does four things the compile job cannot:
+
+| Step | What it proves |
+|---|---|
+| `ls /System/Library/Frameworks/{CoreGraphics,CoreFoundation}.framework` | the frameworks the beacon links exist on the host — the link would fail here, not on a target |
+| `cargo test --all-targets` | the crate's own tests pass **on macOS**, including the `cfg(target_os = "macos")` paths the Linux job never compiles into a binary |
+| `cargo build` + `file` | the artefact is a **Mach-O** for this architecture, not a cross-compiled object |
+| `--selftest` | every desktop capability is **called**, and its line is asserted: `desktop: macos`, then one `screen` / `clipboard` / `keylog` line with `built` and `ran`/`failed` |
+
+**Why the probe reports instead of asserting.**  A CI Mac has no window
+server, so `screencapture` and the CoreGraphics event tap fail there for a
+reason that is a fact about the runner, not a defect in the beacon: no
+display, no accessibility permission.  The probe prints what happened, the
+workflow asserts the *format* and the one capability a headless Mac does have
+(the pasteboard: `pbcopy` then `--selftest` must say `clipboard … ran`), and a
+capability that claims to have run while carrying an error fails the step.
+
+**What this still does not prove.**  A `macos-latest` runner is a real Mac,
+but it is not the target an operator meets: no display, no TCC permission to
+grant, no Gatekeeper prompt, no user session.  Screen capture and the key
+logger are therefore **verified to compile, link, load and call**, and
+**not** verified to produce a picture or a keystroke on a logged-in desktop.
+That last step needs a Mac with a person at it, and it is written here as
+unverified rather than implied by a green tick.
 
 ### The Windows target
 

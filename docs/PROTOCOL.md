@@ -483,7 +483,7 @@ Task kinds understood by the reference implants:
 | `exit` | — | beacon sends result, then BYE and terminates |
 | `ping` | — | `pong` |
 | `tunnel` | `stream` | opens a pivot callback session (§7.3) |
-| `p2p` | `action` (`connect`/`listen`), `host`, `port`, `stream` | peer-to-peer pivot link (§7.3) |
+| `p2p` | `action` (`connect`/`listen`/`pipe`), `host`, `port`, `name`, `stream` | peer-to-peer pivot link (§7.3); `pipe` dials a Windows named pipe instead of a port |
 | `bof` | `name`, `data` (bin, COFF object), `args` (list), `manifest` | in-memory COFF execution: output + exit code |
 | `ext` | `name`, `data` (bin, module), `args` (map), `manifest` | in-memory extension execution; the loader is named by the manifest (§7.2j) |
 | `wasm` | `name`, `data` (bin, webassembly module), `args` (map), `manifest` | the webassembly module runs in the interpreter: its output + its exit code |
@@ -1932,6 +1932,15 @@ peer hello   4-byte length | {id, pub, nonce, mac}
 peer ack     4-byte length | {id, pub, nonce, mac}
 then the ordinary umbra frames
 ```
+
+**A named pipe is one of those streams.** `p2p` with `action: pipe` and
+`name` opens `\\.\pipe\<name>` on Windows and runs the same handshake on the
+handle: the same hello, the same ack, the same frames.  Nothing above the
+stream changes, which is the point -- a pipe pivot opens no port, so there is
+no connection for a network sensor to see, and the peer link still carries
+the same labels in memory for the rule that reads them.  On a target that is
+not Windows the task fails with `a named pipe exists only on Windows` rather
+than reporting a link it could not open.
 
 | field | meaning |
 |---|---|

@@ -105,7 +105,14 @@ COVERED: dict[str, tuple[str, str, str, str]] = {
     "ldap.query": ("partial", "umbra_lateral_session", "Zeek conn (389)", "a read of the directory: 389 is in no rule of the pack"),
     "vpn": ("covered", "UmbraC2_Peer_And_Tunnel_Strings", "memory rule", "the umbra0 interface and the vpn labels"),
     "tunnel": ("covered", "UmbraC2_Peer_And_Tunnel_Strings", "memory rule", "the tunnel labels in a capture"),
-    "p2p": ("covered", "UmbraC2_Peer_And_Tunnel_Strings", "memory rule", "the p2p hello and ack labels"),
+    "p2p": ("covered", "UmbraC2_Peer_And_Tunnel_Strings", "memory rule",
+            "the p2p hello and ack labels, over TCP and over a Windows named pipe (no port to see in the pipe case)"),
+    # The note covers the pipe form of the link too, because it is the same
+    # kind with a different `action`: a pipe pivot opens no port, so Zeek has
+    # nothing to see and a network rule cannot fire.  What is on disk is the
+    # pipe path, and what is in a capture is the same peer hello as a TCP
+    # pivot.  The rule that fires is still the memory rule, and the operator
+    # reading this table is told which half of the link it covers.
 
     # ---- persistence and evasion -----------------------------------------
     "persist": ("covered", "umbra_persistence_*", "Sysmon 11/13, auditd", "the entry and the staged copy"),

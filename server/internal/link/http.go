@@ -51,6 +51,15 @@ func (s *Server) httpHandler() http.Handler {
 	path := s.httpPath()
 	mux.HandleFunc(path, s.handleBeaconHandshake)
 	mux.HandleFunc(path+"/", s.handleBeaconFrame)
+	// The profiles are offered to every request the routes above did not
+	// claim.  A profile's path is a *template*, not a route: `{sid}` and `{n}`
+	// sit in the middle of it (`/static/app.{n}.js`), so there is no prefix a
+	// mux could be mounted on.  The catch-all asks each profile in turn
+	// whether the request is its own, and the longest-prefix rule keeps the
+	// stock route and the artifact route ahead of it.
+	if len(s.httpProfiles()) > 1 {
+		mux.HandleFunc("/", s.profileHandler(s.httpProfiles()))
+	}
 	// The file store is served as well: the stager that pulls the beacon
 	// from the store of the server fetches it from here.
 	mux.HandleFunc("/api/v1/artifact/", s.handleArtifact)

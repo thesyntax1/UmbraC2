@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 use umbra_beacon::beacon::{Beacon, VERSION};
 use umbra_beacon::config::{self, Config, Transport};
-use umbra_beacon::{crypto, upk, wire};
+use umbra_beacon::{crypto, profile_http, upk, wire};
 
 fn main() -> ExitCode {
     match run() {
@@ -56,6 +56,19 @@ fn run() -> Result<(), String> {
     if let Some(v) = cli.http_path.take() {
         cfg.http_path = v;
     }
+    if let Some(v) = cli.http_profile.take() {
+        // A name is resolved against the built-ins here, so a typo fails at
+        // startup instead of producing a beacon nobody can reach.  The
+        // resolved *text* is stored, not the name: a build that ships with
+        // `--http-profile office365` must not depend on the built-in list at
+        // run time, or the same binary would change shape with an upgrade.
+        cfg.http_profile = if v.contains(':') {
+            v
+        } else {
+            let resolved = profile_http::resolve(&v, "")?;
+            resolved.to_text()
+        };
+    }
     if let Some(v) = cli.agent_id.take() {
         cfg.agent_id = v;
     }
@@ -91,6 +104,18 @@ fn run() -> Result<(), String> {
         println!("server      : {}", cfg.server);
         println!("transport   : {:?}", cfg.transport);
         println!("http_path   : {}", cfg.http_path);
+        if !cfg.http_profile.is_empty() {
+            match profile_http::resolve("", &cfg.http_profile) {
+                Ok(p) => {
+                    let d = p.describe();
+                    println!(
+                        "http profile: {} -- {} {} encoded as {}, {} header(s)",
+                        d["name"], d["method"], d["uri"], d["encode"], d["headers"]
+                    );
+                }
+                Err(e) => println!("http profile: REFUSED ({e})"),
+            }
+        }
         println!("agent_id    : {}", cfg.agent_id);
         println!("psk         : {} bytes (sha256 fingerprint {})", cfg.psk.len(), fingerprint(&cfg.psk));
         println!("sleep/jitter: {}s / {}%", cfg.sleep, cfg.jitter);
@@ -179,6 +204,17 @@ fn selftest() -> Result<(), String> {
         return Err("replay was accepted".into());
     }
     println!("selftest: ok (upk, aead, session, replay protection)");
+
+    // The protocol half above is the same everywhere.  The desktop half is the
+    // part a cross-compile cannot check: it is behind a cfg, it links
+    // frameworks that only exist on the target, and it calls tools of the
+    // system.  Printing what each capability actually did is what makes
+    // `--selftest` on a real mac worth running -- and what makes CI able to
+    // assert on it instead of on a compile result.
+    println!("desktop: {}", std::env::consts::OS);
+    for probe in umbra_beacon::desktop::probe() {
+        println!("  {}", probe.line());
+    }
     Ok(())
 }
 
@@ -192,6 +228,9 @@ struct Cli {
     /// The endpoint of the object store.
     s3_endpoint: Option<String>,
     http_path: Option<String>,
+    /// A traffic profile by name (`stock`, `office365`, `cdn`, `health`) or as
+    /// inline directives. Empty keeps the stock shape.
+    http_profile: Option<String>,
     agent_id: Option<String>,
     psk: Option<String>,
     sleep: Option<u64>,
@@ -216,6 +255,7 @@ impl Cli {
             pop3_addr: None,
             s3_endpoint: None,
             http_path: None,
+            http_profile: None,
             agent_id: None,
             psk: None,
             sleep: None,
@@ -244,6 +284,7 @@ impl Cli {
                 "--pop3" => cli.pop3_addr = Some(next(&mut i)?),
                 "--s3" => cli.s3_endpoint = Some(next(&mut i)?),
                 "--http-path" => cli.http_path = Some(next(&mut i)?),
+                "--http-profile" => cli.http_profile = Some(next(&mut i)?),
                 "--agent-id" | "-i" => cli.agent_id = Some(next(&mut i)?),
                 "--psk" | "-k" => cli.psk = Some(next(&mut i)?),
                 "--sleep" => cli.sleep = Some(next(&mut i)?.parse().map_err(|_| "--sleep: integer")?),
@@ -280,6 +321,8 @@ OPTIONS:
     --pop3 <host:port>        the POP3 server of the mail transport
     --s3 <host:port>          the endpoint of the object store
         --http-path <path>     HTTP beacon path (default /api/v1/beacon)
+        --http-profile <p>     HTTP traffic profile: stock, office365, cdn,
+                               health, or inline directives (uri/encode/...)
     -i, --agent-id <id>        agent identity shown to operators
     -k, --psk <hex>            pre-shared key (default: compiled-in)
         --sleep <seconds>      base beacon interval

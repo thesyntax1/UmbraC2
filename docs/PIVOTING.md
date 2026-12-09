@@ -103,6 +103,36 @@ agent is the same session: only the socket changes.  A named pipe is a
 Windows thing, so a server on another system refuses the request with a
 clear answer instead of waiting for a listener that will never come.
 
+#### The client half: `p2p --action pipe`
+
+A pipe pivot has two ends. The one above is the listener, which the server
+opens. The other end is the agent that *dials* it, and that is a task:
+
+```bash
+# the beacon on the far host opens \\.\pipe\umbra-1 and speaks the peer
+# handshake over the handle
+umbra p2p dmz-host --action pipe --name umbra-1
+
+# the same verb, over TCP, when a port is what you have
+umbra p2p dmz-host --action connect --host 10.1.2.3 --port 4444
+```
+
+Nothing above the stream changes: `tunnel::Link` and `serve_peer` are generic
+over the stream, so the peer hello, the X25519 exchange, the session keys, the
+rekey and the frames are the TCP link's, byte for byte. The pipe is a stream
+that happens to live in the object namespace of the host.
+
+Two consequences worth stating plainly:
+
+- **It is quiet on the wire and it is not quiet on the host.** No connection
+  leaves the machine, so Zeek has nothing to see and no network rule can fire;
+  what remains is the string `\\.\pipe\` and the running process, which is
+  why `defense/COVERAGE.md` rates the `p2p` kind `partial` for this form
+  instead of folding it into the TCP row.
+- **A host that is not Windows is told so.** `pipe_path` is checked before
+  anything is opened, and the task fails with `a named pipe exists only on
+  Windows` rather than reporting a link it never had.
+
 ### Limits
 
 Every limit is a hard number in `server/internal/pivot/pivot.go`:

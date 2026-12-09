@@ -42,12 +42,12 @@ const IO_TIMEOUT: Duration = Duration::from_secs(120);
 const POLL: Duration = Duration::from_millis(200);
 
 /// A sealed link to the team server or to a peer beacon.
-struct Link {
+struct Link<S: crate::pipe::ReadWrite> {
     session: Session,
-    stream: TcpStream,
+    stream: S,
 }
 
-impl Link {
+impl<S: crate::pipe::ReadWrite> Link<S> {
     fn send(&mut self, msg_type: u8, value: &Value) -> Result<(), String> {
         let frame = self
             .session
@@ -207,7 +207,7 @@ impl crate::transport::Channel for StreamChannel {
 }
 
 /// Serve pivot streams over a link until it fails.
-fn serve(mut link: Link, verbose: bool) -> Result<(), String> {
+fn serve<S: crate::pipe::ReadWrite>(mut link: Link<S>, verbose: bool) -> Result<(), String> {
     let registry: Registry = Arc::new(Mutex::new(HashMap::new()));
     let (tx, rx): (Sender<(u8, Value)>, Receiver<(u8, Value)>) = mpsc::channel();
     let mut reader = FrameReader::new();
@@ -417,7 +417,36 @@ pub fn connect_peer(
     agent_id: &str,
     verbose: bool,
 ) -> Result<(), String> {
-    let mut stream = connect(&crate::config::host_port(host, port))?;
+    let stream = connect(&crate::config::host_port(host, port))?;
+    client_handshake(stream, psk, agent_id, verbose)
+}
+
+/// Dial a peer over a named pipe.
+///
+/// The pipe is the Windows half of a pivot that never touches a port: the
+/// listener side created `\\.\pipe\<name>`, and this side opens it.  Above
+/// this call the link is the same one `connect_peer` builds -- the same hello,
+/// the same keys, the same frames -- because a pipe is a stream.
+pub fn connect_pipe(name: &str, psk: &[u8], agent_id: &str, verbose: bool) -> Result<(), String> {
+    let stream = crate::pipe::open(name)?;
+    if verbose {
+        // the line the operator reads when a pipe pivot is up: the path that
+        // was opened, not just the name that was asked for
+        eprintln!(
+            "[umbra] pipe pivot: {}",
+            crate::pipe::describe(name).unwrap_or_else(|e| e)
+        );
+    }
+    client_handshake(stream, psk, agent_id, verbose)
+}
+
+/// Complete the client half of a peer handshake over any stream.
+fn client_handshake<S: crate::pipe::ReadWrite>(
+    mut stream: S,
+    psk: &[u8],
+    agent_id: &str,
+    verbose: bool,
+) -> Result<(), String> {
     let (secret, pubkey) = crypto::x25519_keypair();
     let nonce = crypto::random_bytes(16);
     let hello = upk::map(vec![
@@ -544,14 +573,18 @@ pub fn listen_peer(
 }
 
 /// Serve one peer connection.
-fn serve_peer(
-    mut stream: TcpStream,
+///
+/// The stream is generic: a peer link arrives over TCP when the other side
+/// dialled a port, and over a named pipe when the other side is a process on
+/// this host.  The handshake below it does not know the difference, which is
+/// what lets one implementation serve both.
+fn serve_peer<S: crate::pipe::ReadWrite>(
+    mut stream: S,
     psk: &[u8],
     agent_id: &str,
     verbose: bool,
 ) -> Result<(), String> {
-    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+    crate::pipe::arm_deadlines(&stream, IO_TIMEOUT);
     let payload = read_frame(&mut stream)?;
     let hello_value = upk::decode_exact(&payload).map_err(|e| format!("decode peer hello: {e}"))?;
     let hello = parse_peer_hello(&hello_value)?;

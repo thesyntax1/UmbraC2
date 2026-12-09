@@ -4528,6 +4528,22 @@ def build_parser() -> argparse.ArgumentParser:
     pivot.add_argument("--password", default="",
                        help="the password the socks5 proxy asks for")
 
+    # -- the client half of a peer pivot ---------------------------------
+    p2p = sub.add_parser(
+        "p2p",
+        help="peer-to-peer pivot: dial another beacon, over TCP or a named pipe")
+    p2p.add_argument("agent", help="the agent that runs the client half")
+    p2p.add_argument("--action", choices=["connect", "listen", "pipe"], default="connect",
+                     help="connect dials a host and port, listen serves one, pipe dials "
+                          "a Windows named pipe")
+    p2p.add_argument("--host", default="", help="the peer to dial (connect)")
+    p2p.add_argument("--port", type=int, default=0, help="the port of the peer (connect)")
+    p2p.add_argument("--name", default="",
+                     help="the name of the named pipe (pipe); a bare name gets \\.\\pipe\\")
+    p2p.add_argument("--wait", action="store_true", help="wait for the task result")
+    p2p.add_argument("--timeout", type=float, default=120.0,
+                     help="how long to wait when --wait is given")
+
     # -- the route of an agent -------------------------------------------
     transport = sub.add_parser(
         "transport",
@@ -5968,6 +5984,28 @@ def main(argv: Optional[List[str]] = None) -> int:
         elif args.cmd == "kill":
             res = client.rpc("agents.kill", {"id": args.agent})
             print("kill task queued" if res.ok else f"error: {res.error}")
+        elif args.cmd == "p2p":
+            # The task is the whole interface here: the server has no p2p RPC,
+            # the agent does the work, and the report the task returns is what
+            # an operator reads.  The pipe form is the one that has no port to
+            # look at, so the report names the path that was opened.
+            payload = {"action": args.action}
+            if args.host:
+                payload["host"] = args.host
+            if args.port:
+                payload["port"] = args.port
+            if args.name:
+                payload["name"] = args.name
+            if args.action == "connect" and not args.host:
+                print("usage: umbra p2p <agent> --action connect --host H --port P",
+                      file=sys.stderr)
+                return 2
+            if args.action == "pipe" and not args.name:
+                print("usage: umbra p2p <agent> --action pipe --name umbra-1",
+                      file=sys.stderr)
+                return 2
+            run_task_and_wait(client, console, args.agent, "p2p", payload,
+                              args.wait, args.timeout, args.json)
         elif args.cmd == "pivot":
             if args.action == "list":
                 tunnels = client.pivot_list()

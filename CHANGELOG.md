@@ -308,6 +308,35 @@ lives in `defense/` and is not built into any artefact.
   the silent column of the ATT&CK wall. The rule is a *signal*, not a proof --
   the screen tools are ordinary desktop utilities -- and its durable signature
   is the second selection: a non-compositor process opening the input device.
+- **A malleable HTTP traffic profile** (`UMBRA_HTTP_PROFILE`, `--http-profile`,
+  `Server.HTTPProfiles`): the beacon and the server read the same directives
+  (`method`, `uri`, `type`, `encode`, `header`) and the same built-ins
+  (`stock`, `office365`, `cdn`, `health`). The path may place `{sid}` and `{n}`
+  anywhere, the body may be `raw`, `base64` or `hex`, and the reply comes back
+  in the encoding of the request. The stock profile is byte-for-byte the old
+  channel, so an older beacon still reaches a newer server. `Host`,
+  `Content-Length` and `Connection` belong to the transport and a profile may
+  not set them. The refusal that mattered: the implant's own parser split
+  `header Accept: text/html` on the first colon and refused every profile it
+  shipped -- its test called `resolve(name, "")`, which never reached the
+  parser. A Go test now reads the Rust source and parses the same strings, and
+  it caught the bug.
+- **The peer link over a Windows named pipe** (`p2p --action pipe --name`):
+  the client half of a pivot that opens no port. `\\.\pipe\<name>` is a
+  byte stream, so the peer hello, the keys and the frames above it are the TCP
+  link's, unchanged: `tunnel::Link` and `serve_peer` became generic over the
+  stream and a `ReadWrite` trait carries the two deadline calls the TCP socket
+  has and a pipe does not. On a target that is not Windows the task fails with
+  the reason instead of reporting a link it never opened. The console has a
+  **Peer link** page; `p2p` is a CLI verb, and the coverage table says
+  `partial` for it because a pipe leaves no connection for a sensor to see.
+- **macOS, executed**: `--selftest` now calls every desktop capability and
+  prints what happened (`screen`, `clipboard`, `keylog`, each `built` and
+  `ran`/`failed` with a reason). A `macos-latest` job runs the tests, builds a
+  Mach-O, and asserts those lines. What it still does not prove is written
+  there too: a headless runner has no display, so capture and the event tap are
+  verified to compile, link, load and call, and not verified to produce a
+  picture on a logged-in desktop (`docs/BUILD-EVIDENCE.md` §4a).
 - **Will it fire?** `GET /api/willitfire` folds the three axes (sensor,
   platform, technique) into one verdict per rule, because each page answered
   one part and a person had to read all three. On the demo fleet: **13 rules,

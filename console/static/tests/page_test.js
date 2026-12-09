@@ -360,7 +360,10 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
   // the page list is the page's own
   const pagesBlock = js.match(/const AREAS = \[([\s\S]*?)\n\];/);
   const declared = pagesBlock
-    ? [...pagesBlock[1].matchAll(/\["([a-z]+)",/g)].map((m) => m[1])
+    // `[a-z0-9]+`, not `[a-z]+`: a page named `p2p` is a page, and a pattern
+    // that cannot match its name is a page nobody walked -- which is exactly
+    // the silence this walk exists to break
+    ? [...pagesBlock[1].matchAll(/\["([a-z0-9]+)",/g)].map((m) => m[1])
     : [];
   const pages = declared.length ? declared : ["overview"];
   for (const page of pages) {
