@@ -228,6 +228,9 @@ var requirements = map[string]string{
 	"rhythm.get":   Viewer,
 	"rhythm.fleet": Viewer,
 	"creds.reuse":  Viewer,
+	// The keys as a way in: reading the graph is reading, and the paths
+	// name accounts and hosts, never material.
+	"creds.path": Viewer,
 
 	// The timeline of the engagement: reading it is reading, so a viewer
 	// sees it.  Nothing here writes -- the moments come from the hub.

@@ -1539,6 +1539,51 @@ def describe_dwell(host: Dict[str, Any]) -> str:
     return f"{days}d{hours:02d}h"
 
 
+def run_creds_path(client: OperatorClient, console: Console, args: Any) -> int:
+    """The keys as a way in.
+
+    The vault knows which account holds which material on which host, and
+    the fleet knows which hosts are owned; neither answers the question by
+    itself.  A password on the host you already hold is a curiosity, and the
+    same password on a domain controller is the engagement.  With a goal,
+    the answer is the fewest hops; without one, every host the engagement
+    could reach, nearest and most believable first.
+
+    A path is a plan and not a promise: the material exists and the account
+    is named, but whether the authentication succeeds is a question only the
+    host can answer.  Nothing here shows material.
+    """
+    payload = client.creds_path(args.goal or "")
+    if args.json:
+        emit(payload)
+        return 0
+    if args.goal:
+        if not payload.get("reachable"):
+            print(payload.get("note") or f"{args.goal} is not reachable")
+            return 0
+        print(payload.get("note") or "")
+        path = payload.get("path") or {}
+        for hop in path.get("hops") or []:
+            print(f"  {hop.get('from', '?')} --[{hop.get('via', '?')}: "
+                  f"{hop.get('kind', '?')} {hop.get('digest', '?')}, "
+                  f"{hop.get('confidence', 0)}%]--> {hop.get('to', '?')}")
+        accounts = path.get("accounts") or []
+        if accounts:
+            print(f"  rotate afterwards: {', '.join(accounts)}")
+        return 0
+
+    paths = payload.get("paths") or []
+    print(payload.get("note") or "nothing is reachable")
+    if not paths:
+        return 0
+    print(f"{'HOST':<18}{'HOPS':<6}{'CONF':<6}VIA")
+    for path in paths:
+        via = " -> ".join(hop.get("via", "?") for hop in path.get("hops") or [])
+        print(f"{path.get('to', '?'):<18}{path.get('length', 0):<6}"
+              f"{path.get('confidence', 0):<6}{via}")
+    return 0
+
+
 def run_creds_reuse(client: OperatorClient, console: Console, args: Any) -> int:
     """The secrets that serve on more than one host.
 
@@ -4814,6 +4859,13 @@ def build_parser() -> argparse.ArgumentParser:
     creds_export.add_argument("--kind", default="")
     creds_export.add_argument("--query", default="")
 
+    creds_path = sub.add_parser(
+        "creds-path",
+        help="the keys as a way in: how few hops to a host")
+    creds_path.add_argument("goal", nargs="?", default="",
+                            help="the host you want; without one, everything reachable")
+    creds_path.add_argument("--json", action="store_true")
+
     creds_reuse = sub.add_parser(
         "creds-reuse",
         help="the secrets that serve on more than one host")
@@ -6537,6 +6589,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 args.json, with_secrets=True)
         elif args.cmd == "creds-reuse":
             return run_creds_reuse(client, console, args)
+        elif args.cmd == "creds-path":
+            return run_creds_path(client, console, args)
         elif args.cmd == "evade-report":
             if args.agent:
                 run_task_and_wait(client, console, args.agent, "evade.report", {},

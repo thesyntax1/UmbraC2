@@ -1165,6 +1165,19 @@ class OperatorClient:
             raise OperatorError(res.error)
         return res.data or {}
 
+    def creds_path(self, goal: str = "") -> Dict[str, Any]:
+        """The keys as a way in: the fewest hops from the hosts this
+        engagement holds to `goal`, or to everything it could reach.
+
+        A path is a plan and not a promise -- it names accounts and hosts,
+        never material.  Whether the authentication succeeds is a question
+        only the host can answer.
+        """
+        res = self.rpc("creds.path", {"goal": goal} if goal else {})
+        if not res.ok:
+            raise OperatorError(res.error)
+        return res.data or {}
+
     def creds_reuse(self) -> Dict[str, Any]:
         """The secrets that serve on more than one host, grouped by
         digest — the reuse is provable without a value leaving the

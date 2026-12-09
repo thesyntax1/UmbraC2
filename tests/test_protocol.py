@@ -11787,6 +11787,91 @@ def test_the_dwell_says_how_long_the_intrusion_ran():
         server.stop()
 
 
+def test_the_keys_are_a_way_in():
+    """The vault joined to the fleet: how few hops to the host that matters.
+
+    A password on the host you already hold is a curiosity.  The same
+    password on a file server the engagement has not reached is the next
+    pivot.  The graph answers with the fewest hops, names the accounts that
+    will need rotating, and never shows material.
+    """
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    from mock_server import _killpath, MockServer  # noqa: WPS433
+    from umbra_cli.client import OperatorClient  # noqa: WPS433
+
+    killpath_go = read_text("server/internal/killpath/killpath.go")
+    operator = read_text("server/internal/link/operator.go")
+    rbac = read_text("server/internal/rbac/rbac.go")
+    client_src = read_text("operator/umbra_cli/client.py")
+    cli_src = read_text("operator/umbra_cli/cli.py")
+    protocol = read_text("docs/PROTOCOL.md")
+
+    assert "func (g *Graph) Shortest(" in killpath_go
+    assert 'case "creds.path"' in operator
+    assert re.search(r'"creds.path":\s+Viewer,', rbac)
+    assert 'self.rpc("creds.path"' in client_src
+    assert "run_creds_path" in cli_src
+    assert re.search(r'sub\.add_parser\(\s*"creds-path"', cli_src)
+    assert "`creds.path`" in protocol
+
+    # the rules, on the graph directly: the mock and the server must agree
+    # about what a step is, or a console test would prove a rule the fleet
+    # does not follow
+    one = _killpath(["web-01"], [
+        {"agent_id": "web-01", "account": "svc_sql", "target": "db-01",
+         "kind": "password", "digest": "abcdef012345678", "confidence": 90}], "db-01")
+    assert one["reachable"] and one["path"]["length"] == 1, one
+    assert one["path"]["hops"][0]["via"] == "svc_sql"
+    # the digest is a prefix, and the material is nowhere
+    assert one["path"]["hops"][0]["digest"] == "abcdef012345"
+    assert "plan and not a promise" in one["path"]["note"]
+
+    # the chain goes through the account: found on the host I hold, used
+    # elsewhere
+    chained = _killpath(["web-01"], [
+        {"agent_id": "web-01", "account": "svc_b", "target": "", "kind": "hash",
+         "digest": "aa", "confidence": 80},
+        {"agent_id": "web-02", "account": "svc_b", "target": "fs-01", "kind": "hash",
+         "digest": "bb", "confidence": 70}], "fs-01")
+    assert chained["reachable"], chained
+    assert chained["path"]["hops"][0]["via"] == "svc_b"
+    assert chained["path"]["confidence"] == 70, chained["path"]
+
+    # shortest beats most believable
+    short = _killpath(["web-01"], [
+        {"agent_id": "web-01", "account": "weak", "target": "dc-01", "kind": "password",
+         "digest": "c1", "confidence": 20},
+        {"agent_id": "web-01", "account": "a", "target": "app-01", "kind": "password",
+         "digest": "c2", "confidence": 95},
+        {"agent_id": "app-01", "account": "b", "target": "dc-01", "kind": "hash",
+         "digest": "c3", "confidence": 95}], "dc-01")
+    assert short["path"]["length"] == 1, short["path"]
+
+    # a cycle terminates, and nothing is invented
+    cycle = _killpath(["web-01"], [
+        {"agent_id": "web-01", "account": "a", "target": "web-02", "kind": "password",
+         "digest": "d1", "confidence": 90},
+        {"agent_id": "web-02", "account": "b", "target": "web-01", "kind": "password",
+         "digest": "d2", "confidence": 90}])
+    assert cycle["count"] == 1, cycle
+    assert _killpath(["web-01"], [], "dc-01")["reachable"] is False
+
+    # and the same thing end to end over the wire
+    token = b"killpath-token-0123456"
+    server = MockServer(AGENT_PSK, {"alice": token})
+    server.start()
+    client = OperatorClient(server.address, token.decode(), "alice")
+    try:
+        client.connect()
+        # nothing owned yet: no path, and the note says why
+        empty = client.creds_path("dc-01")
+        assert empty["reachable"] is False, empty
+        assert "no host is owned" in empty["note"], empty
+    finally:
+        client.close()
+        server.stop()
+
+
 def test_the_same_key_opens_other_doors():
     """The reuse of a secret: one digest, more than one host.
 

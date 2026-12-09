@@ -1035,6 +1035,152 @@ def _human_dwell(dwell_ms: int) -> str:
     return f"{days}d{hours:02d}h"
 
 
+def _no_path_note(goal: str, hosts: int, creds: int) -> str:
+    if hosts == 0:
+        return "no host is owned yet: there is nowhere for a path to start"
+    if creds == 0:
+        return (f"no material is in the vault: {goal} is not reachable because "
+                "nothing was collected, not because nothing exists")
+    return (f"{goal} is not reachable from the hosts this engagement holds in at "
+            "most four hops: the material does not join up")
+
+
+def _path_summary(paths, hosts: int, creds: int) -> str:
+    if not paths:
+        return _no_path_note("the fleet", hosts, creds)
+    accounts = {account for path in paths for account in path["accounts"]}
+    nearest = paths[0]
+    return (f"{len(paths)} host(s) reachable from the {hosts} this engagement holds: "
+            f"the nearest is {nearest['to']} in {nearest['length']} hop(s), and "
+            f"walking every path would spend {len(accounts)} account(s) that then "
+            "need rotating.  These are plans and not promises.")
+
+
+def _path_host(name: str) -> str:
+    return str(name or "").strip().lower().rstrip(".")
+
+
+def _killpath(owned, creds, goal: str = "", max_hops: int = 4) -> Dict[str, Any]:
+    """The fewest hops from an owned host to `goal`, over the vault.
+
+    A credential is an edge in two directions: material found on a host
+    names the account it belongs to, and that account's material elsewhere
+    names the host it opens.  Breadth first, so the answer is the shortest
+    path and not the first one the map yielded.  Nothing here shows
+    material -- a hop names the account, the host and the digest prefix.
+    """
+    owned_set = {_path_host(h) for h in owned if _path_host(h)}
+    by_account: Dict[str, List[Dict[str, Any]]] = {}
+    by_host: Dict[str, List[Dict[str, Any]]] = {}
+    for cred in creds:
+        account = _path_host(cred.get("account"))
+        if not account:
+            continue  # anonymous material is not a step
+        edge = {
+            "on_host": _path_host(cred.get("agent_id")),
+            "account": account,
+            "target": _path_host(cred.get("target")),
+            "kind": str(cred.get("kind", "")),
+            "digest": str(cred.get("digest", ""))[:12],
+            "confidence": int(cred.get("confidence", 0) or 0),
+            "source": str(cred.get("source", "")),
+        }
+        by_account.setdefault(account, []).append(edge)
+        if edge["on_host"]:
+            by_host.setdefault(edge["on_host"], []).append(edge)
+
+    def successors(host: str) -> List[Dict[str, Any]]:
+        out, seen = [], set()
+        for edge in by_host.get(host, []):
+            if edge["target"] and edge["target"] != host and edge["target"] not in seen:
+                seen.add(edge["target"])
+                out.append({"from": host, "via": edge["account"], "to": edge["target"],
+                            "kind": edge["kind"], "digest": edge["digest"],
+                            "confidence": edge["confidence"], "source": edge["source"]})
+            for other in by_account.get(edge["account"], []):
+                target = other["target"]
+                if not target or target == host or target in seen:
+                    continue
+                seen.add(target)
+                out.append({"from": host, "via": edge["account"], "to": target,
+                            "kind": other["kind"], "digest": other["digest"],
+                            "confidence": min(edge["confidence"], other["confidence"]),
+                            "source": other["source"]})
+        out.sort(key=lambda hop: (hop["to"], hop["via"]))
+        return out
+
+    def walk(goal: str) -> Optional[Dict[str, Any]]:
+        """Breadth first from every owned host, bounded to four hops."""
+        if goal in owned_set:
+            return {"from": goal, "to": goal, "hops": [], "length": 0,
+                    "confidence": 100, "accounts": [],
+                    "note": f"{goal} is already owned: there is no path to walk"}
+        visited = {host: 0 for host in owned_set}
+        queue = [{"host": host, "hops": [], "conf": 100, "accounts": []}
+                 for host in sorted(owned_set)]
+        best = None
+        for depth in range(max_hops):
+            nxt = []
+            for current in queue:
+                for hop in successors(current["host"]):
+                    if hop["to"] in visited and visited[hop["to"]] <= depth + 1:
+                        continue
+                    visited[hop["to"]] = depth + 1
+                    hops = current["hops"] + [hop]
+                    conf = min(current["conf"], hop["confidence"])
+                    accounts = current["accounts"] + [hop["via"]]
+                    child = {"host": hop["to"], "hops": hops, "conf": conf,
+                             "accounts": accounts}
+                    if hop["to"] == goal:
+                        if best is None or conf > best["conf"]:
+                            best = child
+                        continue
+                    nxt.append(child)
+            if best is not None:
+                break
+            queue = nxt
+        if best is None:
+            return None
+        accounts = []
+        for account in best["accounts"]:
+            if account not in accounts:
+                accounts.append(account)
+        return {"from": best["hops"][0]["from"], "to": goal, "hops": best["hops"],
+                "length": len(best["hops"]), "confidence": best["conf"],
+                "accounts": accounts,
+                "note": _path_note(goal, best["hops"], best["conf"])}
+
+    if goal:
+        return {"goal": goal, "reachable": walk(goal) is not None,
+                "path": walk(goal) or {}}
+
+    # every host the engagement could reach, nearest first
+    targets = set()
+    for account, edges in by_account.items():
+        for edge in edges:
+            targets.add(edge["target"])
+            targets.update(e["target"] for e in edges)
+    targets.update(by_host)
+    targets.discard("")
+    paths = []
+    for target in sorted(targets - owned_set):
+        path = walk(target)
+        if path is not None:
+            paths.append(path)
+    paths.sort(key=lambda row: (row["length"], -row["confidence"], row["to"]))
+    return {"paths": paths, "count": len(paths)}
+
+
+def _path_note(goal: str, hops, confidence: int) -> str:
+    if not hops:
+        return f"{goal} is already owned"
+    how = "one hop away" if len(hops) == 1 else f"{len(hops)} hops away"
+    chain = " -> ".join(f"{hop['via']}@{hop['to']}" for hop in hops)
+    return (f"{goal} is {how}: {chain}; the weakest record on the way is "
+            f"{confidence}% sure.  This is a plan and not a promise: whether the "
+            "authentication succeeds is a question only the host can answer.")
+
+
 def _dwell_rank(stage: str) -> int:
     return DWELL_ORDER.index(stage) if stage in DWELL_ORDER else len(DWELL_ORDER)
 
@@ -4016,6 +4162,7 @@ class MockServer:
         "dwell.host": "viewer",
         "dwell.coverage": "viewer",
         "creds.reuse": "viewer",
+        "creds.path": "viewer",
         "silence.add": "operator",
         "onboard.add": "operator",
         "onboard.list": "viewer",
@@ -5987,6 +6134,24 @@ class MockServer:
             rows.sort(key=lambda row: (order.get(row["shape"], 5),
                                        row.get("cv", 0.0), row["agent_id"]))
             return ok({"fleet": rows, "count": len(rows)})
+
+        # ---- the keys as a way in -----------------------------------------
+        if cmd == "creds.path":
+            goal = _path_host(args.get("goal", ""))
+            with self._lock:
+                owned = [str(agent) for agent in self.agents]
+                creds = [dict(c) for c in self.credentials]
+            answer = _killpath(owned, creds, goal)
+            answer["owned"] = sorted({_path_host(h) for h in owned})
+            if goal:
+                if answer["reachable"]:
+                    answer["note"] = answer["path"]["note"]
+                else:
+                    answer["note"] = _no_path_note(goal, len(owned), len(creds))
+                    answer["hops"] = []
+            else:
+                answer["note"] = _path_summary(answer["paths"], len(owned), len(creds))
+            return ok(answer)
 
         # ---- the timeline of the engagement -------------------------------
         if cmd == "dwell.fleet":

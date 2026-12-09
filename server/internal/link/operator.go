@@ -30,6 +30,7 @@ import (
 	"github.com/thesyntax1/UmbraC2/server/internal/hub"
 	"github.com/thesyntax1/UmbraC2/server/internal/hunt"
 	"github.com/thesyntax1/UmbraC2/server/internal/keyring"
+	"github.com/thesyntax1/UmbraC2/server/internal/killpath"
 	"github.com/thesyntax1/UmbraC2/server/internal/note"
 	"github.com/thesyntax1/UmbraC2/server/internal/onboard"
 	"github.com/thesyntax1/UmbraC2/server/internal/otp"
@@ -3188,6 +3189,65 @@ func (s *Server) handleRPC(log *slog.Logger, op *hub.Operator, req map[string]an
 		out["timeline"] = moments
 		return reply(out)
 
+	case "creds.path":
+		// The keys as a way in: from the hosts this engagement holds, the
+		// fewest hops to the host the operator asked about.
+		//
+		// The graph is the vault plus the fleet, and neither answers this
+		// alone: a password on the host you already own is a curiosity, and
+		// the same password on a domain controller is the engagement.  The
+		// answer names accounts and hosts and never the material, and it
+		// says "would" -- whether the authentication succeeds is a question
+		// only the host can answer.
+		goal, _ := args["goal"].(string)
+		goal = strings.TrimSpace(goal)
+		creds := s.Hub.Store().Credentials("", "", "", credsPathLimit)
+
+		// What the engagement holds is every host with an implant on it.
+		// Online or not: a host that went quiet is still owned, and a path
+		// that ignored it would understate the engagement.
+		agents := s.Hub.Store().Agents()
+		owned := make([]string, 0, len(agents))
+		for _, agent := range agents {
+			if agent != nil && agent.ID != "" {
+				owned = append(owned, agent.ID)
+			}
+		}
+		graph := killpath.Build(owned, creds)
+
+		if goal != "" {
+			path, ok := graph.Shortest(goal)
+			if !ok {
+				return reply(upk.Map{
+					"goal":      goal,
+					"reachable": false,
+					"hops":      []any{},
+					"note":      killpath.NoPath(goal, len(owned), len(creds)),
+					"owned":     dwellStrings(owned),
+				})
+			}
+			return reply(upk.Map{
+				"goal":      goal,
+				"reachable": true,
+				"path":      pathMap(path),
+				"note":      path.Note,
+				"owned":     dwellStrings(owned),
+			})
+		}
+
+		// no goal: everything the engagement could reach, nearest first
+		reach := graph.Reach()
+		rows := make([]any, 0, len(reach))
+		for _, path := range reach {
+			rows = append(rows, pathMap(path))
+		}
+		return reply(upk.Map{
+			"paths": rows,
+			"count": int64(len(rows)),
+			"owned": dwellStrings(owned),
+			"note":  killpath.Summary(reach, len(owned), len(creds)),
+		})
+
 	case "dwell.coverage":
 		// What the fleet could have seen, stage by stage.
 		//
@@ -5645,6 +5705,39 @@ func (s *Server) approvalGuard(kind string) error {
 		return nil
 	}
 	return fmt.Errorf("%s is behind the two-person rule: ask for it with approval.request and let a second operator approve it", kind)
+}
+
+// credsPathLimit is how much of the vault one path query reads.  A graph
+// built from more material than this is a graph whose answer nobody could
+// audit, and the vault keeps the rest for the operator who asks for it.
+const credsPathLimit = 2000
+
+// pathMap is the wire shape of one path.
+func pathMap(path killpath.Path) upk.Map {
+	hops := make([]any, 0, len(path.Hops))
+	for _, hop := range path.Hops {
+		out := upk.Map{
+			"from":       hop.From,
+			"via":        hop.Via,
+			"to":         hop.To,
+			"kind":       hop.Kind,
+			"digest":     hop.Digest,
+			"confidence": int64(hop.Confidence),
+		}
+		if hop.Source != "" {
+			out["source"] = hop.Source
+		}
+		hops = append(hops, out)
+	}
+	return upk.Map{
+		"from":       path.From,
+		"to":         path.To,
+		"hops":       hops,
+		"length":     int64(path.Length),
+		"confidence": int64(path.Confidence),
+		"accounts":   dwellStrings(path.Accounts),
+		"note":       path.Note,
+	}
 }
 
 // ---- the dwell helpers ---------------------------------------------------

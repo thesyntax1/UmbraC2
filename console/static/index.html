@@ -2525,6 +2525,7 @@ VIEWS.vault = (view) => areaPage(view, "Credentials",
       actionPanel("list", form(p, draw, "creds-list", "creds.list")),
       actionPanel("search", form(p, draw, "creds-search", "creds.search")),
       actionPanel("reuse · a secret that works twice", cmdForm("creds-reuse", { rpc: "creds.reuse" })),
+      actionPanel("path · how few hops to a host", form(p, draw, "creds-path", "creds.path")),
       actionPanel("export", el("div", { class: "note", style: "font-size:11.5px" },
         "creds.export is not a browser action: an export writes every secret in the "
         + "engagement to a file the server would have to hand to this page. ",

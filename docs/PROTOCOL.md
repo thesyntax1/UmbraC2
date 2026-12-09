@@ -711,6 +711,7 @@ Operator RPC commands, with the minimum role each requires:
 | `dwell.fleet` | viewer | the timeline of the engagement, longest first: `agent`, `stages` (how many stages of the intrusion that host reached), `deepest`, `first` (`kind`, `at`), `last` (`kind`, `at`), `dwell_ms` (`-1` when the host acted once and a duration would be a lie), `moments`, `note` |
 | `dwell.host` | viewer | one host's whole timeline: the fleet row, plus `timeline` — every moment in order, each with `kind`, `stage`, `at`, `task`, and `seen` when that kind is an effect and not an act |
 | `dwell.coverage` | viewer | what the fleet could have seen, stage by stage: `sensors` (the source names the caller collects, counted), `stages` — each with `needed`, `live`, `missing`, `earliest_live` and a `verdict` of `seen`, `late` or `blind`, `hosts`, `note` |
+| `creds.path` | viewer | the keys as a way in: from the hosts this engagement holds, the fewest hops to `goal` — or every host it could reach, nearest first. Each path carries `hops` (each with `from`, `via`, `to`, `kind`, `digest`, `confidence`), `length`, the `accounts` that will need rotating, and a note saying it is a plan and not a promise. Never material |
 | `creds.reuse` | viewer | the secrets that serve on more than one host, grouped by digest: `digest` (first 12 hexits), `count`, `hosts`, `accounts`, `targets`, `kind`. Never a value |
 | `silence.add` | operator | promise to worry about a quiet host: `agent`, `seconds` (5..604800), optional `cooldown` (default ten times the pause). One watch per host |
 | `silence.list` | viewer | the watches, each with how quiet its host is now and when it last spoke |
@@ -2617,6 +2618,34 @@ credential travels.  The answer names the first twelve hexits of the
 digest, the count, the kind, the hosts, the accounts and the targets —
 never a value, so the proof of the reuse does not become a second leak
 of the material.
+
+**The keys as a way in.**  `creds.reuse` says the same secret serves on
+two hosts, which is how far one credential travels.  `creds.path` asks
+the question that follows: how few doors between the host this
+engagement holds and the host it wants?  The vault knows which account
+holds which material on which host; the fleet knows which hosts are
+owned.  Neither answers alone — a password on a host you already hold is
+a curiosity, and the same password on a file server you have not reached
+is the next pivot.  So the two are joined into one graph: accounts on
+one side, hosts on the other, a credential as an edge that points both
+ways — the material found on a host names its account, and that
+account's material elsewhere names the host it opens.
+
+The search is breadth first and bounded to four hops, because an
+intrusion that needs more than four pivots is a campaign and this graph
+is not the tool for it.  The answer is the shortest path, and among
+equally short ones the most believable; a path's confidence is the
+lowest confidence of any hop on it, since a chain is as believable as
+its weakest record.  Cycles are normal — a domain is a cycle of
+credentials — so the search prunes by depth rather than trusting the
+graph to be a tree.  Every path names the accounts to rotate, and no
+path ever carries material: a hop shows the account, the host, the kind
+and the first twelve hexits of the digest.  And every path says "would".
+Whether the authentication succeeds — whether the account is still
+enabled, whether the password was rotated, whether the host is patched
+against the technique — is a question no server can answer from a
+vault, and a shortest path presented as a certainty is how people walk
+into a honeypot.
 
 **The news of nothing.**  The alarms of the day fire when something
 happens; a host that went quiet does nothing, and nothing fires no
