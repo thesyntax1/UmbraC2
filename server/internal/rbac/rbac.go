@@ -225,15 +225,15 @@ var requirements = map[string]string{
 	// door are reads; the watches of the silences are promises to
 	// worry, and a promise is written and taken away by the operator
 	// who made it.
-	"rhythm.get":      Viewer,
-	"rhythm.fleet":    Viewer,
-	"creds.reuse":     Viewer,
+	"rhythm.get":   Viewer,
+	"rhythm.fleet": Viewer,
+	"creds.reuse":  Viewer,
 
 	// The timeline of the engagement: reading it is reading, so a viewer
 	// sees it.  Nothing here writes -- the moments come from the hub.
-	"dwell.fleet":    Viewer,
-	"dwell.host":     Viewer,
-	"dwell.coverage": Viewer,
+	"dwell.fleet":     Viewer,
+	"dwell.host":      Viewer,
+	"dwell.coverage":  Viewer,
 	"silence.add":     Operator,
 	"silence.list":    Viewer,
 	"silence.remove":  Operator,
