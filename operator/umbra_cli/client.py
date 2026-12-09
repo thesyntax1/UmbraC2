@@ -1142,6 +1142,29 @@ class OperatorClient:
         return res.data or {}
 
     # -- the keys that open more than one door -------------------------------
+    def dwell_fleet(self) -> Dict[str, Any]:
+        """The timeline of the engagement, longest first: when it began,
+        when it last acted, and how deep down the ladder it got."""
+        res = self.rpc("dwell.fleet", {})
+        if not res.ok:
+            raise OperatorError(res.error)
+        return res.data or {}
+
+    def dwell_host(self, agent: str) -> Dict[str, Any]:
+        """One host's whole timeline, in the order it happened."""
+        res = self.rpc("dwell.host", {"agent": agent})
+        if not res.ok:
+            raise OperatorError(res.error)
+        return res.data or {}
+
+    def dwell_coverage(self, sensors: Optional[List[str]] = None) -> Dict[str, Any]:
+        """What a fleet collecting `sensors` would have seen, stage by
+        stage.  The judgement is the server's; the list is ours."""
+        res = self.rpc("dwell.coverage", {"sensors": list(sensors or [])})
+        if not res.ok:
+            raise OperatorError(res.error)
+        return res.data or {}
+
     def creds_reuse(self) -> Dict[str, Any]:
         """The secrets that serve on more than one host, grouped by
         digest — the reuse is provable without a value leaving the

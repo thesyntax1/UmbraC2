@@ -12,7 +12,7 @@ A README is a claim. A handler, a client method, a role row, a wire row and a te
 | **Documented Only** | The protocol describes it and no Go handler exists. |
 | **Not Verified** | The handler exists but the contract or the role row does not: the door is not where the map says. |
 
-Commands documented: **152** — Implemented: 152
+Commands documented: **155** — Implemented: 155
 
 ## Commands
 
@@ -77,6 +77,9 @@ Commands documented: **152** — Implemented: 152
 | `creds.search` | viewer | Implemented | `creds_search` | — |
 | `dossier.get` | viewer | Implemented | `dossier_get` | — |
 | `dossier.list` | viewer | Implemented | `dossier_list` | — |
+| `dwell.coverage` | viewer | Implemented | `dwell_coverage` | — |
+| `dwell.fleet` | viewer | Implemented | `dwell_fleet` | — |
+| `dwell.host` | viewer | Implemented | `dwell_host` | — |
 | `engagement.freeze` | admin | Implemented | `engagement_freeze` | — |
 | `engagement.state` | viewer | Implemented | `engagement_state` | — |
 | `engagement.wipe` | admin | Implemented | `wipe` | — |
@@ -193,12 +196,13 @@ A package is not a command: its evidence is its own test tree. A package with no
 | `server/internal/dash` | 2 | 3 | 25 |
 | `server/internal/dnstun` | 1 | 1 | 34 |
 | `server/internal/dossier` | 1 | 1 | 19 |
+| `server/internal/dwell` | 2 | 2 | 26 |
 | `server/internal/health` | 1 | 1 | 8 |
 | `server/internal/hook` | 1 | 2 | 6 |
 | `server/internal/hub` | 5 | 3 | 27 |
 | `server/internal/hunt` | 1 | 2 | 10 |
 | `server/internal/keyring` | 1 | 2 | 15 |
-| `server/internal/link` | 20 | 17 | 63 |
+| `server/internal/link` | 20 | 18 | 68 |
 | `server/internal/mtls` | 1 | 1 | 7 |
 | `server/internal/note` | 1 | 1 | 12 |
 | `server/internal/onboard` | 1 | 1 | 18 |
@@ -222,17 +226,17 @@ A package is not a command: its evidence is its own test tree. A package with no
 | `implant/go/internal/upk` | 1 | 1 | 6 |
 | `implant/go/internal/wire` | 1 | 1 | 1 |
 
-44 packages, 741 test functions, 0 without one.
+45 packages, 772 test functions, 0 without one.
 
 ## The components in the other languages
 
 | Component | Path | Test functions | The command |
 |---|---|---|---|
-| The Python suite: the console, the mock and the contract | `tests` | 551 | `.venv/bin/pytest tests/ -q` |
+| The Python suite: the console, the mock and the contract | `tests` | 552 | `.venv/bin/pytest tests/ -q` |
 | The Rust beacon | `implant/rust` | 237 | `cargo test --all-targets` |
 | The Android beacon | `implant/android` | 15 | `gradlew testDebugUnitTest (JVM unit tests) + assembleDebug` |
 | The Go beacon | `implant/go` | 66 | `go test ./... -race` |
-| The Go server | `server` | 675 | `go test ./... -race` |
+| The Go server | `server` | 706 | `go test ./... -race` |
 
 A test *function* is not a test *case*: pytest counts each parametrised case of a function separately, so the number of cases the suite reports is larger than the number of functions here.
 

@@ -2607,6 +2607,7 @@ VIEWS.automation = (view) => areaPage(view, "Automation",
       actionPanel("silence", cmdForm("silence.list", { rpc: "silence.list", after: draw })),
       actionPanel("tag rule", cmdForm("tag-rule", { rpc: "tag.rule.list", after: draw })),
       actionPanel("rhythm", form(p, draw, "rhythm", "rhythm.fleet")),
+      actionPanel("dwell", form(p, draw, "dwell", "dwell.fleet")),
       actionPanel("quiet", cmdForm("quiet", { rpc: "server.quiet", after: draw })),
       actionPanel("stats", cmdForm("stats", { rpc: "server.stats" })))));
 

@@ -228,6 +228,12 @@ var requirements = map[string]string{
 	"rhythm.get":      Viewer,
 	"rhythm.fleet":    Viewer,
 	"creds.reuse":     Viewer,
+
+	// The timeline of the engagement: reading it is reading, so a viewer
+	// sees it.  Nothing here writes -- the moments come from the hub.
+	"dwell.fleet":    Viewer,
+	"dwell.host":     Viewer,
+	"dwell.coverage": Viewer,
 	"silence.add":     Operator,
 	"silence.list":    Viewer,
 	"silence.remove":  Operator,

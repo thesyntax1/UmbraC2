@@ -987,6 +987,58 @@ def _peek_first(conn: socket.socket, count: int) -> Tuple[bytes, bytes]:
     return bytes(buf), bytes(buf)
 
 
+# The stage of an intrusion a task kind belongs to.  Kept beside the mock
+# so a test of the console does not need the Go server to say what stage a
+# kind is; the Go table is the one that ships, and the two are compared by
+# tests/test_protocol.py rather than trusted to stay in step by memory.
+DWELL_STAGES: Dict[str, str] = {
+    "shell": "access", "sysinfo": "access", "recon": "access",
+    "bof": "execute", "script": "execute",
+    "ls": "collect", "cat": "collect", "download": "collect", "creds": "collect",
+    "tunnel": "move", "p2p": "move", "ldap.query": "move",
+    "persist": "persist", "install": "persist",
+    "wipe.run": "impact", "proc.kill": "impact", "upload": "impact",
+}
+
+DWELL_SENSORS: Dict[str, List[str]] = {
+    "access": ["process_creation", "network_connection", "file_creation", "dns_query"],
+    "execute": ["process_creation", "image_load", "script_block"],
+    "collect": ["file_access", "process_access", "clipboard_access", "keystroke",
+                "screen_capture", "registry_access", "credential_access"],
+    "move": ["network_connection", "named_pipe", "remote_thread", "ldap_query",
+             "authentication"],
+    "persist": ["file_creation", "registry_set_value", "service_install",
+                "scheduled_task", "boot_record"],
+    "impact": ["file_delete", "process_terminate", "event_log_clear", "volume_access"],
+}
+
+DWELL_ORDER = ["access", "execute", "collect", "move", "persist", "impact", "unknown"]
+
+
+def _dwell_stage(kind: str) -> str:
+    return DWELL_STAGES.get(kind, "unknown")
+
+
+def _human_dwell(dwell_ms: int) -> str:
+    """A duration a person can read.  A day or more keeps two digits on the
+    hours, so `6d05h` does not read as `6d5h`."""
+    seconds = int(dwell_ms) // 1000
+    if seconds < 60:
+        return f"{seconds}s"
+    minutes, seconds = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{minutes}m{seconds:02d}s"
+    hours, minutes = divmod(minutes, 60)
+    if hours < 24:
+        return f"{hours}h{minutes:02d}m"
+    days, hours = divmod(hours, 24)
+    return f"{days}d{hours:02d}h"
+
+
+def _dwell_rank(stage: str) -> int:
+    return DWELL_ORDER.index(stage) if stage in DWELL_ORDER else len(DWELL_ORDER)
+
+
 class MockServer:
     """Minimal threaded umbra/v1 server used for tests and local development."""
 
@@ -1196,6 +1248,9 @@ class MockServer:
         # The rhythm of the beacons: the moments the check-ins arrived,
         # kept as moments and not as bytes.
         self.rhythms: Dict[str, List[float]] = {}
+        # The timeline of the engagement: every task is a moment, and every
+        # moment belongs to a stage.  Moments, never payloads.
+        self.dwell: Dict[str, List[Dict[str, Any]]] = {}
         # The watches of the silences: the promises to say the word
         # when a host has been quiet for too long.
         self.silences: Dict[str, Dict[str, Any]] = {}
@@ -2175,6 +2230,49 @@ class MockServer:
         if ts is None:
             raise RuntimeError("the agent opened an unknown tunnel session")
         return ts
+
+    def _dwell_record(self, agent_id: str, moment: Dict[str, Any]) -> None:
+        """Keep one moment.  A host that acted once has no span yet."""
+        moments = self.dwell.setdefault(str(agent_id), [])
+        moments.append(moment)
+        if len(moments) > 500:
+            del moments[:len(moments) - 500]
+
+    def _dwell_host(self, agent_id: str) -> Optional[Dict[str, Any]]:
+        """The timeline of one host, or None when it never acted."""
+        moments = list(self.dwell.get(str(agent_id)) or [])
+        if not moments:
+            return None
+        first, last = moments[0]["at"], moments[-1]["at"]
+        out: Dict[str, Any] = {
+            "agent_id": agent_id, "first": first, "last": last,
+            "moments": len(moments), "timeline": moments,
+        }
+        if len(moments) < 2:
+            # one moment is not a span; zero would read as "instant"
+            out["dwell_ms"] = -1
+            out["reason"] = "one moment is not a span: the server has seen this host act once"
+        else:
+            out["dwell_ms"] = int(round((last - first) * 1000))
+        stages, deepest, counts, order = [], "", {}, []
+        for moment in moments:
+            stage = moment.get("stage") or "unknown"
+            if stage not in stages:
+                stages.append(stage)
+            if stage != "unknown" and _dwell_rank(stage) > _dwell_rank(deepest or "access"):
+                deepest = stage
+            if moment["kind"] not in counts:
+                counts[moment["kind"]] = {"kind": moment["kind"], "count": 0,
+                                          "stage": stage}
+                order.append(moment["kind"])
+            counts[moment["kind"]]["count"] += 1
+        stages.sort(key=_dwell_rank)
+        out["stages"] = stages
+        out["deepest"] = deepest
+        rows = [counts[kind] for kind in order]
+        rows.sort(key=lambda row: (-row["count"], row["kind"]))
+        out["kinds"] = rows
+        return out
 
     def _pivot_accept(
         self,
@@ -3380,6 +3478,14 @@ class MockServer:
             task["source"] = str(source)[:64]
         with self._lock:
             self.tasks[task["id"]] = task
+            # the dwell sees the work, not the result: a task is one moment,
+            # and its result is the end of that moment rather than a second
+            self._dwell_record(agent_id, {
+                "at": task.get("created") or _now(),
+                "kind": kind,
+                "stage": _dwell_stage(kind),
+                "task": task["id"],
+            })
             self._ledger_seq += 1
             self.task_ledger.append({
                 "seq": self._ledger_seq,
@@ -3906,6 +4012,9 @@ class MockServer:
         # promises, and a promise is written by the operator.
         "rhythm.get": "viewer",
         "rhythm.fleet": "viewer",
+        "dwell.fleet": "viewer",
+        "dwell.host": "viewer",
+        "dwell.coverage": "viewer",
         "creds.reuse": "viewer",
         "silence.add": "operator",
         "onboard.add": "operator",
@@ -5878,6 +5987,76 @@ class MockServer:
             rows.sort(key=lambda row: (order.get(row["shape"], 5),
                                        row.get("cv", 0.0), row["agent_id"]))
             return ok({"fleet": rows, "count": len(rows)})
+
+        # ---- the timeline of the engagement -------------------------------
+        if cmd == "dwell.fleet":
+            with self._lock:
+                hosts = [self._dwell_host(agent) for agent in list(self.dwell)]
+            rows = [host for host in hosts if host is not None]
+            # longest first: the engagement that lasted is the story
+            rows.sort(key=lambda row: (-row["dwell_ms"], row["agent_id"]))
+            reached: Dict[str, int] = {}
+            deepest, unclassified = "", []
+            for row in rows:
+                for stage in row.get("stages") or []:
+                    reached[stage] = reached.get(stage, 0) + 1
+                if row.get("deepest") and _dwell_rank(row["deepest"]) > _dwell_rank(deepest or "access"):
+                    deepest = row["deepest"]
+                for count in row.get("kinds") or []:
+                    if count.get("stage") == "unknown" and count["kind"] not in unclassified:
+                        unclassified.append(count["kind"])
+            longest = rows[0]["dwell_ms"] if rows and rows[0]["dwell_ms"] >= 0 else -1
+            if not rows:
+                note = "no host has acted yet: the dwell of this engagement is not measured"
+            elif longest < 0:
+                note = "no host has acted twice, so no dwell can be measured"
+            else:
+                note = (f"the longest dwell is {_human_dwell(longest)} on {rows[0]['agent_id']}; "
+                        + (f"the fleet reached {deepest}." if deepest else
+                           "no host reached a stage the map names"))
+            return ok({"hosts": rows, "count": len(rows), "longest_ms": longest,
+                       "total_moments": sum(row["moments"] for row in rows),
+                       "deepest": deepest, "reached": reached,
+                       "unclassified": sorted(unclassified), "note": note})
+
+        if cmd == "dwell.host":
+            agent_id = str(args.get("agent", "") or "")
+            with self._lock:
+                host = self._dwell_host(agent_id)
+            if host is None:
+                return fail(f"dwell.host: this host has not acted yet: {agent_id!r}")
+            return ok(host)
+
+        if cmd == "dwell.coverage":
+            sensors = {str(s) for s in (args.get("sensors") or []) if str(s)}
+            with self._lock:
+                hosts = len([agent for agent in self.dwell if self.dwell.get(agent)])
+            rows = []
+            for stage in DWELL_ORDER:
+                if stage == "unknown":
+                    continue
+                needed = list(DWELL_SENSORS.get(stage) or [])
+                live = [sensor for sensor in needed if sensor in sensors]
+                missing = [sensor for sensor in needed if sensor not in sensors]
+                if not live:
+                    verdict, earliest = "blind", ""
+                elif live[0] == needed[0]:
+                    verdict, earliest = "seen", needed[0]
+                else:
+                    verdict, earliest = "late", live[0]
+                rows.append({"stage": stage, "needed": needed, "live": live,
+                             "missing": missing, "earliest_live": earliest,
+                             "verdict": verdict})
+            seen = sum(1 for row in rows if row["verdict"] == "seen")
+            late = sum(1 for row in rows if row["verdict"] == "late")
+            blind = [row["stage"] for row in rows if row["verdict"] == "blind"]
+            note = (f"{len(rows)} stage(s): {seen} seen as they happen, "
+                    f"{late} seen only afterwards, {len(blind)} blind")
+            if blind:
+                note += f" ({', '.join(blind)})"
+            return ok({"stages": rows, "count": len(rows),
+                       "sensors": sorted({s for group in DWELL_SENSORS.values() for s in group}),
+                       "hosts": hosts, "note": note + "."})
 
         # ---- the keys that open more than one door -----------------------
         if cmd == "creds.reuse":

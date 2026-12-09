@@ -11658,6 +11658,135 @@ def test_the_rhythm_says_how_a_host_breathes():
         server.stop()
 
 
+def test_the_dwell_says_how_long_the_intrusion_ran():
+    """The timeline of the engagement, and what it was measured against.
+
+    A rhythm says how often a host calls home; a dwell says how long the
+    intrusion ran.  The three calls are the fleet, one host, and the
+    coverage question: with these sensors, which stages would we have
+    seen happen, seen late, or not at all?
+    """
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    from mock_server import (DWELL_SENSORS, DWELL_STAGES, FakeAgent,  # noqa: WPS433
+                            MockServer)
+    from umbra_cli.client import OperatorClient  # noqa: WPS433
+
+    import re as _re
+
+    dwell_go = read_text("server/internal/dwell/dwell.go")
+    coverage_go = read_text("server/internal/dwell/coverage.go")
+    operator = read_text("server/internal/link/operator.go")
+    rbac = read_text("server/internal/rbac/rbac.go")
+    client_src = read_text("operator/umbra_cli/client.py")
+    cli_src = read_text("operator/umbra_cli/cli.py")
+    protocol = read_text("docs/PROTOCOL.md")
+
+    # the three calls exist in the server, the role table, the client and
+    # the console -- a command that is only half wired is a command an
+    # operator finds out about at the worst moment
+    for command in ("dwell.fleet", "dwell.host", "dwell.coverage"):
+        assert f'case "{command}"' in operator, f"{command} is not in the server"
+        assert _re.search(rf'"{command}":\s+Viewer,', rbac), f"{command} has no role"
+        assert f"`{command}`" in protocol, f"{command} is not in the protocol"
+
+    assert 'self.rpc("dwell.fleet"' in client_src
+    assert 'self.rpc("dwell.host"' in client_src
+    assert 'self.rpc("dwell.coverage"' in client_src
+    assert "run_dwell" in cli_src
+    assert _re.search(r'sub\.add_parser\(\s*"dwell"', cli_src)
+
+    # one moment is not a span: the server says -1 with a reason rather
+    # than 0, because zero reads as "instant" when the truth is "one thing"
+    assert 'out.DwellMS = -1' in dwell_go
+    assert "one moment is not a span" in dwell_go
+
+    # the stage table the mock judges with must be the table the server
+    # ships, or a console test would prove a rule the fleet does not follow
+    for kind, stage in DWELL_STAGES.items():
+        assert f'"{kind}": Stage{stage.capitalize()}' in dwell_go or \
+            f'"{kind}": Stage{stage.capitalize()},' in dwell_go, \
+            f"the mock calls {kind} {stage}, the server does not"
+
+    # and the sensor map: the same names, the same order, the same first
+    for stage, sensors in DWELL_SENSORS.items():
+        for sensor in sensors:
+            assert f'"{sensor}"' in coverage_go, \
+                f"the mock collects {sensor}, the server has never heard of it"
+
+    # the server judges, so the caller sends names and gets verdicts
+    token = b"dwell-token-0123456789"
+    server = MockServer(AGENT_PSK, {"alice": token})
+    server.start()
+    agent = FakeAgent(server.address, AGENT_PSK, "agent-dwell", interval=0.2)
+    agent.start()
+    client = OperatorClient(server.address, token.decode(), "alice")
+    try:
+        client.connect()
+        assert wait_until(lambda: len(client.agents()) >= 1, timeout=10)
+
+        # a host that has not acted yet has no dwell, and saying so is the
+        # answer -- a zero would be a measurement nobody made
+        empty = client.dwell_fleet()
+        assert empty["count"] == 0, empty
+        assert empty["longest_ms"] == -1
+        assert "not measured" in empty["note"]
+
+        client.submit("agent-dwell", "shell", {"cmd": "id"})
+        client.submit("agent-dwell", "ls", {"path": "/tmp"})
+        assert wait_until(
+            lambda: client.dwell_fleet()["count"] == 1, timeout=10)
+
+        fleet = client.dwell_fleet()
+        host = fleet["hosts"][0]
+        assert host["agent_id"] == "agent-dwell"
+        assert host["moments"] == 2, host
+        assert host["stages"] == ["access", "collect"], host
+        assert host["deepest"] == "collect", host
+        assert host["dwell_ms"] >= 0
+
+        # one host's timeline names the task each moment belongs to
+        detail = client.dwell_host("agent-dwell")
+        assert len(detail["timeline"]) == 2, detail
+        assert detail["timeline"][0]["kind"] == "shell"
+        assert all(moment.get("task") for moment in detail["timeline"])
+
+        # a host that never acted is refused, not invented
+        try:
+            client.dwell_host("nobody")
+        except Exception:  # noqa: B902 - the client raises its own error
+            pass
+        else:
+            raise AssertionError("a host that never acted was given a timeline")
+
+        # coverage: nothing collected is blind everywhere, and the first
+        # sensor of a stage is what separates `seen` from `late`
+        blind = client.dwell_coverage([])
+        assert all(row["verdict"] == "blind" for row in blind["stages"]), blind
+
+        seen = client.dwell_coverage(["process_creation"])
+        access = [row for row in seen["stages"] if row["stage"] == "access"][0]
+        assert access["verdict"] == "seen", access
+        assert access["earliest_live"] == "process_creation", access
+
+        late = client.dwell_coverage(["file_creation"])
+        access = [row for row in late["stages"] if row["stage"] == "access"][0]
+        assert access["verdict"] == "late", access
+        assert access["earliest_live"] == "file_creation", access
+        assert "process_creation" in access["missing"], access
+
+        # and the console renders the same answer without a Go server
+        parser = __import__("umbra_cli.cli", fromlist=["cli"]).build_parser()
+        args = parser.parse_args(["dwell"])
+        assert args.cmd == "dwell" and args.agent == ""
+        args = parser.parse_args(["dwell", "agent-dwell", "--coverage",
+                                  "--sensor", "process_creation"])
+        assert args.coverage and args.sensor == ["process_creation"]
+    finally:
+        agent.stop()
+        client.close()
+        server.stop()
+
+
 def test_the_same_key_opens_other_doors():
     """The reuse of a secret: one digest, more than one host.
 

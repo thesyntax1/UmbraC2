@@ -28,6 +28,7 @@ import (
 	"github.com/thesyntax1/UmbraC2/server/internal/config"
 	"github.com/thesyntax1/UmbraC2/server/internal/dnstun"
 	"github.com/thesyntax1/UmbraC2/server/internal/dossier"
+	"github.com/thesyntax1/UmbraC2/server/internal/dwell"
 	"github.com/thesyntax1/UmbraC2/server/internal/health"
 	"github.com/thesyntax1/UmbraC2/server/internal/hook"
 	"github.com/thesyntax1/UmbraC2/server/internal/hub"
@@ -129,6 +130,11 @@ type Server struct {
 	// the shape of every check-in.  Optional: without it the rhythm
 	// commands say that the breathing of the fleet is not watched.
 	Rhythm *rhythm.Registry
+	// Dwell is the timeline of the engagement: the moments every host
+	// acted, the stage of the intrusion each one belongs to, and what the
+	// fleet could have seen.  Optional: without it the dwell commands say
+	// that the timeline is not kept, instead of inventing one.
+	Dwell *dwell.Registry
 	// Silences is the ledger of the watches of the silences: the
 	// promises to say the word when a host has been quiet for too
 	// long.  Optional: without it the silence commands refuse instead
@@ -250,6 +256,16 @@ func (s *Server) SetRhythm(r *rhythm.Registry) {
 	s.Rhythm = r
 	if r != nil && s.Hub != nil {
 		s.Hub.AddTap(r.Dispatch)
+	}
+}
+
+// SetDwell attaches the timeline of the engagement and taps the hub with it,
+// so every task of every host lands on the timeline next to the ones before
+// it.
+func (s *Server) SetDwell(d *dwell.Registry) {
+	s.Dwell = d
+	if d != nil && s.Hub != nil {
+		s.Hub.AddTap(d.Dispatch)
 	}
 }
 

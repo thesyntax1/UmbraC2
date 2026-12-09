@@ -25,6 +25,7 @@ import (
 	"github.com/thesyntax1/UmbraC2/server/internal/casefile"
 	"github.com/thesyntax1/UmbraC2/server/internal/crypt"
 	"github.com/thesyntax1/UmbraC2/server/internal/dossier"
+	"github.com/thesyntax1/UmbraC2/server/internal/dwell"
 	"github.com/thesyntax1/UmbraC2/server/internal/hook"
 	"github.com/thesyntax1/UmbraC2/server/internal/hub"
 	"github.com/thesyntax1/UmbraC2/server/internal/hunt"
@@ -3120,6 +3121,115 @@ func (s *Server) handleRPC(log *slog.Logger, op *hub.Operator, req map[string]an
 		}
 		return reply(out)
 
+	// ---- the timeline of the engagement ----------------------------------
+	//
+	// A dwell is the question after the fact and before the report: how long
+	// was this here, and what would have seen it?  The three calls split it
+	// the way an operator reads it -- the fleet, one host, and the answer to
+	// "what should I have been collecting".
+	case "dwell.fleet":
+		if s.Dwell == nil {
+			return fail("dwell.fleet: this server does not keep the timeline of the engagement")
+		}
+		report := s.Dwell.Report()
+		rows := make([]any, 0, len(report.Hosts))
+		for _, host := range report.Hosts {
+			rows = append(rows, dwellHostMap(host))
+		}
+		return reply(upk.Map{
+			"hosts":         rows,
+			"count":         int64(len(rows)),
+			"longest_ms":    report.LongestMS,
+			"total_moments": int64(report.TotalMoments),
+			"deepest":       report.Deepest,
+			"reached":       dwellReachedMap(report.Reached),
+			"unclassified":  dwellStrings(report.Unclassified),
+			"note":          report.Note,
+		})
+
+	case "dwell.host":
+		if s.Dwell == nil {
+			return fail("dwell.host: this server does not keep the timeline of the engagement")
+		}
+		agentID, _ := args["agent"].(string)
+		host, ok := s.Dwell.Detail(agentID)
+		if !ok {
+			return fail("dwell.host: this host has not acted yet: %q", agentID)
+		}
+		out := dwellHostMap(host)
+		// the kinds in full: the fleet view carries four, this one carries
+		// all of them, because "which task was it" is the next click
+		kinds := make([]any, 0, len(host.Kinds))
+		for _, count := range host.Kinds {
+			kinds = append(kinds, upk.Map{
+				"kind":  count.Kind,
+				"count": int64(count.Count),
+				"stage": count.Stage,
+			})
+		}
+		out["kinds"] = kinds
+		// and the moments themselves: the order is the story, and the story
+		// is what an operator reads when they ask "how did it get here"
+		moments := make([]any, 0, len(host.Timeline))
+		for _, moment := range host.Timeline {
+			row := upk.Map{
+				"at":    moment.At.Format(time.RFC3339),
+				"kind":  moment.Kind,
+				"stage": moment.Stage,
+			}
+			if moment.Task != "" {
+				row["task"] = moment.Task
+			}
+			if moment.Sense != "" {
+				row["sense"] = moment.Sense
+			}
+			moments = append(moments, row)
+		}
+		out["timeline"] = moments
+		return reply(out)
+
+	case "dwell.coverage":
+		// What the fleet could have seen, stage by stage.
+		//
+		// The sensors are named by the *caller*, and that is deliberate: the
+		// server does not own the defence pack, so a server that guessed
+		// which sensors exist would be inventing a collection posture.  The
+		// console reads the pack and passes the sources it found; the
+		// judgement -- which stage that covers, and whether it covers the act
+		// or only its effect -- is here, once, so two consoles cannot judge
+		// the same fleet differently.
+		if s.Dwell == nil {
+			return fail("dwell.coverage: this server does not keep the timeline of the engagement")
+		}
+		// the number of hosts the judgement is about is the number of hosts
+		// with a timeline -- not the size of the hub's roster, because a
+		// registered beacon that never acted has no stage to cover
+		hosts := s.Dwell.Hosts()
+		live := s.liveSensors(args)
+		rows := dwell.CoverageOf(hosts, func(sensor string) bool { return live[sensor] > 0 })
+		out := make([]any, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, upk.Map{
+				"stage":   row.Stage,
+				"needed":  dwellStrings(row.Needed),
+				"live":    dwellStrings(row.Live),
+				"missing": dwellStrings(row.Missing),
+				// the name says the interface: this is the earliest sensor
+				// this fleet has *live*, not the earliest sensor the stage
+				// would need.  When verdict is `late` the two are different
+				// and `needed[0]` is the one that is missing
+				"earliest_live": row.Earliest,
+				"verdict":       row.Verdict,
+			})
+		}
+		return reply(upk.Map{
+			"stages":  out,
+			"count":   int64(len(out)),
+			"sensors": dwellStrings(dwell.SensorsNeeded()),
+			"hosts":   int64(hosts),
+			"note":    dwell.Summary(rows),
+		})
+
 	case "rhythm.fleet":
 		// The fleet, clocks first: the host a watcher can set a watch
 		// by comes before the host that wanders, because the first
@@ -5535,4 +5645,79 @@ func (s *Server) approvalGuard(kind string) error {
 		return nil
 	}
 	return fmt.Errorf("%s is behind the two-person rule: ask for it with approval.request and let a second operator approve it", kind)
+}
+
+// ---- the dwell helpers ---------------------------------------------------
+
+// dwellHostMap is the wire shape of one host's dwell.
+func dwellHostMap(host dwell.Host) upk.Map {
+	out := upk.Map{
+		"agent_id": host.AgentID,
+		"dwell_ms": host.DwellMS,
+		"moments":  int64(host.Moments),
+		"stages":   dwellStrings(host.Stages),
+		"deepest":  host.Deepest,
+		"first":    host.First.Format(time.RFC3339),
+		"last":     host.Last.Format(time.RFC3339),
+		"reason":   host.Reason,
+		"kinds":    dwellTopKinds(host.Kinds, 4),
+	}
+	return out
+}
+
+// dwellTopKinds is the first `n` kinds, so the fleet view stays one line a
+// host and the full list is one call away.
+func dwellTopKinds(kinds []dwell.KindCount, n int) []any {
+	out := make([]any, 0, n)
+	for i, count := range kinds {
+		if i >= n {
+			break
+		}
+		out = append(out, upk.Map{
+			"kind":  count.Kind,
+			"count": int64(count.Count),
+			"stage": count.Stage,
+		})
+	}
+	return out
+}
+
+func dwellReachedMap(reached map[string]int) upk.Map {
+	out := upk.Map{}
+	for stage, count := range reached {
+		out[stage] = int64(count)
+	}
+	return out
+}
+
+func dwellStrings(values []string) []any {
+	out := make([]any, 0, len(values))
+	for _, value := range values {
+		out = append(out, value)
+	}
+	return out
+}
+
+// liveSensors is the sensor set the caller says it collects.
+//
+// `args.sensors` is a list of source names -- `process_creation`, `file_access`,
+// `named_pipe` -- and each one counts as live when the caller sends it, one
+// entry per rule that reads it.  A count, not a boolean: a fleet with twelve
+// rules on one source is not the same posture as a fleet with one, and the
+// number is what the report prints.
+//
+// A caller that sends nothing gets an empty set and every stage judged blind.
+// That is the honest answer for a fleet whose collection nobody described.
+func (s *Server) liveSensors(args map[string]any) map[string]int {
+	live := map[string]int{}
+	raw, _ := args["sensors"].([]any)
+	for _, entry := range raw {
+		name, _ := entry.(string)
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		live[name]++
+	}
+	return live
 }

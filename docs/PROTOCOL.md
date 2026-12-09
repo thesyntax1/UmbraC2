@@ -708,6 +708,9 @@ Operator RPC commands, with the minimum role each requires:
 | `search.query` | viewer | dig one needle through the tasks, the notes and the credentials: `query`, optional `scope` (`all`, `tasks`, `notes` or `creds`), `agent` and `limit` (≤ 200). A needle of small letters matches any casing; a capital means what it says. The secret of a credential is never searched and never shown |
 | `rhythm.get` | viewer | the shape of the check-ins of one host: `agent`; the window, the mean and the spread of the pauses, the coefficient of variation (per-mille), the name of the shape and the expected next beat, next to the cadence the operator asked for |
 | `rhythm.fleet` | viewer | the shapes of the fleet, clocks first: the beacon a watcher can set a watch by comes before the one that wanders; hosts too young for a shape come last |
+| `dwell.fleet` | viewer | the timeline of the engagement, longest first: `agent`, `stages` (how many stages of the intrusion that host reached), `deepest`, `first` (`kind`, `at`), `last` (`kind`, `at`), `dwell_ms` (`-1` when the host acted once and a duration would be a lie), `moments`, `note` |
+| `dwell.host` | viewer | one host's whole timeline: the fleet row, plus `timeline` — every moment in order, each with `kind`, `stage`, `at`, `task`, and `seen` when that kind is an effect and not an act |
+| `dwell.coverage` | viewer | what the fleet could have seen, stage by stage: `sensors` (the source names the caller collects, counted), `stages` — each with `needed`, `live`, `missing`, `earliest_live` and a `verdict` of `seen`, `late` or `blind`, `hosts`, `note` |
 | `creds.reuse` | viewer | the secrets that serve on more than one host, grouped by digest: `digest` (first 12 hexits), `count`, `hosts`, `accounts`, `targets`, `kind`. Never a value |
 | `silence.add` | operator | promise to worry about a quiet host: `agent`, `seconds` (5..604800), optional `cooldown` (default ten times the pause). One watch per host |
 | `silence.list` | viewer | the watches, each with how quiet its host is now and when it last spoke |
@@ -2568,6 +2571,42 @@ clocks first; a host with fewer than four beats is "young", because
 two check-ins are not a shape.  The shape of a host is kept in memory
 on purpose: it is the shape of today, not the archaeology of last
 month.
+
+**The timeline of the engagement.**  A rhythm says how often a host
+calls home; a dwell says how long an intrusion ran.  Every task the hub
+sees is a moment, and every moment belongs to a stage: an `access`
+before an `execute`, an `execute` before a `collect`, `collect` before
+`move`, `move` before `persist`, `persist` before `impact`.  The
+registry (`dwell.fleet`, `dwell.host`) keeps five hundred moments per
+host and four thousand hosts, and it answers with the moment the
+intrusion started, the moment it last did anything, the span between
+them, and how deep down that ladder the host got.  A host that acted
+once has no duration — `dwell_ms` is `-1`, not `0`, because zero would
+read as "instant" when the truth is "we saw one thing" — and a duration
+that fits in a day reads in hours, not in
+`86399000` milliseconds.  A task whose kind is not on the ladder is not
+thrown away: it keeps its own name under `unclassified`, because the
+next thing to map is the thing that did not fit.  The registry lives in
+memory: a dwell is the engagement in front of you, not the archaeology
+of an intrusion you already closed.
+
+**What the fleet could have seen.**  A duration is half a story; the
+other half is whether anybody was watching.  `dwell.coverage` takes the
+sensor sources the caller collects — `process_creation`, `file_access`,
+`named_pipe`, the names the defence pack uses — and judges each stage
+three ways.  `seen` means the stage's *first* sensor is live: the act
+happening is in the log, not just its shadow.  `late` means something
+in the stage is live but the earliest sensor is not, so the stage shows
+up only after the fact, as a file that has appeared or a process that
+has already run.  Each row carries `earliest_live`, the first sensor the
+fleet actually has — for a `late` row that is not the sensor that would
+have caught the act, which is why the field is named after what it is
+rather than after what a reader might hope for.  `blind` means nothing in the stage is collected at
+all, and the intrusion walks through that stage without leaving a
+mark.  Judging happens on the server and the list of sensors comes from
+the caller, on purpose: the server does not own the defence pack, so a
+server that guessed which sensors exist would be reporting a collection
+posture the fleet does not have.
 
 **The keys that open more than one door.**  The vault keeps the digest
 of every material it holds, and `creds.reuse` groups the records by it:

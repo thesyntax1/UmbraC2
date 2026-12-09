@@ -42,6 +42,7 @@ import (
 	"github.com/thesyntax1/UmbraC2/server/internal/crypt"
 	"github.com/thesyntax1/UmbraC2/server/internal/dash"
 	"github.com/thesyntax1/UmbraC2/server/internal/dnstun"
+	"github.com/thesyntax1/UmbraC2/server/internal/dwell"
 	"github.com/thesyntax1/UmbraC2/server/internal/hook"
 	"github.com/thesyntax1/UmbraC2/server/internal/hub"
 	"github.com/thesyntax1/UmbraC2/server/internal/hunt"
@@ -293,6 +294,12 @@ func runWith(fs *flag.FlagSet, out io.Writer) error {
 	// of last month.
 	rhythmReg := rhythm.New()
 	srv.SetRhythm(rhythmReg)
+
+	// The timeline of the engagement: every moment a host acted, the stage
+	// of the intrusion it belongs to, and how long the whole thing ran with
+	// somebody else's fleet watching.  In memory beside the rhythm, for the
+	// same reason -- a dwell is today's engagement, not last month's.
+	srv.SetDwell(dwell.New())
 
 	// The watches of the silences: the promises to say the word when a
 	// host has been quiet too long.  The ledger lives beside the state

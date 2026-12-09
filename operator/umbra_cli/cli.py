@@ -1455,6 +1455,90 @@ def run_rhythm(client: OperatorClient, console: Console, args: Any) -> int:
     return 0
 
 
+def run_dwell(client: OperatorClient, console: Console, args: Any) -> int:
+    """The timeline of the engagement.
+
+    A rhythm says how often a host calls home; a dwell says how long the
+    intrusion ran.  The fleet view is one line a host, longest first; one
+    host's view is every moment in the order it happened, because the order
+    is the story.  `--coverage` asks the other half of the question: with
+    the sensors named on the command line, which stages would this fleet
+    have seen happen, seen late, or not seen at all?
+    """
+    if args.coverage:
+        payload = client.dwell_coverage(args.sensor or [])
+        if args.json:
+            emit(payload)
+            return 0
+        rows = payload.get("stages") or []
+        print(payload.get("note") or "no stage was judged")
+        if not rows:
+            return 0
+        print(f"{'STAGE':<9}{'VERDICT':<8}EARLIEST LIVE")
+        for row in rows:
+            print(f"{row.get('stage', '?'):<9}{row.get('verdict', '?'):<8}"
+                  f"{row.get('earliest_live') or '-'}")
+        return 0
+
+    if args.agent:
+        payload = client.dwell_host(args.agent)
+        if args.json:
+            emit(payload)
+            return 0
+        print(f"{payload.get('agent_id', args.agent)}: "
+              f"{payload.get('moments', 0)} moment(s), "
+              f"{describe_dwell(payload)}")
+        if payload.get("reason"):
+            print(f"  {payload['reason']}")
+        for moment in payload.get("timeline") or []:
+            task = f"  ({moment['task']})" if moment.get("task") else ""
+            sense = f"  [{moment['sense']}]" if moment.get("sense") else ""
+            print(f"  {moment.get('at', '?')}  {moment.get('stage', '?'):<8}"
+                  f"{moment.get('kind', '?')}{task}{sense}")
+        return 0
+
+    payload = client.dwell_fleet()
+    if args.json:
+        emit(payload)
+        return 0
+    hosts = payload.get("hosts") or []
+    print(payload.get("note") or "no host has acted yet")
+    if not hosts:
+        return 0
+    print(f"{'HOST':<18}{'DWELL':<12}{'MOMENTS':<9}{'DEEPEST':<9}FIRST -> LAST")
+    for host in hosts:
+        print(f"{host.get('agent_id', '?'):<18}{describe_dwell(host):<12}"
+              f"{host.get('moments', 0):<9}{host.get('deepest') or '-':<9}"
+              f"{host.get('first', '?')} -> {host.get('last', '?')}")
+    unclassified = payload.get("unclassified") or []
+    if unclassified:
+        print(f"  unmapped: {', '.join(unclassified)}")
+    return 0
+
+
+def describe_dwell(host: Dict[str, Any]) -> str:
+    """A duration a person can read, and `one moment` when there is none.
+
+    The server answers -1 rather than 0 for a host it saw act once, because
+    zero would read as "instant" when the truth is "we saw one thing".  The
+    console keeps that honesty rather than rounding it to a number.
+    """
+    dwell_ms = host.get("dwell_ms")
+    if dwell_ms is None or dwell_ms < 0:
+        return "one moment"
+    seconds = dwell_ms // 1000
+    if seconds < 60:
+        return f"{seconds}s"
+    minutes, seconds = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{minutes}m{seconds:02d}s"
+    hours, minutes = divmod(minutes, 60)
+    if hours < 24:
+        return f"{hours}h{minutes:02d}m"
+    days, hours = divmod(hours, 24)
+    return f"{days}d{hours:02d}h"
+
+
 def run_creds_reuse(client: OperatorClient, console: Console, args: Any) -> int:
     """The secrets that serve on more than one host.
 
@@ -4735,6 +4819,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="the secrets that serve on more than one host")
     creds_reuse.add_argument("--json", action="store_true")
 
+    dwell = sub.add_parser(
+        "dwell",
+        help="the timeline of the engagement: how long it ran, and how deep")
+    dwell.add_argument("agent", nargs="?", default="",
+                       help="one host; without one, the fleet")
+    dwell.add_argument("--coverage", action="store_true",
+                       help="judge the stages against the sensors you name")
+    dwell.add_argument("--sensor", action="append", default=[],
+                       help="a sensor source this fleet collects (repeatable)")
+    dwell.add_argument("--json", action="store_true")
+
     rhythm_cmd = sub.add_parser(
         "rhythm",
         help="how the beacons breathe: the shape of the check-ins")
@@ -5560,6 +5655,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             return run_search(client, console, args)
         elif args.cmd == "rhythm":
             return run_rhythm(client, console, args)
+        elif args.cmd == "dwell":
+            return run_dwell(client, console, args)
         elif args.cmd == "silence":
             return run_silence(client, console, args)
         elif args.cmd == "onboard":
