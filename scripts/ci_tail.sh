@@ -32,17 +32,17 @@ if [ "$rc" -ne 0 ]; then
         sed 's/\x1b\[[0-9;]*m//g' | tr -d '\r'
     }
     picked=""
+    # The order matters.  `cargo test` fails with "error: test failed, to rerun
+    # pass `--lib`" -- a line that starts with "error" and names no test.  So
+    # the test shapes are looked for *first*; only when there are none does the
+    # generic error branch run.  Getting this backwards cost a whole CI round
+    # in which the annotation said nothing a person could act on.
     if strip <"$log" | grep -q '^e: '; then
         picked=$(strip <"$log" | grep '^e: ' | head -40)
+    elif strip <"$log" | grep -qE "^(test .* FAILED|failures:|---- .* stdout ----|thread '.*' panicked)"; then
+        picked=$(strip <"$log" | grep -E -A6 "^(test .* FAILED|failures:|---- .* stdout ----|thread '.*' panicked)" | head -40)
     elif strip <"$log" | grep -qE '^error|: error'; then
         picked=$(strip <"$log" | grep -E '^error|: error' | head -40)
-    elif strip <"$log" | grep -qE "^(test .* FAILED|failures:|---- .* stdout ----|thread '.*' panicked)"; then
-        # A test that fails prints no line starting with "error": rustc is
-        # happy, the *assertion* is not.  Without this branch the interesting
-        # lines were the last twenty of a test run, which is the summary and
-        # never the test -- a red job whose annotation says only "test failed,
-        # to rerun pass --lib" is a job nobody can fix.
-        picked=$(strip <"$log" | grep -E -A6 "^(test .* FAILED|failures:|---- .* stdout ----)" | head -40)
     else
         picked=$(strip <"$log" | tail -20)
     fi
