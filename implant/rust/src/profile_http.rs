@@ -592,11 +592,24 @@ mod tests {
         // `header Accept: text/html` has the first colon inside the value. A
         // parser that splits there refuses every profile with a header, which
         // is every profile worth having.
+        //
+        // The parsed profile starts from the default, so the stock User-Agent
+        // is there unless the profile names its own: a profile that says
+        // nothing about the agent keeps the one every build sends, and a
+        // profile that names one replaces it rather than adding to it.
         let profile = Profile::parse("t", "header Accept: text/html\nheader X-A: b\n").unwrap();
-        assert_eq!(profile.headers.len(), 2);
-        assert_eq!(profile.headers[0].0, "Accept");
-        assert_eq!(profile.headers[0].1, "text/html");
-        assert_eq!(profile.headers[1].0, "X-A");
+        let names: Vec<&str> = profile.headers.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["User-Agent", "Accept", "X-A"], "{names:?}");
+        assert_eq!(profile.headers[1].1, "text/html");
+
+        let replaced = Profile::parse("t", "header User-Agent: custom/1.0\n").unwrap();
+        let agents: Vec<&str> = replaced
+            .headers
+            .iter()
+            .filter(|(n, _)| n == "User-Agent")
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert_eq!(agents, ["custom/1.0"], "a repeated header replaces the earlier one");
     }
 
     #[test]
