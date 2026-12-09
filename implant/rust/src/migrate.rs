@@ -199,7 +199,8 @@ mod windows {
         pub flags: u32,
     }
 
-mod kernel32 {
+#[cfg(windows)]
+pub mod kernel32 {
     use std::os::raw::c_void;
     extern "system" {
         pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
@@ -258,10 +259,10 @@ mod kernel32 {
 
 
 #[cfg(windows)]
-mod ntdll {
+pub mod ntdll {
     use std::os::raw::c_void;
     extern "system" {
-        pub(super) fn NtUnmapViewOfSection(process: *mut c_void, base: *mut c_void) -> i32;
+        pub fn NtUnmapViewOfSection(process: *mut c_void, base: *mut c_void) -> i32;
     }
 }
 
