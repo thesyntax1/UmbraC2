@@ -1598,3 +1598,155 @@ def test_the_playbook_endpoint_reads_the_engagement(connected, console):
     assert status == 200, plan
     assert plan["rows"] and plan["counts"]["total"] == len(plan["rows"])
     assert sum(plan["counts"][k] for k in ("gaps", "done", "unchecked")) == plan["counts"]["total"]
+
+
+# ---------------------------------------------------------------------------
+# Deployment fit: will the rule fire in this deployment
+# ---------------------------------------------------------------------------
+
+def test_every_rule_is_classified_against_the_telemetry_map():
+    """A rule nobody has reasoned about is `unknown`, never `ready`.
+
+    A rule that reads Sysmon 10 on a host with no Sysmon parses, renders,
+    deploys and returns nothing forever, with no error anywhere.
+    """
+    from umbra_console import deployment
+    report = deployment.report()
+    assert report["available"], report.get("reason")
+    assert report["total"] >= 10
+    states = {r["state"] for r in report["rows"]}
+    assert states <= {"ready", "needs-setting", "needs-product", "not-on-host", "unknown"}
+    for row in report["rows"]:
+        assert row["rule"] and row["logsource"] is not None
+
+
+def test_a_rule_the_map_does_not_mention_is_unknown_not_ready():
+    """The map names ten rules; the pack has ten files.  A rule added without a
+    row must not read as ready just because nothing contradicted it."""
+    from umbra_console import deployment
+    report = deployment.report()
+    unknown = [r["rule"] for r in report["rows"] if r["state"] == "unknown"]
+    for rule in unknown:
+        row = next(r for r in report["rows"] if r["rule"] == rule)
+        assert row["traces"] == [], f"{rule} is unknown but has traces"
+        assert "not in the telemetry map" in report["sentence"] or not unknown
+
+
+def test_the_verdict_uses_the_maps_own_words():
+    """`ready` only for a trace a stock host records; a setting is not a product."""
+    from umbra_console import deployment
+    assert deployment._classification("yes, both")["state"] == "ready"
+    assert deployment._classification("Sysmon only, not enabled by default")["state"] == "needs-setting"
+    assert deployment._classification("EDR only")["state"] == "needs-product"
+    assert deployment._classification("not on the host")["state"] == "not-on-host"
+    assert "a proxy or Zeek" in deployment._classification("Zeek only")["needs"]
+
+
+def test_a_family_rule_in_the_map_covers_its_members():
+    """`umbra_persistence_*` in the map is three rules on disk."""
+    from umbra_console import deployment
+    assert deployment._family_match("umbra_persistence_run_key", "umbra_persistence_*")
+    assert not deployment._family_match("umbra_staged_copy", "umbra_persistence_*")
+    assert deployment._family_match("umbra_staged_copy", "umbra_staged_copy")
+
+
+def test_the_logsource_of_a_rule_is_read_from_its_file():
+    from umbra_console import deployment
+    report = deployment.report()
+    row = next(r for r in report["rows"] if r["rule"] == "umbra_staged_copy")
+    assert "file_event" in row["logsource"] and "windows" in row["logsource"]
+
+
+def test_the_deployment_endpoint_filters_by_state(connected, console):
+    address, token = console
+    status, report = _request(address, "/api/deployment", token=token)
+    assert status == 200 and report["available"]
+    status, ready = _request(address, "/api/deployment?state=ready", token=token)
+    assert status == 200
+    assert all(r["state"] == "ready" for r in ready["rows"])
+
+
+# ---------------------------------------------------------------------------
+# The sequence: what happened, in what order
+# ---------------------------------------------------------------------------
+
+def test_a_gap_splits_the_engagement_into_episodes():
+    """Forty calls at five seconds and four calls over two days are different
+    stories and must not be drawn the same way."""
+    from umbra_console import timeline
+    events = [{"at": float(i), "host": "h1", "act": "shell", "ok": True}
+              for i in range(5)]
+    events.append({"at": 10000.0, "host": "h1", "act": "persist", "ok": True})
+    report = timeline.build(events)
+    assert report["counts"]["episodes"] == 2
+    assert "2 episode" in report["sentence"] or "in 2 episode" in report["sentence"]
+
+
+def test_an_untimed_event_is_last_and_counted_not_placed_at_the_epoch():
+    """A timeline that put an undated row at 1970 would lie about the one thing
+    it exists to show."""
+    from umbra_console import timeline
+    report = timeline.build([
+        {"at": 5000.0, "host": "h1", "act": "later", "ok": True},
+        {"at": None, "host": "h1", "act": "undated", "ok": True},
+        {"at": 1000.0, "host": "h1", "act": "earlier", "ok": True},
+    ])
+    assert [e["act"] for e in report["events"]] == ["earlier", "later", "undated"]
+    assert report["counts"]["untimed"] == 1
+    assert "no time" in report["sentence"] or "carried no time" in report["sentence"]
+
+
+def test_the_host_a_history_row_touched_is_read_from_the_wire():
+    """The host is what the call actually carried, not what the form said."""
+    from umbra_console import timeline
+    events = timeline.from_history([
+        {"at": 10, "command": "task", "rpc": "task.submit",
+         "args": {"agent": "form-said"}, "wire": {"id": "wire-said"}, "ok": True},
+    ])
+    assert events[0]["host"] == "wire-said"
+
+
+def test_a_refused_act_stays_in_the_sequence_and_is_counted():
+    from umbra_console import timeline
+    report = timeline.build(timeline.from_history([
+        {"at": 10, "command": "persist", "rpc": "task.submit",
+         "args": {"agent": "h1"}, "ok": False, "error": "refused by role", "wire": {}},
+    ]))
+    assert report["counts"]["failed"] == 1
+    assert report["events"][0]["ok"] is False
+    assert "refused" in report["sentence"]
+
+
+def test_a_ledger_line_keeps_its_host_and_its_error():
+    """The ledger's field names are not the console's.
+
+    The real shape is `agent_id` and `err`; reading `agent` and `error` left
+    every ledger row hostless and silent about failures, which looked like an
+    engagement that touched nothing rather than a parser reading the wrong key.
+    """
+    from umbra_console import timeline
+    events = timeline.from_ledger([{
+        "agent_id": "h1", "at": 100, "cmd": "task.submit",
+        "ok": False, "err": "refused by role", "operator": "alice",
+    }])
+    assert events[0]["host"] == "h1"
+    assert events[0]["ok"] is False
+    assert events[0]["detail"] == "refused by role"
+
+
+def test_the_sequence_endpoint_says_which_sources_it_read(connected, console):
+    address, token = console
+    _request(address, "/api/command", method="POST", token=token, body={
+        "command": "agents", "rpc": "agents.list", "args": {}})
+    status, report = _request(address, "/api/timeline", token=token)
+    assert status == 200, report
+    assert report["events"], "the console's own history was not in the sequence"
+    assert report["sources"]["console"] is True
+    assert set(report["sources"]) == {"console", "ledger", "tasks"}
+
+
+def test_a_panel_that_did_not_load_contributes_nothing_to_the_sequence():
+    """It must not contribute silence that looks like an empty panel."""
+    from umbra_console import timeline
+    assert timeline.from_panels({"tasks": {"ok": False, "error": "refused", "rows": []}}) == []
+    assert timeline.from_panels({}) == []

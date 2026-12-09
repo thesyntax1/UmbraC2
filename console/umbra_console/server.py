@@ -55,6 +55,8 @@ from umbra_console import capabilities as caps_mod        # noqa: E402
 from umbra_console import packdrift as packdrift_mod      # noqa: E402
 from umbra_console import blindspot as blindspot_mod      # noqa: E402
 from umbra_console import playbook as playbook_mod        # noqa: E402
+from umbra_console import deployment as deployment_mod    # noqa: E402
+from umbra_console import timeline as timeline_mod        # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -475,6 +477,45 @@ def api_get(path: str, query: dict) -> tuple:
         # without having looked
         panels["hunt"] = panels_mod._one(TEAM.rpc, "hunt.list")
         return 200, playbook_mod.plan(panels)
+
+    if path == "/api/timeline":
+        # The engagement as a sequence rather than a state.  Assembled from the
+        # console's own history and, when the server will give them, the tasks
+        # that carry their own time -- current state cannot say "how did we get
+        # here", and a list of calls can if it is assembled rather than dumped.
+        events = timeline_mod.from_history(HISTORY.rows(limit=400)["rows"])
+        sources = {"console": True, "ledger": False, "tasks": False}
+        if TEAM.client is not None:
+            try:
+                ledger = TEAM.rpc("audit.tail", {"limit": 200})
+                if ledger.get("ok"):
+                    data = ledger.get("data") or {}
+                    entries = data.get("audit") or data.get("entries") or []
+                    events += timeline_mod.from_ledger(entries)
+                    sources["ledger"] = True
+            except Exception:                       # noqa: BLE001 - one source
+                pass
+            try:
+                tasks = panels_mod._one(TEAM.rpc, "task.list")
+                if tasks.get("ok"):
+                    events += timeline_mod.from_panels({"tasks": tasks})
+                    sources["tasks"] = True
+            except Exception:                       # noqa: BLE001 - one source
+                pass
+        report = timeline_mod.build(events)
+        report["sources"] = sources
+        return 200, report
+
+    if path == "/api/deployment":
+        # Will this rule fire *here*?  The logsource a rule declares against the
+        # telemetry map's own "out of the box" column: a rule reading Sysmon 10
+        # on a host with no Sysmon parses, renders, deploys and returns nothing
+        # forever, with no error anywhere.
+        state = (query.get("state") or [""])[0].strip()
+        report = deployment_mod.report()
+        if state:
+            report["rows"] = [r for r in report["rows"] if r["state"] == state]
+        return 200, report
 
     if path == "/api/blindspot":
         # What the fleet can do and nobody would see: the capability lists

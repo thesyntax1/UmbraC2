@@ -205,6 +205,19 @@ lives in `defense/` and is not built into any artefact.
   call that would change a "missing". A check whose panel was **refused** is
   `unchecked` -- neither satisfied nor missing -- because a plan built on an
   unread panel says "you have credentials" about a vault nobody could open.
+- **Deployment fit: the rule that will never fire.** `GET /api/deployment`
+  reads each rule's `logsource` against `defense/telemetry/telemetry-map.md`'s
+  own "Out of the box" column. A rule reading Sysmon 10 where no Sysmon runs
+  parses, renders, passes CI, deploys, and returns nothing forever with no
+  error anywhere; the page separates "needs a setting" from "needs a product"
+  and reports a rule the map does not mention as `unknown` rather than ready.
+  One rule in the pack -- `umbra_lateral_session` -- is in no row of the map.
+- **The sequence.** `GET /api/timeline` assembles the console's ring, the
+  server's ledger and the tasks that carry their own time into one ordered
+  stream and splits it into episodes on a ten-minute gap. A source that did
+  not answer contributes nothing and is named; an untimed row is shown last
+  and counted, because placing it at the epoch would be a lie about the one
+  thing a timeline exists to show.
 
 ### Changed
 

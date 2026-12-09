@@ -283,10 +283,12 @@ const AREAS = [
   ["caps", "Capabilities", "ops"],
   ["capskind", "Can I run this?", "ops"],
   ["playbook", "What next", "ops"],
+  ["timeline", "The sequence", "ops"],
   ["exposure", "Exposure", "def"],
   ["detect", "Rules", "def"],
   ["iocs", "Indicators", "def"],
   ["drift", "Pack drift", "def"],
+  ["deployfit", "Deployment fit", "def"],
   ["blind", "Blind spots", "def"],
   ["coverage", "Coverage", "def"],
   ["telemetry", "Telemetry", "def"],
@@ -1345,6 +1347,220 @@ VIEWS.playbook = async (view) => {
           el("div", { class: "k" }, "checks"))),
       el("div", { class: "note", style: "margin-bottom:14px" }, data.sentence || ""),
       el("div", { class: "grid2" }, left, el("div", {}, ...rightKids)));
+  };
+  draw();
+};
+
+// ---------------------------------------------------------------------------
+// Deployment fit: will this rule fire here
+// ---------------------------------------------------------------------------
+//
+// A Sigma rule names the log it reads.  Whether that log exists is not in the
+// rule and not in the pack -- it is in the deployment.  A rule that reads
+// Sysmon 10 on a host with no Sysmon enabled parses, renders to four targets,
+// passes CI, deploys to the SIEM, and returns nothing forever.  Nothing errors;
+// the rule shows as green.
+//
+// `defense/telemetry/telemetry-map.md` already writes down which trace each act
+// leaves and whether a stock host records it.  That column was readable only by
+// a human.  This page reads it.
+//
+// The four verdicts have four different fixes, which is why they are not one
+// number: `ready` needs nothing, `needs a setting` is a configuration change,
+// `needs a product` may be a purchase, and `unknown` means nobody has reasoned
+// about the rule at all -- which is not the same as ready, and saying so is the
+// point of the page.
+
+const DEPLOY_WORD = {
+  ready: ["fires as shipped", "ok"],
+  "needs-setting": ["needs a setting", "warn"],
+  "needs-product": ["needs a product", "warn"],
+  "not-on-host": ["not on the host", "out"],
+  unknown: ["not in the map", "bad"],
+};
+
+VIEWS.deployfit = async (view) => {
+  const draw = async (only) => {
+    view.replaceChildren(el("h2", {}, "Deployment fit"),
+      el("div", { class: "empty" }, el("span", { class: "spin" }), " reading the map…"));
+    let data;
+    try { data = await api("/api/deployment" + (only ? "?state=" + only : "")); }
+    catch (e) {
+      view.replaceChildren(el("h2", {}, "Deployment fit"), el("div", { class: "note bad" }, e.message));
+      return;
+    }
+    if (!data.available) {
+      view.replaceChildren(el("h2", {}, "Deployment fit"),
+        el("div", { class: "note bad" }, data.sentence || "the telemetry map could not be read"));
+      return;
+    }
+    const counts = data.counts || {};
+    const rows = data.rows || [];
+
+    const rowCard = (r) => {
+      const [word, tone] = DEPLOY_WORD[r.state] || ["?", ""];
+      const details = el("div", {});
+      if (!(r.traces || []).length) {
+        details.append(el("div", { class: "note", style: "font-size:11.5px" },
+          "The telemetry map does not mention this rule. Nobody has written down where it "
+          + "reads from, so this console will not call it ready."));
+      }
+      for (const t of (r.traces || [])) {
+        const [tw, tt] = DEPLOY_WORD[t.state] || ["?", ""];
+        details.append(el("div", { style: "margin:6px 0;padding-left:10px;"
+                                    + "border-left:2px solid var(--line,#30363d)" },
+          el("div", { class: "row" }, el("span", { class: "mono", style: "font-size:11.5px" }, t.trace),
+            pill(tw, tt)),
+          el("div", { class: "sub", style: "margin:2px 0 0;font-size:11px" }, t.source || ""),
+          el("div", { class: "sub", style: "margin:2px 0 0;font-size:11px;font-style:italic" },
+            t.text || "")));
+      }
+      return el("div", { class: "panel", style: "margin-bottom:10px" },
+        el("div", { class: "row", style: "margin-bottom:6px" },
+          el("span", { class: "mono", style: "font-size:12px" }, r.rule),
+          pill(word, tone),
+          r.needs.length ? el("span", { class: "sub", style: "margin:0;font-size:11px" },
+            "needs " + r.needs.join(", ")) : null),
+        el("div", { class: "sub", style: "margin:0 0 6px;font-size:11px" },
+          "logsource: " + (r.logsource || "none declared")),
+        details);
+    };
+
+    const chips = el("div", { class: "row", style: "margin-bottom:12px" },
+      el("button", { class: "btn" + (!only ? " primary" : ""), onclick: () => draw("") },
+        "all " + (data.total || 0)),
+      ...Object.keys(DEPLOY_WORD).map((s) =>
+        el("button", { class: "btn" + (only === s ? " primary" : ""), onclick: () => draw(s) },
+          DEPLOY_WORD[s][0] + " " + (counts[s] || 0))));
+
+    view.replaceChildren(
+      el("h2", {}, "Deployment fit"),
+      el("p", { class: "sub" }, "Every rule against the telemetry map's own \"out of the box\" "
+        + "column: does the log this rule reads exist on a stock host? A rule that reads Sysmon 10 "
+        + "where no Sysmon runs parses, renders, deploys and returns nothing forever, and nothing "
+        + "anywhere reports an error. This is the page that says so first."),
+      el("div", { class: "cards" },
+        el("div", { class: "card ok" }, el("div", { class: "n" }, String(counts.ready || 0)),
+          el("div", { class: "k" }, "fires")),
+        el("div", { class: "card warn" }, el("div", { class: "n" }, String(counts["needs-setting"] || 0)),
+          el("div", { class: "k" }, "needs a setting")),
+        el("div", { class: "card warn" }, el("div", { class: "n" }, String(counts["needs-product"] || 0)),
+          el("div", { class: "k" }, "needs a product")),
+        el("div", { class: "card bad" }, el("div", { class: "n" }, String(counts.unknown || 0)),
+          el("div", { class: "k" }, "not in the map"))),
+      el("div", { class: "note", style: "margin-bottom:12px" }, data.sentence || ""),
+      chips,
+      el("div", {}, ...rows.map(rowCard)));
+  };
+  draw("");
+};
+
+// ---------------------------------------------------------------------------
+// The sequence: what happened, in what order, to which host
+// ---------------------------------------------------------------------------
+//
+// The console keeps three histories and none is a story.  The history is a
+// ring of calls with answers; the ledger is the server's own record; the
+// panels are the *current* state, which is what a person actually reads.  None
+// of them answers "how did we get here" -- this host was quiet for an hour and
+// then three tasks ran, the credential arrived before the lateral movement or
+// after it.
+//
+// The page assembles it, and it segments: a gap of more than ten minutes is a
+// new episode.  Forty calls at five seconds and four calls over two days are
+// different stories and should not be drawn the same way.
+
+const SOURCE_WORD = { console: "this console", ledger: "the server's ledger", task: "a task" };
+
+VIEWS.timeline = async (view) => {
+  const draw = async () => {
+    view.replaceChildren(el("h2", {}, "The sequence"),
+      el("div", { class: "empty" }, el("span", { class: "spin" }), " assembling…"));
+    let data;
+    try { data = await api("/api/timeline"); }
+    catch (e) {
+      view.replaceChildren(el("h2", {}, "The sequence"), el("div", { class: "note bad" }, e.message));
+      return;
+    }
+    const counts = data.counts || {};
+    const sources = data.sources || {};
+
+    const clock = (at) => at ? new Date(at * 1000).toLocaleTimeString() : "—";
+    const day = (at) => at ? new Date(at * 1000).toLocaleDateString() : "—";
+
+    const eventRow = (e) => el("tr", {},
+      el("td", { class: "mono", style: "font-size:11px;white-space:nowrap" }, clock(e.at)),
+      el("td", {}, e.host
+        ? el("a", { href: "#", class: "mono", style: "font-size:11.5px",
+                    onclick: (x) => { x.preventDefault(); go("agent", { agent: e.host }); } }, e.host)
+        : el("span", { class: "sub", style: "margin:0" }, "—")),
+      el("td", {}, el("span", { class: "mono", style: "font-size:11.5px" }, e.act || "—")),
+      el("td", {}, el("span", { class: "sub", style: "margin:0;font-size:11px" }, e.rpc || "")),
+      el("td", {}, pill(e.ok ? "ok" : "refused", e.ok ? "ok" : "bad")),
+      el("td", {}, el("span", { class: "sub", style: "margin:0;font-size:11px" },
+        SOURCE_WORD[e.source] || e.source)),
+      el("td", {}, el("span", { class: "sub", style: "margin:0;font-size:11px" }, e.detail || "")));
+
+    const episodes = (data.episodes || []).map((ep) => el("div", { class: "panel", style: "margin-bottom:12px" },
+      el("div", { class: "row", style: "margin-bottom:6px" },
+        el("strong", {}, "episode " + ep.n),
+        el("span", { class: "sub", style: "margin:0;font-size:11.5px" },
+          day(ep.from) + " " + clock(ep.from) + " → " + clock(ep.until)),
+        el("span", { class: "sub", style: "margin:0;font-size:11.5px" },
+          ep.events.length + " act(s) over " + Math.round(ep.ms / 1000) + "s"),
+        ep.failed ? pill(ep.failed + " refused", "bad") : null,
+        el("span", { class: "sub", style: "margin:0;font-size:11px" },
+          "hosts: " + ((ep.hosts || []).join(", ") || "none"))),
+      el("table", {},
+        el("thead", {}, el("tr", {}, ["time", "host", "act", "rpc", "result", "from", "detail"]
+          .map((c) => el("th", {}, c)))),
+        el("tbody", {}, ...ep.events.map(eventRow)))));
+
+    const untimed = (data.events || []).filter((e) => !e.at);
+    if (untimed.length) {
+      episodes.push(el("div", { class: "panel", style: "margin-bottom:12px" },
+        el("div", { class: "row", style: "margin-bottom:6px" },
+          el("strong", {}, "no time"),
+          el("span", { class: "sub", style: "margin:0;font-size:11.5px" },
+            untimed.length + " act(s) carried no time and are shown here rather than at an "
+            + "hour they did not happen in")),
+        el("table", {}, el("tbody", {}, ...untimed.map(eventRow)))));
+    }
+
+    const hostCards = (data.hosts || []).map((h) => el("div", { class: "panel", style: "margin-bottom:8px" },
+      el("div", { class: "row" },
+        el("span", { class: "mono", style: "font-size:12px" }, h.host),
+        el("span", { class: "sub", style: "margin:0;font-size:11.5px" }, h.events + " act(s)"),
+        h.failed ? pill(h.failed + " refused", "bad") : null),
+      el("div", { class: "sub", style: "margin:4px 0 0;font-size:11px" },
+        Object.entries(h.acts || {}).map(([k, n]) => k + "×" + n).join("  ·  ") || "—")));
+
+    const sourceNote = el("div", { class: "note", style: "margin-bottom:12px;font-size:11.5px" },
+      "sources read: " + Object.entries(sources).map(([k, v]) =>
+        (SOURCE_WORD[k] || k) + (v ? " ✓" : " — not available")).join(" · ")
+      + ". A source that did not answer contributed nothing; it was not assumed empty.");
+
+    view.replaceChildren(
+      el("h2", {}, "The sequence"),
+      el("p", { class: "sub" }, "Assembled from the console's own history, the server's ledger "
+        + "and the tasks that carry their own time. Not a list of calls -- a sequence, split into "
+        + "episodes where the engagement went quiet, because forty calls at five seconds and four "
+        + "calls over two days are different stories."),
+      el("div", { class: "cards" },
+        el("div", { class: "card" }, el("div", { class: "n" }, String(counts.events || 0)),
+          el("div", { class: "k" }, "acts")),
+        el("div", { class: "card" }, el("div", { class: "n" }, String(counts.episodes || 0)),
+          el("div", { class: "k" }, "episodes")),
+        el("div", { class: "card" }, el("div", { class: "n" }, String(counts.hosts || 0)),
+          el("div", { class: "k" }, "hosts")),
+        el("div", { class: "card " + (counts.failed ? "bad" : "") },
+          el("div", { class: "n" }, String(counts.failed || 0)),
+          el("div", { class: "k" }, "refused"))),
+      el("div", { class: "note", style: "margin-bottom:8px" }, data.sentence || ""),
+      sourceNote,
+      el("div", { class: "grid2", style: "margin-bottom:6px" },
+        el("div", {}, ...episodes),
+        el("div", {}, el("h3", {}, "per host"), ...hostCards)));
   };
   draw();
 };

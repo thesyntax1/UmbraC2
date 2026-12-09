@@ -89,6 +89,30 @@ async function fetch(url, opts) {
     data = { total: 2, dropped: 0, rows: [
       { seq: 2, at: 1700000000, command: "sleep", rpc: "agents.sleep", ok: false, ms: 9, error: "refused" },
       { seq: 1, at: 1699999990, command: "agents", rpc: "agents.list", ok: true, ms: 12, error: "" }] };
+  else if (url.startsWith("/api/deployment"))
+    data = { available: true, total: 2, counts: { ready: 1, unknown: 1 },
+      sentence: "2 rule(s)",
+      rows: [{ rule: "umbra_staged_copy", logsource: "category=file_event, product=windows",
+               category: "file_event", product: "windows", state: "ready", needs: [],
+               traces: [{ trace: "Staged copy written", source: "Sysmon 11",
+                          field: "TargetFilename", state: "ready", needs: [],
+                          text: "Sysmon only, not enabled by default" }] },
+             { rule: "umbra_lateral_session", logsource: "category=network_connection",
+               category: "network_connection", product: "", state: "unknown", needs: [],
+               traces: [] }] };
+  else if (url === "/api/timeline")
+    data = { counts: { events: 2, timed: 2, untimed: 0, episodes: 1, failed: 0, hosts: 1 },
+      sentence: "2 act(s) across 1 host(s), in 1 episode(s)",
+      sources: { console: true, ledger: false, tasks: true },
+      events: [{ at: 1700000000, source: "console", host: "h1", act: "task", rpc: "task.submit",
+                 ok: true, detail: "" },
+               { at: 1700000005, source: "task", host: "h1", act: "shell", rpc: "task.submit",
+                 ok: true, detail: "" }],
+      episodes: [{ n: 1, from: 1700000000, until: 1700000005, ms: 5000,
+                   events: [{ at: 1700000000, source: "console", host: "h1", act: "task",
+                              rpc: "task.submit", ok: true, detail: "" }],
+                   hosts: ["h1"], failed: 0 }],
+      hosts: [{ host: "h1", events: 2, failed: 0, acts: { task: 1, shell: 1 } }] };
   else if (url === "/api/blindspot")
     data = { agents: 1, kinds: 2, counts: { silent: 1, covered: 1, available: 2,
       outside: 0, silent_everywhere: 1 }, silent_everywhere: ["keylog"],
@@ -302,7 +326,8 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
     // The pages that are reports by design: their data is the deliverable.
     const READ_ONLY = new Set(["overview", "team", "detect", "iocs", "coverage",
                                "telemetry", "mapping", "rendered", "scan", "gates",
-                               "ledger", "commands", "history", "exposure", "caps", "capskind", "drift", "blind", "playbook"]);
+                               "ledger", "commands", "history", "exposure", "caps", "capskind", "drift", "blind", "playbook",
+                               "deployfit", "timeline"]);
     for (const page of pages) {
       sandbox.go(page); await proc(90);
       const view = byId["#view"];

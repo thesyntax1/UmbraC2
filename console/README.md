@@ -44,6 +44,8 @@ with the token in the fragment, which browsers do not send to the server.
 | Pack drift | every indicator against the file and line it was read out of | `GET /api/packdrift`, `defense/iocs/iocs.json` |
 | Blind spots | what the fleet can do and no rule would see, and what is silent on every host | `GET /api/blindspot` |
 | What next | the engagement's gaps, read off its own panels | `GET /api/playbook` |
+| Deployment fit | will each rule fire in this deployment, from the telemetry map's own words | `GET /api/deployment` |
+| The sequence | what happened, in what order, on which host, split into episodes | `GET /api/timeline` |
 
 `Commands` is the part worth the word "interface". It is not a curated
 menu: it is a walk of `umbra_cli.cli.build_parser()`, so every command, every
@@ -191,6 +193,36 @@ never loaded says "you have credentials" about a vault nobody could open, and
 the page draws those three states as three different things. The plan is about
 gaps, not order -- a playbook that said "do A then B" would be wrong the first
 time an engagement went sideways, which is the normal case.
+
+## The page that says "this rule will never fire"
+
+A Sigma rule names the log it reads. Whether that log exists is not in the rule
+and not in the pack -- it is in the deployment. A rule that reads Sysmon 10 on
+a host with no Sysmon enabled **parses, renders to four targets, passes CI,
+deploys to the SIEM, and returns nothing forever**. Nothing anywhere reports an
+error; the rule shows as green, and the silence looks like a quiet network.
+
+`Deployment fit` reads the rule's `logsource` and the telemetry map's own
+"Out of the box" column and answers per rule with four verdicts that have four
+different fixes: **fires as shipped**, **needs a setting** (Sysmon, an auditd
+watch), **needs a product** (an EDR, an EMM), and **not in the map**. Today: 3
+fire as shipped, 3 need a setting, 2 need a product, and 1 -- `umbra_lateral_session`
+-- is in no row of the map at all, which the page reports rather than rounding
+up to "ready" because nothing contradicted it.
+
+## The sequence, not the state
+
+The console keeps three histories and none is a story: the ring of calls, the
+server's ledger, the panels (which are *current* state, and what a person
+actually reads). `The sequence` assembles them into one ordered stream --
+time, host, act, outcome -- and **segments it**: a gap of more than ten
+minutes is a new episode, because forty calls at five seconds and four calls
+spread over two days are different stories and should not be drawn the same.
+
+Two rules keep it honest. A source that did not answer contributes nothing and
+the page says which sources it read; a row with no time is placed **last** and
+counted, not at the epoch -- a timeline that put an undated row at 1970 would
+lie about the one thing it exists to show.
 
 **A command is not runnable here when it needs something a browser does not
 have.** `clean`, `scrub` and `hygiene` read the operator's own machine;
