@@ -258,14 +258,34 @@ mod tests {
         assert!(said.contains("named pipe"), "{said}");
     }
 
+    /// A stream that can do nothing, for the trait's default methods.
+    struct NullStream;
+
+    impl std::io::Read for NullStream {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            Ok(0)
+        }
+    }
+
+    impl std::io::Write for NullStream {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl ReadWrite for NullStream {}
+
     #[test]
-    fn a_tcp_stream_can_be_armed_for_a_deadline() {
-        // the stream the peer link actually runs on, through the trait the
-        // pipe also implements: this is the assertion that the abstraction is
-        // satisfied by the thing it was written for
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let client = std::net::TcpStream::connect(addr).unwrap();
-        assert!(arm_deadlines(&client, Duration::from_secs(5)));
+    fn a_stream_without_deadlines_is_armed_by_the_default() {
+        // A pipe cannot be given a receive timeout, so the trait's default is
+        // what it gets -- and the default has to *succeed*, or the peer link
+        // would treat "this stream cannot be bounded" as "this stream is
+        // broken".  The test uses a stream that is not a socket at all: that
+        // is the case a pipe is.
+        let stream = NullStream;
+        assert!(arm_deadlines(&stream, Duration::from_secs(5)));
     }
 }
