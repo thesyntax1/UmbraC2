@@ -161,6 +161,24 @@ lives in `defense/` and is not built into any artefact.
   sent. It is deliberately not the audit ledger: it lives in memory, dies with
   the process, and is not the record that survives a restart. A file on the
   console host listing every command an operator ran is a file worth stealing.
+- **The console's menu meets the detection pack.** `Exposure` joins every task
+  kind in the protocol to the coverage verdict `defense/COVERAGE.md` already
+  writes, and follows the verdict to the rule's file: its title, level,
+  logsource and the four rendered queries. `POST /api/rehearse` answers "what
+  would fire for this kind on this host" before anything is sent -- it sends
+  nothing and the history ring is checked to prove it. `This session` scores
+  what the console actually ran against the same table, counting a blind kind
+  ("nothing records it") apart from an unclassified one ("nobody decided"),
+  because adding them would turn a hole in the table into a finding.
+- **The stager is planned before it is built.** `POST /api/stager/plan` answers
+  whether the server would refuse a stager and what `UMBRA_*` environment it
+  would carry. The rules are not copied: they are read out of
+  `server/internal/stager/stager.go`, so the console and the server cannot
+  disagree. Four bugs came out of wiring it, all in the reading: a regex that
+  stopped at the first closing brace made the object-store transport look like
+  it carried no variables, a character class without a digit missed every
+  `UMBRA_S3_*` name, and the page offered "the server's default" for a DNS
+  domain the server does not default.
 
 ### Changed
 

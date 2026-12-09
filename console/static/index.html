@@ -280,6 +280,7 @@ const AREAS = [
   ["forensics", "Lifecycle", "ops"],
   ["armory", "Armory", "ops"],
   ["fleet", "Fleet actions", "ops"],
+  ["exposure", "Exposure", "def"],
   ["detect", "Rules", "def"],
   ["iocs", "Indicators", "def"],
   ["coverage", "Coverage", "def"],
@@ -678,6 +679,241 @@ const firstAgent = (p) => (agentsOf(p)[0] || {}).id || "";
 const form = (p, draw, path, rpc, extra) =>
   cmdForm(path, { rpc, prefill: { agent: firstAgent(p) }, after: draw, extra });
 
+
+
+// ---------------------------------------------------------------------------
+// Exposure: what sees the call before you make it
+// ---------------------------------------------------------------------------
+//
+// The console has a menu of calls and a pack that watches for them, and the
+// two never met.  The menu could tell you a call was destructive; nothing
+// could tell you whether anybody would *notice*.  This page is that join: for
+// every task kind in the protocol, what the pack says (covered, partial,
+// blind, out of scope), which rule and which log the verdict rests on, and
+// the rendered query -- four products -- for the rules that have one.
+//
+// The rehearsal is the part worth the page.  Pick a kind, pick a host, and the
+// console says what would fire and what would not, before anything is sent.
+// It sends nothing: the answer is about the *log*, and asking the question
+// must not put anything in it.
+
+const VERDICT_WORD = {
+  covered: ["seen", "ok"],
+  partial: ["seen in part", "warn"],
+  blind: ["not seen", "bad"],
+  "out-of-scope": ["not an act", ""],
+  unclassified: ["no verdict", "bad"],
+};
+
+VIEWS.exposure = async (view) => {
+  const draw = async (only, wanted) => {
+    view.replaceChildren(el("h2", {}, "Exposure"),
+      el("div", { class: "empty" }, el("span", { class: "spin" }), " reading the pack…"));
+    let data, session = null;
+    try {
+      [data, session] = await Promise.all([
+        api("/api/exposure" + (only ? "?verdict=" + only : "")),
+        api("/api/exposure/session").catch(() => null),
+      ]);
+    }
+    catch (e) {
+      view.replaceChildren(el("h2", {}, "Exposure"), el("div", { class: "note bad" }, e.message));
+      return;
+    }
+    const rows = data.rows || [];
+    const sum = data.summary || {};
+    const counts = sum.counts || {};
+
+    const chips = el("div", { class: "row", style: "margin-bottom:12px" },
+      el("button", { class: "btn" + (only === "" ? " primary" : ""), onclick: () => draw("") },
+        "all " + (sum.total || 0)),
+      ...Object.keys(VERDICT_WORD).map((v) =>
+        el("button", { class: "btn" + (only === v ? " primary" : ""), onclick: () => draw(v) },
+          VERDICT_WORD[v][0] + " " + (counts[v] || 0))));
+
+    // the table: one row per kind.  A click opens the rule, the query and the
+    // rehearsal underneath, rather than a page that needs a second click to
+    // be useful.
+    const body = el("div", {});
+    const table = el("table", {},
+      el("thead", {}, el("tr", {}, ["kind", "what the pack says", "rule", "sees it in"].map(
+        (c) => el("th", {}, c)))),
+      el("tbody", {}, rows.map((r) => {
+        const [word, tone] = VERDICT_WORD[r.verdict] || ["?", ""];
+        const tr = el("tr", { style: "cursor:pointer" },
+          el("td", {}, el("span", { class: "mono" }, r.kind)),
+          el("td", {}, pill(word, tone)),
+          el("td", {}, r.rule ? el("span", { class: "mono", style: "font-size:11.5px" }, r.rule)
+                              : el("span", { class: "sub", style: "margin:0" }, "—")),
+          el("td", {}, el("span", { class: "sub", style: "margin:0;font-size:11.5px" },
+            r.source || "—")));
+        tr.addEventListener("click", () => open(r, tr));
+        return tr;
+      })));
+
+    const open = (r, tr) => {
+      const was = tr.nextElementSibling && tr.nextElementSibling.className === "exp-open";
+      if (was) { tr.nextElementSibling.remove(); return; }
+      tr.parentElement.querySelectorAll(".exp-open").forEach((n) => n.remove());
+      const cell = el("td", { colspan: "4", style: "padding:0" });
+      const box = el("div", { class: "exp-open", style: "padding:14px 16px;background:var(--bg2,rgba(0,0,0,.15))" },
+        el("div", { class: "row", style: "margin-bottom:10px" },
+          el("strong", {}, r.kind), pill(VERDICT_WORD[r.verdict][0], VERDICT_WORD[r.verdict][1]),
+          el("span", { class: "sub", style: "margin:0" }, r.action)),
+        el("div", { class: "note", style: "margin-bottom:10px" }, r.why),
+        ruleBox(r),
+        rehearsalBox(r));
+      cell.append(box);
+      const row2 = el("tr", { class: "exp-open" }, cell);
+      row2.className = "exp-row";
+      tr.parentElement.insertBefore(row2, tr.nextSibling);
+    };
+
+    // one rule, its file, its tags and every query it was rendered to
+    const ruleBox = (r) => {
+      const detail = r.detail || {};
+      if (!detail.found) {
+        return el("div", { class: "note", style: "font-size:11.5px" },
+          detail.yara ? "this kind is named by the YARA set, which needs a memory capture"
+                      : "no rule file names this kind, so there is nothing to deploy");
+      }
+      const out = el("div", {});
+      for (const rule of detail.rules || []) {
+        const targets = Object.keys(rule.queries || {});
+        out.append(el("div", { style: "margin-bottom:10px" },
+          el("div", { class: "row" },
+            el("strong", {}, rule.title || rule.name),
+            pill(rule.level || "?", rule.level === "high" || rule.level === "critical" ? "bad" : "warn"),
+            el("span", { class: "mono", style: "font-size:11px" }, rule.file)),
+          el("div", { class: "sub", style: "margin:4px 0 6px;font-size:11.5px" },
+            rule.logsource || "no logsource declared"),
+          el("div", { class: "row", style: "gap:6px" },
+            ...targets.map((tgt) => el("button", { class: "btn", style: "font-size:11px",
+              onclick: async (e) => {
+                e.stopPropagation();
+                const pre = e.target.parentElement.parentElement.querySelector(".exp-query");
+                if (pre && pre.dataset.target === tgt) { pre.remove(); return; }
+                if (pre) pre.remove();
+                let q;
+                try { q = await api("/api/exposure/query?rule=" + encodeURIComponent(rule.name)
+                                     + "&target=" + tgt); }
+                catch (err) { return; }
+                pre = el("pre", { class: "out exp-query", "data-target": tgt }, q.text || "");
+                e.target.parentElement.parentElement.append(pre);
+              } }, tgt)),
+            el("span", { class: "sub", style: "margin:0;font-size:11px" },
+              targets.length ? targets.length + " rendered" : "no rendered query")),
+          el("div", { class: "row", style: "gap:5px;margin-top:6px" },
+            ...(rule.tags || []).slice(0, 6).map((tag) =>
+              el("span", { class: "pill", style: "font-size:10px" }, tag)))));
+      }
+      return out;
+    };
+
+    // the rehearsal: a host, a button, and one paragraph that says what would
+    // happen.  It sends nothing, and the button says so.
+    const rehearsalBox = (r) => {
+      const host = el("input", { placeholder: "host id", class: "mono", style: "width:150px" });
+      const answer = el("div", { style: "margin-top:10px" });
+      const go = el("button", { class: "btn", style: "font-size:11.5px", onclick: async (e) => {
+        e.stopPropagation();
+        if (!host.value.trim()) {
+          answer.replaceChildren(el("div", { class: "note bad" }, "which host?"));
+          return;
+        }
+        let report;
+        try {
+          report = await api("/api/rehearse", { body: { kind: r.kind, agent: host.value.trim() } });
+        } catch (err) {
+          answer.replaceChildren(el("div", { class: "note bad" }, err.message));
+          return;
+        }
+        answer.replaceChildren(rehearseReport(report));
+      } }, "rehearse on a host");
+      return el("div", { class: "row", style: "margin-top:6px" }, host, go,
+        el("span", { class: "sub", style: "margin:0;font-size:11px" }, "sends nothing"), answer);
+    };
+
+    body.append(table);
+    view.replaceChildren(
+      el("h2", {}, "Exposure"),
+      el("p", { class: "sub" }, "What the detection pack would see. Every task kind in the protocol "
+        + "against the rule that watches for it, read from the pack's own coverage table and rule "
+        + "files -- the same bytes CI renders. An operator deciding whether to send something needs "
+        + "this next to the menu, not in a markdown file."),
+      el("div", { class: "cards" },
+        el("div", { class: "card ok" }, el("div", { class: "n" }, String(counts.covered || 0)),
+          el("div", { class: "k" }, "seen")),
+        el("div", { class: "card warn" }, el("div", { class: "n" }, String(counts.partial || 0)),
+          el("div", { class: "k" }, "seen in part")),
+        el("div", { class: "card bad" }, el("div", { class: "n" }, String(counts.blind || 0)),
+          el("div", { class: "k" }, "not seen")),
+        el("div", { class: "card" }, el("div", { class: "n" }, String(sum.total || 0)),
+          el("div", { class: "k" }, "kinds"))),
+      el("div", { class: "note", style: "margin-bottom:12px" }, sum.sentence || ""),
+      sessionBox(session), chips, body);
+  };
+  draw("");
+};
+
+// What this session actually sent, scored by the same table.  The history and
+// the coverage table were two features that each answered half a question;
+// this is the half that matters at the end of a sweep: of what I did, how much
+// would anybody have seen.  It reads the console's own ring -- the team server
+// is not asked, and nothing new is recorded to draw it.
+function sessionBox(s) {
+  if (!s) return null;
+  if (!s.total) {
+    return el("div", { class: "panel", style: "margin-bottom:14px" },
+      el("h3", {}, "This session"),
+      el("div", { class: "sub", style: "margin:0" },
+        "No task has been sent from this console yet. The count starts when one is."));
+  }
+  const c = s.counts || {};
+  const rows = (s.rows || []).slice(0, 12).map((r) => ({
+    seq: r.seq, kind: r.kind, agent: r.agent || "—",
+    said: (VERDICT_WORD[r.verdict] || [r.verdict, ""])[0],
+    rule: r.rule || "—",
+  }));
+  return el("div", { class: "panel", style: "margin-bottom:14px" },
+    el("h3", {}, "This session · what it sent, and what would have seen it"),
+    el("div", { class: "cards" },
+      el("div", { class: "card ok" }, el("div", { class: "n" }, String(c.covered || 0)),
+        el("div", { class: "k" }, "would fire")),
+      el("div", { class: "card warn" }, el("div", { class: "n" }, String(c.partial || 0)),
+        el("div", { class: "k" }, "a fragment")),
+      el("div", { class: "card bad" }, el("div", { class: "n" }, String((s.silent || []).length)),
+        el("div", { class: "k" }, "nothing")),
+      el("div", { class: "card" }, el("div", { class: "n" }, String(s.not_a_task || 0)),
+        el("div", { class: "k" }, "not a task")),
+      (s.unknown || []).length ? el("div", { class: "card bad" },
+        el("div", { class: "n" }, String((s.unknown || []).length)),
+        el("div", { class: "k" }, "unclassified")) : null),
+    el("div", { class: "note", style: "margin:10px 0" }, s.sentence),
+    (s.silent || []).length ? el("div", { class: "note bad", style: "margin-bottom:10px" },
+      "Sent and not seen: " + (s.silent || []).map((x) => x.kind + (x.agent ? " on " + x.agent : "")).join(", ")
+      + ". Nothing fired because nothing was written; that is a gap in the host's telemetry, not in the rule.") : null,
+    rowsPanel("the tasks this session sent", rows, ["seq", "kind", "agent", "said", "rule"]));
+}
+
+function rehearseReport(r) {
+  const tone = r.silent ? "bad" : (r.verdict === "covered" ? "ok" : "warn");
+  return el("div", { class: "panel", style: "margin-top:8px" },
+    el("div", { class: "row", style: "margin-bottom:8px" },
+      pill(r.verdict, tone), el("strong", {}, r.agent),
+      el("span", { class: "sub", style: "margin:0;font-size:11px" }, r.note)),
+    el("div", { class: "note " + (r.silent ? "bad" : "") }, r.sentence),
+    el("div", { class: "sub", style: "font-size:11.5px;margin:6px 0" }, r.why),
+    (r.rules || []).length ? el("div", {},
+      el("div", { class: "sub", style: "margin:8px 0 4px;font-size:11px" }, "would fire:"),
+      ...r.rules.map((x) => el("div", { style: "margin:2px 0" },
+        el("span", { class: "mono", style: "font-size:11.5px" }, x.name),
+        el("span", { class: "sub", style: "margin:0 0 0 8px;font-size:11px" },
+          (x.title || "") + " · " + (x.logsource || "no logsource"))))) : null,
+    el("div", { class: "sub", style: "font-size:11px;margin-top:8px" },
+      "would send " + (r.rpc || "task.submit") + " with " + (r.how ? r.how.args : "{}")
+      + (r.danger ? " · the console calls this " + r.danger : "")));
+}
 
 // ---------------------------------------------------------------------------
 // Fleet actions: one call, many hosts, one report
@@ -1113,6 +1349,97 @@ VIEWS.forensics = (view) => areaPage(view, "Lifecycle",
       actionPanel("compare two hosts", cmdForm("compare", { rpc: "fleet.compare" })),
       actionPanel("fleet health", cmdForm("health", { rpc: "health.fleet" })))));
 
+// The stager form has seventeen fields and the server refuses about half the
+// combinations: a store stager with no artifact name, a shim with no digest, a
+// DNS tunnel with no domain.  Each refusal costs a round trip and arrives as
+// `stager: ...` after the form was filled in.  This panel asks the server's own
+// rules first -- read out of `stager.go` by /api/stager/contract -- so the
+// operator sees the problem in the field that has it, before pressing anything.
+function stagerPlanner() {
+  const out = el("div", {});       // the answer
+  const box = el("div", {});       // the wrapper that is returned
+  // `out` is appended to `box` once, at the end: appending a node to itself
+  // is a cycle, and the page test found it as a stack overflow
+  const pick = (name, values, value) => {
+    const sel = el("select", { "data-plan": name });
+    for (const v of values) {
+      const o = el("option", { value: v }, v);
+      if (v === value) o.selected = true;
+      sel.append(o);
+    }
+    return sel;
+  };
+  const text = (name, placeholder) =>
+    el("input", { "data-plan": name, placeholder: placeholder || name, class: "mono",
+                  style: "width:100%;font-size:12px" });
+
+  const platform = pick("platform", ["windows", "linux", "macos"], "windows");
+  const transport = pick("transport", ["tcp", "http", "ws", "dns", "smtp", "s3"], "http");
+  const mode = pick("mode", ["download", "store", "offline", "shim"], "download");
+  const fields = {
+    server: text("server", "c2.example:4002"),
+    url: text("url", "https://host/beacon.exe"),
+    store: text("store", "artifact name in the store"),
+    dns_domain: text("dns_domain", "tunnel domain"),
+    dns_resolver: text("dns_resolver", "resolver (optional)"),
+    smtp_addr: text("smtp_addr", "smtp host:port"),
+    s3_endpoint: text("s3_endpoint", "the s3 endpoint"),
+    ws_path: text("ws_path", "/api/v1/beacon"),
+    http_path: text("http_path", "/api/v1/beacon"),
+    sha256: text("sha256", "digest of the payload"),
+    payload: text("payload", "the beacon itself (offline)"),
+    agent_id: text("agent_id", "id baked into the stager"),
+  };
+
+  const go = el("button", { class: "btn primary", style: "font-size:11.5px" }, "check it");
+  go.addEventListener("click", async () => {
+    const body = { platform: platform.value, transport: transport.value, mode: mode.value };
+    for (const [name, input] of Object.entries(fields))
+      if (input.value.trim()) body[name] = input.value.trim();
+    out.replaceChildren(el("div", { class: "empty" }, el("span", { class: "spin" }), " checking…"));
+    let report;
+    try { report = await api("/api/stager/plan", { body }); }
+    catch (e) { out.replaceChildren(el("div", { class: "note bad" }, e.message)); return; }
+    out.replaceChildren(stagerPlanReport(report));
+  });
+
+  out.append(
+    el("div", { class: "row", style: "gap:6px;margin-bottom:8px" },
+      el("span", { class: "sub", style: "margin:0;font-size:11px" }, "platform"), platform,
+      el("span", { class: "sub", style: "margin:0;font-size:11px" }, "transport"), transport,
+      el("span", { class: "sub", style: "margin:0;font-size:11px" }, "mode"), mode),
+    el("div", { style: "display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-bottom:8px" },
+      ...Object.entries(fields).map(([name, input]) =>
+        el("label", { style: "font-size:10.5px;color:var(--dim)" }, name, input))),
+    el("div", { class: "row" }, go,
+      el("span", { class: "sub", style: "margin:0;font-size:11px" }, "nothing is sent")));
+  box.append(out);
+  return box;
+}
+
+function stagerPlanReport(r) {
+  if (!r.checked) {
+    return el("div", { class: "note bad", style: "margin-top:10px" },
+      "the console could not read the server's stager source: " + (r.reason || "unknown"));
+  }
+  const problems = r.problems || [];
+  const warnings = r.warnings || [];
+  return el("div", { style: "margin-top:10px" },
+    el("div", { class: "note " + (problems.length ? "bad" : "ok") }, r.sentence),
+    problems.length ? el("div", { style: "margin-top:6px" },
+      ...problems.map((p) => el("div", { class: "note bad", style: "margin:3px 0;font-size:11.5px" },
+        el("code", {}, p.field), " ", p.message))) : null,
+    warnings.length ? el("div", { style: "margin-top:6px" },
+      ...warnings.map((w) => el("div", { class: "note warn", style: "margin:3px 0;font-size:11.5px" },
+        el("code", {}, w.field), " ", w.message))) : null,
+    (r.env || []).length ? el("div", { style: "margin-top:8px" },
+      el("div", { class: "sub", style: "margin:0 0 4px;font-size:11px" },
+        "the stager would carry, on " + r.platform + " over " + r.transport + " (" + r.mode + "):"),
+      el("table", {}, el("tbody", {}, (r.env || []).map((e) =>
+        el("tr", {}, el("td", { class: "mono", style: "font-size:11px;color:var(--dim)" }, e.name),
+          el("td", { class: "mono", style: "font-size:11px" }, e.value)))))) : null);
+}
+
 VIEWS.armory = (view) => areaPage(view, "Armory",
   "The extension store, the aliases that save typing, and the stager that makes a new build.",
   (p, draw) => el("div", {},
@@ -1128,6 +1455,10 @@ VIEWS.armory = (view) => areaPage(view, "Armory",
       actionPanel("artefacts", form(p, draw, "artifact", "artifact.list")),
       actionPanel("artefact · verify", form(p, draw, "artifact-verify", "artifact.verify")),
       actionPanel("stager", cmdForm("stager", { rpc: "stager.generate", after: draw })),
+      actionPanel("stager · plan it first",
+        el("div", {}, el("p", { class: "sub", style: "margin:0 0 8px" },
+          "Would the server build it? The checks are the server's own, read from its source; "
+          + "nothing is sent."), stagerPlanner())),
       actionPanel("update", form(p, draw, "update", "stager.generate")))));
 
 VIEWS.hunt = (view) => areaPage(view, "Hunt & baselines",

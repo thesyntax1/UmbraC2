@@ -49,6 +49,8 @@ from umbra_console import catalog as catalog_mod          # noqa: E402
 from umbra_console import pack as pack_mod               # noqa: E402
 from umbra_console import panels as panels_mod           # noqa: E402
 from umbra_console.history import HISTORY                # noqa: E402
+from umbra_console import exposure as exposure_mod       # noqa: E402
+from umbra_console import stagerplan as stagerplan_mod    # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -426,6 +428,59 @@ def api_get(path: str, query: dict) -> tuple:
         if not agent_id:
             return 400, {"error": "id is required"}
         return 200, _agent_detail(agent_id)
+    if path == "/api/stager/contract":
+        # The server's own stager rules, read from `stager.go`: what it accepts
+        # and which UMBRA_* variable each transport contributes.  The page
+        # draws this next to the form so the seventeen fields are not a quiz.
+        return 200, stagerplan_mod.contract()
+
+    if path == "/api/exposure":
+        rows = exposure_mod.kinds()
+        verdict = (query.get("verdict") or [""])[0].strip()
+        if verdict:
+            rows = [r for r in rows if r["verdict"] == verdict]
+        return 200, {"rows": rows, "summary": exposure_mod.summary(exposure_mod.kinds())}
+
+    if path == "/api/exposure/rule":
+        wanted = (query.get("rule") or [""])[0].strip()
+        if not wanted:
+            return 400, {"error": "rule is required"}
+        detail = exposure_mod.rule_detail(wanted)
+        if not detail["found"]:
+            return 404, {"error": f"the pack has no rule {wanted!r}"}
+        return 200, detail
+
+    if path == "/api/exposure/query":
+        rule = (query.get("rule") or [""])[0].strip()
+        target = (query.get("target") or ["eql"])[0].strip()
+        if not rule:
+            return 400, {"error": "rule is required"}
+        text = exposure_mod.query_text(rule, target)
+        if text is None:
+            return 404, {"error": f"no rendered {target} query for {rule!r}; "
+                                  f"targets are {', '.join(sorted(exposure_mod._coverage.TARGETS))}"}
+        return 200, {"rule": rule, "target": target, "text": text}
+
+    if path == "/api/exposure/session":
+        # The session against the pack: what this console actually sent, scored
+        # by the coverage table.  Reads the history it already keeps -- nothing
+        # new is recorded for this, and nothing is sent to the team server.
+        limit = int((query.get("limit") or ["500"])[0] or 500)
+        return 200, exposure_mod.score_history(HISTORY.rows(limit=limit)["rows"])
+
+    if path == "/api/exposure/summary":
+        return 200, exposure_mod.summary(exposure_mod.kinds())
+
+    if path == "/api/exposure/kind":
+        wanted = (query.get("kind") or [""])[0].strip()
+        if not wanted:
+            return 400, {"error": "kind is required"}
+        found = exposure_mod.for_kind(wanted)
+        if found is None:
+            return 404, {"error": f"the protocol names no kind {wanted!r}",
+                         "kinds": len(exposure_mod.kinds())}
+        return 200, found
+
     if path == "/api/search":
         needle = (query.get("q", [""])[0] or "").lower()
         if not needle:
@@ -514,6 +569,28 @@ def api_post(path: str, body: dict) -> tuple:
         })
         result["seq"] = entry["seq"]
         return 200, result
+
+    if path == "/api/stager/plan":
+        # Would this stager build, and what would it carry.  Sends nothing to
+        # the team server: the checks are the ones in the server's source, and
+        # they are cheaper to run here than to learn from a refusal.
+        return 200, stagerplan_mod.plan(dict(body or {}))
+
+    if path == "/api/rehearse":
+        # What would see this call, on this host, before it is made.  It sends
+        # nothing and touches no engagement state: the whole point is that an
+        # operator can ask before committing, not after reading a markdown file.
+        kind = str(body.get("kind", "")).strip()
+        agent = str(body.get("agent", "")).strip()
+        if not kind:
+            return 400, {"error": "kind is required"}
+        if not agent:
+            return 400, {"error": "agent is required"}
+        command = _command("task")
+        report = exposure_mod.rehearse(kind, agent, command)
+        if not report["ok"]:
+            return 404, report
+        return 200, report
 
     if path == "/api/fanout":
         code, report = _fanout(body)

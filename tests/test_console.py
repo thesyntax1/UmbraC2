@@ -1080,3 +1080,244 @@ def test_a_fanout_refuses_a_call_the_command_does_not_declare(connected, console
         "command": "sleep", "rpc": "engagement.wipe",
         "agents": ["host-1"], "args": {"seconds": "30"}})
     assert status == 400 and "not one of" in body["error"]
+
+
+# ---------------------------------------------------------------------------
+# Exposure: the console's menu against the pack's coverage table
+# ---------------------------------------------------------------------------
+
+def test_every_protocol_kind_has_a_verdict():
+    """The join the page draws is the table the document is generated from.
+
+    A kind in the protocol with no row is the failure this whole module exists
+    to make loud: the pack says nothing about a call an operator can make, and
+    "nothing" reads the same as "blind" on a page.
+    """
+    from umbra_console import exposure
+    rows = exposure.kinds()
+    assert rows, "no kinds"
+    unclassified = [r["kind"] for r in rows if r["verdict"] == "unclassified"]
+    assert not unclassified, f"the protocol has kinds the pack never classified: {unclassified}"
+
+
+def test_the_exposure_table_is_the_coverage_document():
+    """One table, two readers.  If they disagree, one of them is lying."""
+    from umbra_console import exposure
+    rows = {r["kind"]: r for r in exposure.kinds()}
+    for kind, (status, rule, source, _why) in exposure._coverage.COVERED.items():
+        assert rows[kind]["verdict"] == status, kind
+        expected = "" if rule == "—" else rule
+        assert rows[kind]["rule"] == expected, kind
+
+
+def test_a_verdict_names_files_that_are_there():
+    """A rule name is a promise that something can be deployed."""
+    from umbra_console import exposure
+    for kind in ("shell", "inject", "persist", "creds"):
+        row = exposure.for_kind(kind)
+        assert row["detail"]["found"], f"{kind}: {row['rule']} resolves to no file"
+        for rule in row["detail"]["rules"]:
+            assert rule["title"], f"{rule['name']} has no title"
+            assert rule["queries"], f"{rule['name']} renders nowhere"
+
+
+def test_a_blind_kind_says_so_and_names_nothing():
+    from umbra_console import exposure
+    row = exposure.for_kind("keylog")
+    assert row["verdict"] == "blind"
+    assert row["rule"] == "" and not row["detail"]["found"]
+    assert "no rule fires" in exposure.rehearse("keylog", "host-1")["sentence"]
+
+
+def test_a_kind_the_protocol_does_not_name_is_not_a_blind_kind():
+    """`task --kind shll` is a typo, not a blind spot, and the two are different."""
+    from umbra_console import exposure
+    assert exposure.for_kind("shll") is None
+    report = exposure.rehearse("shll", "host-1")
+    assert report["ok"] is False and "names no kind" in report["error"]
+
+
+def test_the_rehearsal_sends_nothing(connected, console):
+    address, token = console
+    status, before = _request(address, "/api/history", token=token)
+    status, report = _request(address, "/api/rehearse", method="POST", token=token,
+                              body={"kind": "shell", "agent": "host-1"})
+    assert status == 200, report
+    assert report["sent"] is False
+    assert report["verdict"] == "covered"
+    assert report["rules"], "a covered kind reported no rule"
+    status, after = _request(address, "/api/history", token=token)
+    assert len(after["rows"]) == len(before["rows"]), "the rehearsal sent something"
+
+
+def test_the_rehearsal_needs_a_kind_and_a_host(connected, console):
+    address, token = console
+    for body, word in (({"agent": "h1"}, "kind"), ({"kind": "shell"}, "agent")):
+        status, answer = _request(address, "/api/rehearse", method="POST", token=token, body=body)
+        assert status == 400 and word in answer["error"]
+
+
+def test_an_exposure_row_can_be_fetched_on_its_own(connected, console):
+    address, token = console
+    status, row = _request(address, "/api/exposure/kind?kind=inject", token=token)
+    assert status == 200 and row["kind"] == "inject" and row["verdict"] == "covered"
+    status, missing = _request(address, "/api/exposure/kind?kind=shll", token=token)
+    assert status == 404 and "names no kind" in missing["error"]
+
+
+def test_a_rendered_query_comes_back_with_its_text(connected, console):
+    address, token = console
+    status, answer = _request(
+        address, "/api/exposure/query?rule=umbra_process_injection&target=eql", token=token)
+    assert status == 200, answer
+    assert answer["text"].strip(), "the query came back empty"
+    assert "umbra_process_injection" in answer["text"]
+    status, bad = _request(
+        address, "/api/exposure/query?rule=umbra_process_injection&target=sql", token=token)
+    assert status == 404 and "no rendered" in bad["error"]
+
+
+def test_the_exposure_summary_counts_every_kind():
+    from umbra_console import exposure
+    rows = exposure.kinds()
+    summary = exposure.summary(rows)
+    assert sum(summary["counts"].values()) == summary["total"] == len(rows)
+    assert summary["silent"] == (summary["counts"].get("blind", 0)
+                                 + summary["counts"].get("unclassified", 0))
+    assert str(summary["total"]) in summary["sentence"]
+
+
+# ---------------------------------------------------------------------------
+# The session scored against the pack
+# ---------------------------------------------------------------------------
+
+def test_the_session_counts_a_blind_kind_apart_from_a_typo():
+    """Silence and a gap in the table are different findings and must not add.
+
+    A blind kind is "the host records nothing".  An unclassified kind is
+    "nobody has decided yet", which is worse and belongs in its own number.
+    """
+    from umbra_console import exposure
+    rows = [
+        {"seq": 1, "command": "task", "rpc": "task.submit",
+         "args": {"kind": "shell", "agent": "h1"}, "wire": {"id": "h1"}},
+        {"seq": 2, "command": "task", "rpc": "task.submit",
+         "args": {"kind": "keylog"}, "wire": {"id": "h2"}},
+        {"seq": 3, "command": "task", "rpc": "task.submit",
+         "args": {"kind": "made.up"}, "wire": {}},
+        {"seq": 4, "command": "agents", "rpc": "agents.list", "args": {}, "wire": {}},
+    ]
+    report = exposure.score_history(rows)
+    assert report["total"] == 3 and report["not_a_task"] == 1
+    assert [r["kind"] for r in report["silent"]] == ["keylog"]
+    assert [r["kind"] for r in report["unknown"]] == ["made.up"]
+    assert report["counts"] == {"covered": 1, "blind": 1, "unclassified": 1}
+    assert "never classified" in report["sentence"]
+
+
+def test_a_history_row_is_scored_by_the_kind_it_carried_not_its_rpc():
+    from umbra_console import exposure
+    report = exposure.score_history([
+        {"seq": 1, "command": "canary", "rpc": "canary.plant", "args": {}, "wire": {}},
+    ])
+    assert report["rows"][0]["kind"] == "canary.plant"
+    assert report["rows"][0]["verdict"] == "covered"
+
+
+def test_an_empty_session_says_so_without_dividing_by_zero():
+    from umbra_console import exposure
+    report = exposure.score_history([])
+    assert report["total"] == 0 and "yet" in report["sentence"]
+
+
+def test_the_session_endpoint_reads_the_console_own_history(connected, console):
+    address, token = console
+    _request(address, "/api/command", method="POST", token=token, body={
+        "command": "task", "rpc": "task.submit",
+        "args": {"agent": "host-1", "kind": "keylog"}})
+    status, report = _request(address, "/api/exposure/session", token=token)
+    assert status == 200 and report["total"] >= 1
+    assert any(r["kind"] == "keylog" for r in report["rows"])
+
+
+# ---------------------------------------------------------------------------
+# The stager plan: the server's own rules, before the form is sent
+# ---------------------------------------------------------------------------
+
+def test_the_stager_contract_is_read_from_the_server_source():
+    """Not a copy: the lists come out of `stager.go` itself."""
+    from umbra_console import stagerplan
+    spec = stagerplan.contract()
+    assert spec["available"], spec
+    assert set(spec["platforms"]) >= {"windows", "linux", "macos"}
+    assert set(spec["transports"]) >= {"tcp", "http", "dns", "smtp", "s3"}
+    assert set(spec["modes"]) == {"download", "store", "offline", "shim"}
+    # every transport that adds a variable is listed, including the nested S3
+    # arm -- the first version of the reader stopped at the first closing brace
+    # and reported that the object store contributed nothing
+    assert "UMBRA_S3_ENDPOINT" in spec["env"]["s3"]
+    assert "UMBRA_POP3_ADDR" in spec["env"]["smtp"]
+    assert "UMBRA_DNS_DOMAIN" in spec["env"]["dns"]
+
+
+def test_a_plan_refuses_what_the_server_refuses():
+    from umbra_console import stagerplan
+    store = stagerplan.plan({"platform": "windows", "transport": "tcp",
+                             "server": "c2:4002", "mode": "store"})
+    assert store["ok"] is False
+    assert any("artifact" in p["message"] for p in store["problems"])
+
+    shim = stagerplan.plan({"platform": "windows", "transport": "tcp",
+                            "server": "c2", "mode": "shim"})
+    assert any(p["field"] == "sha256" for p in shim["problems"])
+
+    offline = stagerplan.plan({"platform": "linux", "transport": "tcp",
+                               "server": "c2", "mode": "offline"})
+    assert any(p["field"] == "payload" for p in offline["problems"])
+
+    download = stagerplan.plan({"platform": "windows", "transport": "tcp",
+                                "server": "c2", "mode": "download"})
+    assert any(p["field"] == "url" for p in download["problems"])
+
+
+def test_a_plan_accepts_what_the_server_accepts_and_names_the_environment():
+    from umbra_console import stagerplan
+    plan = stagerplan.plan({"platform": "windows", "transport": "dns",
+                            "server": "c2.example", "dns_domain": "t.example",
+                            "mode": "download", "url": "https://host/beacon.exe"})
+    assert plan["ok"] is True, plan["problems"]
+    names = [e["name"] for e in plan["env"]]
+    assert "UMBRA_SERVER" in names and "UMBRA_DNS_DOMAIN" in names
+    dns = next(e for e in plan["env"] if e["name"] == "UMBRA_DNS_DOMAIN")
+    assert dns["value"] == "t.example"
+
+
+def test_a_missing_transport_field_is_a_warning_not_a_refusal():
+    """The server builds a DNS stager with no domain; the console must not
+    pretend it refuses, and must not say it is fine either."""
+    from umbra_console import stagerplan
+    plan = stagerplan.plan({"platform": "linux", "transport": "dns",
+                            "server": "c2", "mode": "download", "url": "u"})
+    assert plan["ok"] is True
+    assert any(w["field"] == "dns_domain" for w in plan["warnings"])
+
+
+def test_a_plan_never_claims_a_default_the_server_does_not_have():
+    """Only the two paths have defaults in `Validate`; a DNS domain does not."""
+    from umbra_console import stagerplan
+    plan = stagerplan.plan({"platform": "linux", "transport": "dns", "server": "c2",
+                            "mode": "download", "url": "u"})
+    domain = next(e for e in plan["env"] if e["name"] == "UMBRA_DNS_DOMAIN")
+    assert "default" not in domain["value"]
+    assert "not set" in domain["value"]
+
+
+def test_the_plan_endpoint_sends_nothing(connected, console):
+    address, token = console
+    status, before = _request(address, "/api/history", token=token)
+    status, plan = _request(address, "/api/stager/plan", method="POST", token=token, body={
+        "platform": "windows", "transport": "tcp", "server": "c2:4002",
+        "mode": "download", "url": "https://host/beacon.exe"})
+    assert status == 200 and plan["ok"] is True
+    status, after = _request(address, "/api/history", token=token)
+    assert len(after["rows"]) == len(before["rows"]), "the plan sent something"

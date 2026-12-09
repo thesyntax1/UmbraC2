@@ -89,6 +89,48 @@ async function fetch(url, opts) {
     data = { total: 2, dropped: 0, rows: [
       { seq: 2, at: 1700000000, command: "sleep", rpc: "agents.sleep", ok: false, ms: 9, error: "refused" },
       { seq: 1, at: 1699999990, command: "agents", rpc: "agents.list", ok: true, ms: 12, error: "" }] };
+  else if (url === "/api/stager/contract")
+    data = { available: true, source: "server/internal/stager/stager.go",
+      platforms: ["windows"], transports: ["tcp", "http"], modes: ["download"],
+      env: { http: ["UMBRA_SERVER"], dns: ["UMBRA_DNS_DOMAIN"] } };
+  else if (url === "/api/stager/plan")
+    data = { ok: true, checked: true, platform: "windows", transport: "http",
+      mode: "download", problems: [], warnings: [], env: [
+        { name: "UMBRA_SERVER", value: "c2" }, { name: "UMBRA_TRANSPORT", value: "http" }],
+      sentence: "the server will build this and refuse nothing" };
+  else if (url.startsWith("/api/exposure/query"))
+    data = { rule: "umbra_process_injection", target: "eql", text: "// a query" };
+  else if (url.startsWith("/api/exposure/rule"))
+    data = { rule: "umbra_process_injection", found: true, yara: false, rules: [
+      { name: "umbra_process_injection", file: "defense/sigma/x.yml", title: "Injection",
+        level: "high", status: "experimental", tags: ["attack.defense_evasion"],
+        logsource: "category=create_remote_thread", queries: { eql: "x", splunk: "y" } }] };
+  else if (url === "/api/exposure/session")
+    data = { total: 2, not_a_task: 5, counts: { covered: 1, blind: 1 },
+      sentence: "2 task(s) sent.", rows: [
+        { seq: 1, kind: "shell", agent: "h1", verdict: "covered", rule: "r" },
+        { seq: 2, kind: "keylog", agent: "h1", verdict: "blind", rule: "" }],
+      silent: [{ kind: "keylog", agent: "h1" }], unknown: [] };
+  else if (url.startsWith("/api/exposure"))
+    data = { total: 2, sentence: "two kinds", counts: { covered: 1, blind: 1 },
+      rows: [
+        { kind: "shell", verdict: "covered", rule: "umbra_staged_copy", source: "Sysmon 1",
+          deployable: "sigma: eql", why: "a child process", action: "run it",
+          how: { command: "task", rpc: "task.submit", args: '{"kind": "shell"}' },
+          detail: { rule: "umbra_staged_copy", found: true, yara: false, rules: [
+            { name: "umbra_staged_copy", title: "Staged", level: "high", logsource: "category=file_event",
+              tags: ["attack.persistence"], queries: { eql: "q" }, file: "defense/x.yml" }] } },
+        { kind: "keylog", verdict: "blind", rule: "", source: "", deployable: "",
+          why: "a hook", action: "arrange telemetry first",
+          how: { command: "task", rpc: "task.submit", args: '{"kind": "keylog"}' },
+          detail: { rule: "", found: false, yara: false, rules: [] } }] };
+  else if (url === "/api/rehearse")
+    data = { ok: true, kind: body.kind, agent: body.agent, verdict: "covered",
+      sentence: "seen", why: "a rule", action: "run it", source: "Sysmon 1",
+      rules: [{ name: "umbra_staged_copy", title: "Staged", level: "high",
+                logsource: "category=file_event", queries: ["eql"], file: "f" }],
+      yara: false, silent: false, how: { args: '{"kind": "shell"}' },
+      rpc: "task.submit", danger: "", sent: false, note: "nothing was sent" };
   else if (url.startsWith("/api/agent"))
     data = { id: "h1", panels: { agent: { ok: true, rows: [], data: { id: "h1" } } } };
   else if (url === "/api/fanout")
@@ -143,7 +185,10 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
   const errors = [];
   // the fixture refuses `pivots` on purpose, to prove one refused read does
   // not take the page down; the pages that read it are expected to say so
-  const ALLOWED_BAD = new Set(["forensics", "pivot", "overview", "everything"]);
+  // Pages that draw a `note bad` on purpose with a good fixture.  `exposure`
+  // is one: the session panel says "sent and not seen" for a blind kind, which
+  // is the finding the panel exists to show, not an error the page hit.
+  const ALLOWED_BAD = new Set(["forensics", "pivot", "overview", "everything", "exposure"]);
   const proc = (p) => new Promise((res) => setTimeout(res, p));
   // The page list is the page's own: a view added to PAGES and not walked
   // here would be a view nobody has executed.
@@ -211,7 +256,7 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
     // The pages that are reports by design: their data is the deliverable.
     const READ_ONLY = new Set(["overview", "team", "detect", "iocs", "coverage",
                                "telemetry", "mapping", "rendered", "scan", "gates",
-                               "ledger", "commands", "history"]);
+                               "ledger", "commands", "history", "exposure"]);
     for (const page of pages) {
       sandbox.go(page); await proc(90);
       const view = byId["#view"];

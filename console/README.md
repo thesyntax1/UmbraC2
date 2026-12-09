@@ -36,6 +36,9 @@ with the token in the fragment, which browsers do not send to the server.
 | One host | one agent in full: config, health, tasks, sessions, tunnels, credentials, transports, alerts, events, and the verbs that belong to it | `GET /api/agent?id=`, eight reads |
 | Fleet actions | one call to every host you pick, eight at a time, with a per-host report | `POST /api/fanout` |
 | History | what this console ran in this process, with the answer it got, and a re-run | `GET /api/history` |
+| Exposure | every task kind against the rule that watches for it, the rule's own file, and the rendered query | `GET /api/exposure`, the pack's coverage table |
+| Exposure · rehearsal | what would fire for one kind on one host, before it is sent | `POST /api/rehearse` |
+| Armory · stager plan | would the server build this stager, and what would it carry | `POST /api/stager/plan`, read from `stager.go` |
 
 `Commands` is the part worth the word "interface". It is not a curated
 menu: it is a walk of `umbra_cli.cli.build_parser()`, so every command, every
@@ -86,6 +89,39 @@ signed, and it is the one that survives a restart. The history is the working
 view: "did that land", "what did I send", "the same three calls again". It
 dies with the process, because a file on the console host listing every
 command an operator ran is a file worth stealing.
+
+## The two halves, on one page
+
+The console has a menu of calls and a pack that watches for them, and until
+this page existed the two never met. The menu could tell you a call was
+destructive; nothing could tell you whether anybody would *notice*.
+
+`Exposure` is that join. Every task kind in the protocol, against the coverage
+verdict the pack already wrote (covered, partial, blind, out of scope), the
+rule the verdict rests on, the rule's own title and logsource read from its
+file, and the rendered query for four products -- the same bytes CI renders.
+
+The **rehearsal** is the part worth the page: pick a kind and a host, and the
+console says what would fire and what would not, before anything is sent.
+`POST /api/rehearse` sends nothing and touches no engagement state; a test
+checks the history ring is the same length after it as before.
+
+**This session** scores what the console actually sent against the same table:
+of the tasks this session ran, how many would have fired a rule, how many left
+a fragment, and how many left nothing. Silence and a gap in the table are
+counted separately -- a `blind` kind means "the host records nothing", an
+`unclassified` one means "nobody has decided yet", and adding them together
+would turn a hole in the table into a number that looks like a finding.
+
+`Armory · stager plan` is the same idea on the sending side. The stager form
+has seventeen fields and the server refuses about half of the combinations: a
+store stager with no artifact name, a shim with no digest, an offline stager
+with no payload, a download stager with no url. `POST /api/stager/plan` answers
+before the button, and it does **not** re-implement the rules -- it reads them
+out of `server/internal/stager/stager.go`, so the console and the server cannot
+disagree about what is legal. It also shows the `UMBRA_*` environment the
+stager would carry, because that is what the operator is actually buying when
+they fill in the form.
 
 **A command is not runnable here when it needs something a browser does not
 have.** `clean`, `scrub` and `hygiene` read the operator's own machine;
