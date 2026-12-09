@@ -51,6 +51,8 @@ from umbra_console import panels as panels_mod           # noqa: E402
 from umbra_console.history import HISTORY                # noqa: E402
 from umbra_console import exposure as exposure_mod       # noqa: E402
 from umbra_console import stagerplan as stagerplan_mod    # noqa: E402
+from umbra_console import capabilities as caps_mod        # noqa: E402
+from umbra_console import packdrift as packdrift_mod      # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -173,6 +175,30 @@ def commands() -> list:
             from umbra_cli.cli import build_parser
             _CATALOG = catalog_mod.build(build_parser())
         return _CATALOG
+
+
+def _agents() -> list:
+    """The connected agent rows, or [] when nothing is connected.
+
+    `agents.list` is the one call three routes make, and a refusal here means
+    "no fleet", not "an error page": the capability pages draw an empty fleet
+    and say so, which is what an operator with an unconnected console needs to
+    read.
+    """
+    if TEAM.client is None:
+        return []
+    try:
+        answer = TEAM.rpc("agents.list", {}) or {}
+    except Exception:
+        return []
+    # `TEAM.rpc` returns the client's envelope (`{ok, data, error}`), and the
+    # agent rows live under `data.agents`.  Reading the envelope itself made
+    # every capability page report "no hosts are connected" on a console with
+    # two live agents -- a wrong answer that looked exactly like a right one.
+    payload = answer.get("data") if isinstance(answer.get("data"), dict) else answer
+    if not payload.get("ok", True) and not payload.get("agents"):
+        return []
+    return payload.get("agents") or payload.get("rows") or []
 
 
 def _command(path: str):
@@ -433,6 +459,48 @@ def api_get(path: str, query: dict) -> tuple:
         # and which UMBRA_* variable each transport contributes.  The page
         # draws this next to the form so the seventeen fields are not a quiz.
         return 200, stagerplan_mod.contract()
+
+    if path == "/api/packdrift":
+        # Every indicator against the file it says it came from.  The pack's
+        # provenance is a claim that decays as the implant is refactored, and
+        # nothing checked it after the day it was written; this does.
+        state = (query.get("state") or [""])[0].strip()
+        report = packdrift_mod.report()
+        if state:
+            report["rows"] = [r for r in report["rows"] if r["state"] == state]
+        return 200, report
+
+    if path == "/api/capabilities":
+        # What the fleet can actually run, from the `caps` every beacon
+        # negotiated at hello.  A kind no host has is a build problem, not a
+        # host problem, and the two are different answers to the same question.
+        agents = _agents()
+        kinds = [r["kind"] for r in exposure_mod.kinds()]
+        report = caps_mod.fleet(agents, kinds)
+        report["hosts"] = [caps_mod.host_report(a, kinds) for a in agents]
+        return 200, report
+
+    if path == "/api/capabilities/host":
+        wanted = (query.get("id") or [""])[0].strip()
+        if not wanted:
+            return 400, {"error": "id is required"}
+        agents = _agents()
+        found = next((a for a in agents if str(a.get("id")) == wanted), None)
+        if found is None:
+            return 404, {"error": f"no connected host {wanted!r}"}
+        kinds = [r["kind"] for r in exposure_mod.kinds()]
+        report = caps_mod.host_report(found, kinds)
+        report["reachable"] = caps_mod.reachable([found], kinds)["safe"]
+        return 200, report
+
+    if path == "/api/capabilities/kind":
+        wanted = (query.get("kind") or [""])[0].strip()
+        if not wanted:
+            return 400, {"error": "kind is required"}
+        agents = _agents()
+        if exposure_mod.for_kind(wanted) is None:
+            return 404, {"error": f"the protocol names no kind {wanted!r}"}
+        return 200, caps_mod.explain(wanted, agents)
 
     if path == "/api/exposure":
         rows = exposure_mod.kinds()

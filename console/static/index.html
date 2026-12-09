@@ -280,9 +280,12 @@ const AREAS = [
   ["forensics", "Lifecycle", "ops"],
   ["armory", "Armory", "ops"],
   ["fleet", "Fleet actions", "ops"],
+  ["caps", "Capabilities", "ops"],
+  ["capskind", "Can I run this?", "ops"],
   ["exposure", "Exposure", "def"],
   ["detect", "Rules", "def"],
   ["iocs", "Indicators", "def"],
+  ["drift", "Pack drift", "def"],
   ["coverage", "Coverage", "def"],
   ["telemetry", "Telemetry", "def"],
   ["mapping", "Mapping", "def"],
@@ -914,6 +917,260 @@ function rehearseReport(r) {
       "would send " + (r.rpc || "task.submit") + " with " + (r.how ? r.how.args : "{}")
       + (r.danger ? " · the console calls this " + r.danger : "")));
 }
+
+
+// ---------------------------------------------------------------------------
+// Capabilities: what the hosts can actually run
+// ---------------------------------------------------------------------------
+//
+// A beacon negotiates a capability list at hello and the server keeps it.  The
+// console never showed it, so an operator picked `inject` on a host whose
+// beacon has no injection module, watched the form submit, and read `unknown
+// command 'inject'` -- a refusal decided at hello and knowable ever since.
+//
+// Three views of the same data, because they answer three different questions:
+//
+//   the fleet   -- a kind every host can run is safe to sweep; a kind only
+//                  some can run is a half-failure waiting to happen;
+//   one host    -- what this one can do, and what it will refuse;
+//   one kind    -- who has it, and if nobody does, that it is the build and
+//                  not the host.
+
+VIEWS.caps = async (view) => {
+  const draw = async (only) => {
+    view.replaceChildren(el("h2", {}, "Capabilities"),
+      el("div", { class: "empty" }, el("span", { class: "spin" }), " reading the fleet…"));
+    let data;
+    try { data = await api("/api/capabilities"); }
+    catch (e) {
+      view.replaceChildren(el("h2", {}, "Capabilities"), el("div", { class: "note bad" }, e.message));
+      return;
+    }
+    const counts = data.counts || {};
+    const per = data.per_kind || {};
+    const kinds = Object.keys(per).sort();
+    const wanted = only || "";
+
+    const filter = (kind) => {
+      if (!wanted) return true;
+      if (wanted === "every") return per[kind].count === per[kind].of && per[kind].of > 0;
+      if (wanted === "some") return per[kind].count > 0 && per[kind].count < per[kind].of;
+      if (wanted === "none") return per[kind].count === 0;
+      return true;
+    };
+
+    // One row per kind, with a bar per host: a colour block for every agent
+    // that has it, a gap for one that does not.  Reading forty checkboxes as
+    // one row of squares is the whole point.
+    const hosts = (data.hosts || []).map((h) => h.agent);
+    const table = el("table", {},
+      el("thead", {}, el("tr", {},
+        el("th", {}, "kind"),
+        el("th", {}, "hosts"),
+        el("th", {}, "has it"))),
+      el("tbody", {}, kinds.filter(filter).map((kind) => {
+        const entry = per[kind];
+        const cells = hosts.map((id) => {
+          const has = entry.holders.indexOf(id) >= 0;
+          return el("span", {
+            class: "cap-dot" + (has ? " on" : ""),
+            title: id + (has ? " has it" : " does not"),
+            style: "display:inline-block;width:9px;height:9px;margin-right:2px;border-radius:2px;"
+                 + "background:" + (has ? "var(--ok,#3fb950)" : "var(--line,#30363d)"),
+          });
+        });
+        return el("tr", {},
+          el("td", {}, el("span", { class: "mono", style: "font-size:11.5px" }, kind)),
+          el("td", {}, ...cells),
+          el("td", {}, entry.count === entry.of && entry.of
+            ? pill("every", "ok")
+            : entry.count === 0 ? pill("nobody", "bad")
+            : el("span", { class: "sub", style: "margin:0;font-size:11px" },
+                entry.count + " of " + entry.of)));
+      })));
+
+    const chips = el("div", { class: "row", style: "margin-bottom:12px" },
+      el("button", { class: "btn" + (!wanted ? " primary" : ""), onclick: () => draw("") },
+        "all " + (data.kinds || 0)),
+      el("button", { class: "btn" + (wanted === "every" ? " primary" : ""), onclick: () => draw("every") },
+        "every host " + (counts.every || 0)),
+      el("button", { class: "btn" + (wanted === "some" ? " primary" : ""), onclick: () => draw("some") },
+        "some " + (counts.some || 0)),
+      el("button", { class: "btn" + (wanted === "none" ? " primary" : ""), onclick: () => draw("none") },
+        "nobody " + (counts.none || 0)));
+
+    // the sweep list: the kinds a fan-out can use without half-failing
+    const safe = el("div", { class: "panel" },
+      el("h3", {}, "safe to sweep"),
+      el("div", { class: "sub", style: "margin:0 0 8px" },
+        "A kind here is one every connected host reports. A fan-out over these cannot "
+        + "be refused for want of a module; it can still be refused by the operator's role."),
+      (data.every || []).length
+        ? el("div", { class: "row", style: "gap:5px" },
+            ...(data.every || []).slice(0, 40).map((k) =>
+              el("span", { class: "pill", style: "font-size:10.5px" }, k)))
+        : el("div", { class: "empty" }, "no kind is on every host"));
+
+    // per host: the two lists that matter, and the count
+    const hostCards = el("div", {},
+      ...(data.hosts || []).map((h) => el("div", { class: "panel", style: "margin-bottom:10px" },
+        el("div", { class: "row", style: "margin-bottom:6px" },
+          el("a", { href: "#", class: "mono", onclick: (e) => { e.preventDefault(); go("agent", { agent: h.agent }); } },
+            h.agent),
+          h.host ? el("span", { class: "sub", style: "margin:0" }, h.host) : null,
+          pill(h.state || "?", h.state === "online" || h.state === "alive" ? "ok" : "out"),
+          el("span", { class: "sub", style: "margin:0;font-size:11px" },
+            h.count + " of " + h.of + " kinds (" + h.pct + "%)")),
+        el("div", { class: "sub", style: "margin:0 0 4px;font-size:11px" },
+          "cannot run: " + ((h.cannot || []).length
+            ? h.cannot.slice(0, 18).join(", ") + ((h.cannot || []).length > 18
+                ? " …+" + ((h.cannot || []).length - 18) : "")
+            : "nothing -- this build implements every kind the protocol defines")))));
+
+    view.replaceChildren(
+      el("h2", {}, "Capabilities"),
+      el("p", { class: "sub" }, "What each beacon said it can do at hello, against the kinds the "
+        + "protocol defines. A kind no host has is a build that predates the feature, not a host "
+        + "that refused: the two read the same at the form, and this is where they differ."),
+      el("div", { class: "cards" },
+        el("div", { class: "card ok" }, el("div", { class: "n" }, String(counts.every || 0)),
+          el("div", { class: "k" }, "every host")),
+        el("div", { class: "card warn" }, el("div", { class: "n" }, String(counts.some || 0)),
+          el("div", { class: "k" }, "some hosts")),
+        el("div", { class: "card bad" }, el("div", { class: "n" }, String(counts.none || 0)),
+          el("div", { class: "k" }, "nobody")),
+        el("div", { class: "card" }, el("div", { class: "n" }, String(data.agents || 0)),
+          el("div", { class: "k" }, "hosts"))),
+      el("div", { class: "note", style: "margin-bottom:12px" }, data.sentence || ""),
+      chips,
+      el("div", { class: "grid2", style: "margin-bottom:14px" }, safe,
+        panel("one host, in full", hostCards)),
+      table);
+  };
+  draw("");
+};
+
+// One kind, asked directly: who has it, and if nobody does, what that means.
+// It is the question the form raises when it is refused, and answering it from
+// the refusal is too late.
+VIEWS.capskind = async (view) => {
+  const draw = async (kind) => {
+    const input = el("input", { placeholder: "a task kind, e.g. inject", class: "mono",
+                                style: "width:220px;font-size:12px" });
+    if (kind) input.value = kind;
+    const out = el("div", {});
+    const ask = async () => {
+      const k = input.value.trim();
+      if (!k) return;
+      out.replaceChildren(el("div", { class: "empty" }, el("span", { class: "spin" }), " asking…"));
+      let answer;
+      try { answer = await api("/api/capabilities/kind?kind=" + encodeURIComponent(k)); }
+      catch (e) { out.replaceChildren(el("div", { class: "note bad" }, e.message)); return; }
+      out.replaceChildren(
+        el("div", { class: "note " + (answer.state === "everyone" ? "ok"
+                                       : answer.state === "nobody" ? "bad" : "warn") },
+          answer.sentence),
+        el("div", { class: "grid2", style: "margin-top:10px" },
+          panel("has it", (answer.with_it || []).length
+            ? el("div", {}, ...answer.with_it.map((h) => el("div", { class: "mono" }, h)))
+            : el("div", { class: "empty" }, "nobody")),
+          panel("refuses it", (answer.without_it || []).length
+            ? el("div", {}, ...answer.without_it.map((h) => el("div", { class: "mono" }, h)))
+            : el("div", { class: "empty" }, "nobody -- every host has it"))));
+    };
+    const goBtn = el("button", { class: "btn primary", onclick: ask }, "ask");
+    view.replaceChildren(
+      el("h2", {}, "Can I run this?"),
+      el("p", { class: "sub" }, "One kind against the fleet. A refusal at the form says "
+        + "`unknown command`; this says whether that is one host's build or the whole fleet's."),
+      el("div", { class: "row", style: "margin-bottom:14px" }, input, goBtn),
+      out);
+    if (kind) ask();
+  };
+  draw("");
+};
+
+
+// ---------------------------------------------------------------------------
+// Pack drift: does the pack still describe the code
+// ---------------------------------------------------------------------------
+//
+// Every indicator in `defense/iocs/iocs.json` names the file it was read out
+// of, the literal, and the line.  That provenance is what makes the pack worth
+// deploying, and it is also a claim that decays: the implant gets refactored,
+// a constant moves or is renamed, and the indicator sits in the JSON looking
+// exactly as authoritative as it did the day it was collected.  Nothing in the
+// repository checked it after that day.
+//
+// `GET /api/packdrift` checks every one against the file.  The finding that
+// matters is `missing`: an indicator whose literal is gone is a rule a
+// deployment will keep looking for and never find, and the symptom is silence
+// -- the same symptom as a rule that simply did not match.
+//
+// A moved line is not a fault and the page says so.  A comment above a
+// constant moves it without changing anything the indicator means, and a page
+// that flagged 36 of them as problems would be a page nobody reads twice.
+
+VIEWS.drift = async (view) => {
+  const draw = async (only) => {
+    view.replaceChildren(el("h2", {}, "Pack drift"),
+      el("div", { class: "empty" }, el("span", { class: "spin" }), " checking 56 indicators…"));
+    let data;
+    try { data = await api("/api/packdrift" + (only ? "?state=" + only : "")); }
+    catch (e) {
+      view.replaceChildren(el("h2", {}, "Pack drift"), el("div", { class: "note bad" }, e.message));
+      return;
+    }
+    if (!data.available) {
+      view.replaceChildren(el("h2", {}, "Pack drift"),
+        el("div", { class: "note bad" }, data.sentence || "the indicator set could not be read"));
+      return;
+    }
+    const counts = data.counts || {};
+    const rows = data.rows || [];
+    const rev = data.revision || {};
+
+    const chips = el("div", { class: "row", style: "margin-bottom:12px" },
+      el("button", { class: "btn" + (!only ? " primary" : ""), onclick: () => draw("") },
+        "all " + rows.length),
+      ...["present", "moved", "missing", "no source"].map((s) =>
+        el("button", { class: "btn" + (only === s ? " primary" : ""), onclick: () => draw(s) },
+          s + " " + (counts[s] || 0))));
+
+    const table = el("table", {},
+      el("thead", {}, el("tr", {},
+        ["indicator", "state", "file", "line", "what the check found"].map((c) => el("th", {}, c)))),
+      el("tbody", {}, rows.map((r) => el("tr", {},
+        el("td", {}, el("span", { class: "mono", style: "font-size:11.5px" }, r.id)),
+        el("td", {}, pill(r.state, r.state === "present" ? "ok"
+                                 : r.state === "moved" ? "warn" : "bad")),
+        el("td", {}, el("span", { class: "mono", style: "font-size:11px" }, r.source || "—")),
+        el("td", {}, r.line || "—"),
+        el("td", {}, el("span", { class: "sub", style: "margin:0;font-size:11.5px" }, r.note || ""))))));
+
+    view.replaceChildren(
+      el("h2", {}, "Pack drift"),
+      el("p", { class: "sub" }, "Every indicator against the file it was read out of. The pack "
+        + "carries provenance for each one -- file, literal, line -- and this is whether that "
+        + "provenance still holds. An indicator whose literal is gone is a rule that will never "
+        + "fire and never say so."),
+      el("div", { class: "cards" },
+        el("div", { class: "card ok" }, el("div", { class: "n" }, String(counts.present || 0)),
+          el("div", { class: "k" }, "where it says")),
+        el("div", { class: "card warn" }, el("div", { class: "n" }, String(counts.moved || 0)),
+          el("div", { class: "k" }, "moved")),
+        el("div", { class: "card bad" },
+          el("div", { class: "n" }, String((counts.missing || 0) + (counts["no source"] || 0))),
+          el("div", { class: "k" }, "gone"))),
+      el("div", { class: "note" + ((counts.missing || 0) ? " bad" : ""), style: "margin-bottom:8px" },
+        data.sentence || ""),
+      el("div", { class: "note", style: "margin-bottom:12px;font-size:11.5px" },
+        "revision: " + (rev.state || "unknown")
+        + (rev.comparable ? " (" + rev.claimed + " vs " + rev.actual + ")" : "")),
+      chips, table);
+  };
+  draw("");
+};
 
 // ---------------------------------------------------------------------------
 // Fleet actions: one call, many hosts, one report

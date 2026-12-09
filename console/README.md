@@ -39,6 +39,9 @@ with the token in the fragment, which browsers do not send to the server.
 | Exposure | every task kind against the rule that watches for it, the rule's own file, and the rendered query | `GET /api/exposure`, the pack's coverage table |
 | Exposure · rehearsal | what would fire for one kind on one host, before it is sent | `POST /api/rehearse` |
 | Armory · stager plan | would the server build this stager, and what would it carry | `POST /api/stager/plan`, read from `stager.go` |
+| Capabilities | what each beacon said it can do at hello, against the kinds the protocol defines | `GET /api/capabilities`, the `caps` in each agent |
+| Can I run this? | one kind against the fleet: who has it, and if nobody does, why | `GET /api/capabilities/kind` |
+| Pack drift | every indicator against the file and line it was read out of | `GET /api/packdrift`, `defense/iocs/iocs.json` |
 
 `Commands` is the part worth the word "interface". It is not a curated
 menu: it is a walk of `umbra_cli.cli.build_parser()`, so every command, every
@@ -122,6 +125,36 @@ out of `server/internal/stager/stager.go`, so the console and the server cannot
 disagree about what is legal. It also shows the `UMBRA_*` environment the
 stager would carry, because that is what the operator is actually buying when
 they fill in the form.
+
+## What the hosts can do, and what the pack still knows
+
+**A beacon negotiates a capability list at hello and the server keeps it.**
+The console never showed it, so an operator could pick `inject` on a host whose
+beacon has no injection module and read `unknown command 'inject'` -- a refusal
+decided at hello and knowable ever since. `Capabilities` draws those lists
+against the kinds the protocol defines, in the three buckets that are actually
+different: a kind **every** host reports is safe to sweep, a kind only **some**
+report is a half-failure waiting to happen, and a kind **nobody** reports is a
+build that predates the feature rather than a host that refused. `Can I run
+this?` answers the same question for one kind, which is what an operator wants
+after a form has already said `unknown command`.
+
+`caps` is what the *beacon* says it can do, not what the operator may do with
+it: a host whose beacon has `wipe.run` is still subject to the server's role
+check, and the page says so rather than congratulating the operator.
+
+**Every indicator in the pack names the file, literal and line it came from.**
+That provenance is a claim, and it decays: the implant is refactored, a
+constant moves, and the indicator sits in the JSON looking exactly as
+authoritative as it did the day it was collected. `Pack drift` checks all 56
+against the tree and separates the findings that are not the same: a literal
+that **moved** is a comment above a constant, and a literal that is **gone** is
+a rule a deployment will keep looking for and never find -- silence, which is
+indistinguishable from a rule that simply did not match.
+
+The pack's own `source_revision` is checked too, and a pack collected on a
+working tree is reported as *not comparable* rather than as a mismatch: a
+false finding on the revision would train a reader to ignore the page.
 
 **A command is not runnable here when it needs something a browser does not
 have.** `clean`, `scrub` and `hygiene` read the operator's own machine;

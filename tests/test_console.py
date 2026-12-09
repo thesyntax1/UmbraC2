@@ -1321,3 +1321,144 @@ def test_the_plan_endpoint_sends_nothing(connected, console):
     assert status == 200 and plan["ok"] is True
     status, after = _request(address, "/api/history", token=token)
     assert len(after["rows"]) == len(before["rows"]), "the plan sent something"
+
+
+# ---------------------------------------------------------------------------
+# Capabilities: what a beacon said it can do at hello
+# ---------------------------------------------------------------------------
+
+def _agents(*specs):
+    return [{"id": i, "host": i, "state": "online", "caps": c} for i, c in specs]
+
+
+def test_a_kind_some_hosts_lack_is_not_a_fleet_capability():
+    """The middle bucket is the whole point: a sweep would half-fail.
+
+    A page that reported the union as "available" would tell an operator to
+    sweep forty hosts with something six of them will refuse.
+    """
+    from umbra_console import capabilities
+    agents = _agents(("h1", ["shell", "inject"]), ("h2", ["shell"]), ("h3", ["shell"]))
+    report = capabilities.fleet(agents, ["shell", "inject", "wipe.run"])
+    assert report["every"] == ["shell"]
+    assert report["some"] == ["inject"]
+    assert report["none"] == ["wipe.run"]
+    assert report["counts"] == {"every": 1, "some": 1, "none": 1}
+
+
+def test_an_empty_fleet_can_run_nothing_rather_than_everything():
+    """The empty set contains every kind and means none of them."""
+    from umbra_console import capabilities
+    report = capabilities.fleet([], ["shell", "inject"])
+    assert report["every"] == [] and report["some"] == []
+    assert report["none"] == ["shell", "inject"]
+    assert "no hosts" in report["sentence"]
+
+
+def test_an_agent_with_no_caps_list_is_not_an_agent_that_can_do_nothing():
+    """`caps` missing is "the server did not tell us"; `caps: []` is a build
+    that implements nothing it can name.  The page has to draw both."""
+    from umbra_console import capabilities
+    missing = capabilities.host_report({"id": "h1"}, ["shell"])
+    empty = capabilities.host_report({"id": "h1", "caps": []}, ["shell"])
+    assert missing["has_caps"] is False and empty["has_caps"] is True
+    assert missing["count"] == empty["count"] == 0
+
+
+def test_a_kind_nobody_has_says_it_is_the_build_not_the_host():
+    from umbra_console import capabilities
+    agents = _agents(("h1", ["shell"]), ("h2", ["shell"]))
+    answer = capabilities.explain("inject", agents)
+    assert answer["state"] == "nobody"
+    assert "the build, not the host" in answer["sentence"]
+    answer = capabilities.explain("shell", agents)
+    assert answer["state"] == "everyone" and answer["without_it"] == []
+
+
+def test_the_sweep_list_excludes_the_kinds_that_would_fail():
+    from umbra_console import capabilities
+    agents = _agents(("h1", ["shell", "inject"]), ("h2", ["shell"]))
+    report = capabilities.reachable(agents, ["shell", "inject"])
+    assert report["safe"] == ["shell"] and report["partial"] == ["inject"]
+
+
+def test_the_capability_endpoint_draws_a_fleet(connected, console):
+    """The route itself, with a host that reports caps and one that does not.
+
+    The fixture's agent has no `caps` key, which is the case that used to be
+    indistinguishable from a build that implements nothing.
+    """
+    address, token = console
+    status, report = _request(address, "/api/capabilities", token=token)
+    assert status == 200, report
+    assert "per_kind" in report and "hosts" in report
+    # The count and the host list are the same fleet, whichever size it is:
+    # the fixture's reference server has one agent, and a route that read the
+    # client's envelope instead of its payload reported zero against a live
+    # console -- a wrong answer that looked exactly like a right one.
+    assert report["agents"] == len(report["hosts"])
+    assert report["agents"] >= 1
+    assert sum(report["counts"].values()) == report["kinds"]
+    status, missing = _request(address, "/api/capabilities/host?id=nope", token=token)
+    assert status == 404 and "no connected host" in missing["error"]
+
+
+def test_a_kind_the_protocol_does_not_name_is_a_404_not_a_fleet_answer(connected, console):
+    address, token = console
+    status, body = _request(address, "/api/capabilities/kind?kind=shll", token=token)
+    assert status == 404 and "names no kind" in body["error"]
+    status, answer = _request(address, "/api/capabilities/kind?kind=shell", token=token)
+    assert status == 200 and answer["kind"] == "shell"
+
+
+# ---------------------------------------------------------------------------
+# Pack drift: the indicators against the files they name
+# ---------------------------------------------------------------------------
+
+def test_every_indicator_still_names_a_file_that_exists():
+    """The pack's provenance is a claim; this is whether it holds."""
+    from umbra_console import packdrift
+    report = packdrift.report()
+    assert report["available"], report.get("reason")
+    gone = [r for r in report["rows"] if r["state"] == "no source"]
+    assert not gone, f"indicators name files that are not in the tree: {gone[:3]}"
+
+
+def test_no_indicator_has_lost_its_literal():
+    """The finding that matters: a literal that is gone is a rule that will
+    never fire and never say so."""
+    from umbra_console import packdrift
+    report = packdrift.report()
+    missing = [r["id"] for r in report["rows"] if r["state"] == "missing"]
+    assert not missing, f"the pack quotes literals the code no longer has: {missing}"
+
+
+def test_the_drift_report_keeps_moved_apart_from_missing():
+    """A moved line is a comment above a constant, not a stale indicator."""
+    from umbra_console import packdrift
+    report = packdrift.report()
+    counts = report["counts"]
+    assert sum(counts.values()) == len(report["rows"])
+    assert counts.get("present", 0) + counts.get("moved", 0) >= 50
+    assert "never fire" in report["sentence"]
+
+
+def test_a_working_tree_revision_is_not_compared():
+    """`source_revision: working tree` is not a revision.  Reporting it as a
+    mismatch would be a false finding, so the third state exists."""
+    from umbra_console import packdrift
+    report = packdrift.report()
+    revision = report["revision"]
+    if revision["claimed"].startswith("working tree"):
+        assert revision["comparable"] is False
+        assert "not comparable" in revision["state"]
+
+
+def test_the_drift_endpoint_filters_by_state(connected, console):
+    address, token = console
+    status, report = _request(address, "/api/packdrift", token=token)
+    assert status == 200 and report["available"]
+    assert report["rows"], "no indicators"
+    status, moved = _request(address, "/api/packdrift?state=moved", token=token)
+    assert status == 200
+    assert all(r["state"] == "moved" for r in moved["rows"])

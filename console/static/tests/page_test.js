@@ -89,6 +89,34 @@ async function fetch(url, opts) {
     data = { total: 2, dropped: 0, rows: [
       { seq: 2, at: 1700000000, command: "sleep", rpc: "agents.sleep", ok: false, ms: 9, error: "refused" },
       { seq: 1, at: 1699999990, command: "agents", rpc: "agents.list", ok: true, ms: 12, error: "" }] };
+  else if (url.startsWith("/api/packdrift"))
+    data = { available: true, schema: "umbra-defense-iocs/1",
+      generated_by: "defense/tools/collect_iocs.py",
+      counts: { present: 20, moved: 36 }, stale: 0,
+      revision: { claimed: "working tree", actual: "abc123", comparable: false,
+                  matches: false, state: "not comparable: the pack was collected on a working tree" },
+      sentence: "56 indicator(s) checked",
+      rows: [{ id: "proto.magic", state: "moved", source: "implant/rust/src/wire.rs",
+               line: 16, named: 52, note: "the literal is on line 16" },
+             { id: "net.iface", state: "present", source: "implant/rust/src/vpn.rs",
+               line: 495, note: "the literal is on the line the entry names" }] };
+  else if (url.startsWith("/api/capabilities/host"))
+    data = { agent: "h1", host: "lab", state: "online", os: "linux", transport: "tcp",
+      has_caps: true, can: ["shell"], cannot: ["inject"], count: 1, of: 2, pct: 50,
+      reachable: ["shell"] };
+  else if (url.startsWith("/api/capabilities/kind"))
+    data = { kind: "inject", state: "some", with_it: ["h1"], without_it: ["h2"],
+      sentence: "1 of 2 hosts implement inject" };
+  else if (url === "/api/capabilities")
+    data = { agents: 2, kinds: 2, counts: { every: 1, some: 1, none: 0 },
+      every: ["shell"], some: ["inject"], none: [],
+      per_kind: { shell: { kind: "shell", holders: ["h1", "h2"], count: 2, of: 2 },
+                  inject: { kind: "inject", holders: ["h1"], count: 1, of: 2 } },
+      hosts: [{ agent: "h1", host: "lab", state: "online", count: 2, of: 2, pct: 100,
+                can: ["shell", "inject"], cannot: [] },
+              { agent: "h2", host: "lab2", state: "online", count: 1, of: 2, pct: 50,
+                can: ["shell"], cannot: ["inject"] }],
+      sentence: "2 hosts, 2 kinds" };
   else if (url === "/api/stager/contract")
     data = { available: true, source: "server/internal/stager/stager.go",
       platforms: ["windows"], transports: ["tcp", "http"], modes: ["download"],
@@ -256,7 +284,7 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
     // The pages that are reports by design: their data is the deliverable.
     const READ_ONLY = new Set(["overview", "team", "detect", "iocs", "coverage",
                                "telemetry", "mapping", "rendered", "scan", "gates",
-                               "ledger", "commands", "history", "exposure"]);
+                               "ledger", "commands", "history", "exposure", "caps", "capskind", "drift"]);
     for (const page of pages) {
       sandbox.go(page); await proc(90);
       const view = byId["#view"];

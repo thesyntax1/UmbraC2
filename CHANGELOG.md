@@ -179,6 +179,20 @@ lives in `defense/` and is not built into any artefact.
   it carried no variables, a character class without a digit missed every
   `UMBRA_S3_*` name, and the page offered "the server's default" for a DNS
   domain the server does not default.
+- **The console shows what a beacon said it can do.** `Capabilities` joins the
+  `caps` each agent negotiated at hello to the kinds the protocol defines, in
+  the three buckets that are different: a kind every host reports is safe to
+  sweep, a kind only some report will half-fail a fan-out, and a kind nobody
+  reports is a build that predates the feature -- not a host that refused.
+  `Can I run this?` answers one kind at a time, which is the question an
+  operator has *after* a form has already said `unknown command`.
+- **The pack is checked against the code it describes.** Every indicator in
+  `defense/iocs/iocs.json` names a file, a literal and a line; `Pack drift`
+  checks all 56 and keeps "moved" (a comment above a constant) apart from
+  "gone" (a rule a deployment will look for and never find). A pack collected
+  on a working tree is reported as *not comparable* rather than as a
+  revision mismatch, because a false finding on the revision teaches a reader
+  to ignore the page.
 
 ### Changed
 
