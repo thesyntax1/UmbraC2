@@ -1190,7 +1190,6 @@ fn sleep_secs(secs: u64) {
 /// `noaccess` marks them inaccessible to scanners; `echo` does both.
 #[derive(Clone, Copy, Debug)]
 enum SleepMask {
-    #[default]
     Decommit,
     NoAccess,
     Echo,
