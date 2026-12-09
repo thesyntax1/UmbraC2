@@ -53,6 +53,8 @@ from umbra_console import exposure as exposure_mod       # noqa: E402
 from umbra_console import stagerplan as stagerplan_mod    # noqa: E402
 from umbra_console import capabilities as caps_mod        # noqa: E402
 from umbra_console import packdrift as packdrift_mod      # noqa: E402
+from umbra_console import blindspot as blindspot_mod      # noqa: E402
+from umbra_console import playbook as playbook_mod        # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -459,6 +461,33 @@ def api_get(path: str, query: dict) -> tuple:
         # and which UMBRA_* variable each transport contributes.  The page
         # draws this next to the form so the seventeen fields are not a quiz.
         return 200, stagerplan_mod.contract()
+
+    if path == "/api/playbook":
+        # What the engagement is missing, read off the same panels the pages
+        # read.  A rule whose panel was refused is `unchecked`, never
+        # satisfied: a plan built on a panel that never loaded is a plan that
+        # says "you have credentials" about a vault nobody could open.
+        if TEAM.client is None:
+            return 200, playbook_mod.plan({})
+        panels = panels_mod.collect(TEAM.rpc)
+        # the hunt list is not one of the twenty panels, and the rule that reads
+        # it is the one that would otherwise say "nothing is being hunted"
+        # without having looked
+        panels["hunt"] = panels_mod._one(TEAM.rpc, "hunt.list")
+        return 200, playbook_mod.plan(panels)
+
+    if path == "/api/blindspot":
+        # What the fleet can do and nobody would see: the capability lists
+        # intersected with the coverage table.  Silencing on *every* host that
+        # has a kind is the strong form of the finding, because it cannot be
+        # explained away by pointing at a machine that does record it.
+        agents = _agents()
+        kinds = [r["kind"] for r in exposure_mod.kinds()]
+        report = blindspot_mod.fleet(agents, kinds)
+        wanted = (query.get("agent") or [""])[0].strip()
+        if wanted:
+            report["hosts"] = [h for h in report["hosts"] if h["agent"] == wanted]
+        return 200, report
 
     if path == "/api/packdrift":
         # Every indicator against the file it says it came from.  The pack's

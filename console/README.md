@@ -42,6 +42,8 @@ with the token in the fragment, which browsers do not send to the server.
 | Capabilities | what each beacon said it can do at hello, against the kinds the protocol defines | `GET /api/capabilities`, the `caps` in each agent |
 | Can I run this? | one kind against the fleet: who has it, and if nobody does, why | `GET /api/capabilities/kind` |
 | Pack drift | every indicator against the file and line it was read out of | `GET /api/packdrift`, `defense/iocs/iocs.json` |
+| Blind spots | what the fleet can do and no rule would see, and what is silent on every host | `GET /api/blindspot` |
+| What next | the engagement's gaps, read off its own panels | `GET /api/playbook` |
 
 `Commands` is the part worth the word "interface". It is not a curated
 menu: it is a walk of `umbra_cli.cli.build_parser()`, so every command, every
@@ -155,6 +157,40 @@ indistinguishable from a rule that simply did not match.
 The pack's own `source_revision` is checked too, and a pack collected on a
 working tree is reported as *not comparable* rather than as a mismatch: a
 false finding on the revision would train a reader to ignore the page.
+
+## The intersection, and the plan
+
+Two more joins, one per side.
+
+**Blind spots** is the capability lists intersected with the coverage table.
+Neither answer is interesting alone: "42 kinds are blind" is true and moves
+nobody, and "this host can run 66 things" is a feature list. Together they say
+something a detection lead can act on -- *these hosts can run 84 acts between
+them and none of them leaves a trace* -- and they say it about a fleet that
+changes. The page separates two strengths of the finding: a kind silent on one
+host but seen on another is a deployment with a gap in it; a kind silent on
+**every host that has it** cannot be explained away by pointing at a machine
+that does record it.
+
+A capability the protocol does not name is reported apart, not folded in. The
+beacon reports `exec`, `crypto`, `cwd` and `kill`, and the coverage table
+classifies kinds rather than RPCs, so this console cannot score them. "We
+cannot say" and "nothing watches it" are different sentences and the page keeps
+them different.
+
+**What next** is the engagement's shape written down. The console can show
+twenty panels and an operator still has to hold in their head which hosts
+survive a reboot, which have yielded credentials, and what the tripwires are
+doing; that is a judgement made from twenty panels at 3am. `GET /api/playbook`
+is eight questions about the engagement, each answered from the panel it reads,
+with the call that would change a "missing".
+
+The rule that makes it honest: a check whose panel was **refused** is
+`unchecked`, never satisfied and never missing. A plan built on a panel that
+never loaded says "you have credentials" about a vault nobody could open, and
+the page draws those three states as three different things. The plan is about
+gaps, not order -- a playbook that said "do A then B" would be wrong the first
+time an engagement went sideways, which is the normal case.
 
 **A command is not runnable here when it needs something a browser does not
 have.** `clean`, `scrub` and `hygiene` read the operator's own machine;

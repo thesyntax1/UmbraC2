@@ -282,10 +282,12 @@ const AREAS = [
   ["fleet", "Fleet actions", "ops"],
   ["caps", "Capabilities", "ops"],
   ["capskind", "Can I run this?", "ops"],
+  ["playbook", "What next", "ops"],
   ["exposure", "Exposure", "def"],
   ["detect", "Rules", "def"],
   ["iocs", "Indicators", "def"],
   ["drift", "Pack drift", "def"],
+  ["blind", "Blind spots", "def"],
   ["coverage", "Coverage", "def"],
   ["telemetry", "Telemetry", "def"],
   ["mapping", "Mapping", "def"],
@@ -1170,6 +1172,181 @@ VIEWS.drift = async (view) => {
       chips, table);
   };
   draw("");
+};
+
+// ---------------------------------------------------------------------------
+// Blind spots: what the hosts can do and nobody would see
+// ---------------------------------------------------------------------------
+//
+// Two facts the console knew separately.  `caps` says what a beacon can do;
+// the coverage table says what the pack can see.  Together they answer the
+// question that decides how much a deployment is actually protecting: which
+// of *this* host's capabilities are invisible.
+//
+// The distinction the page keeps: a kind that is silent on every host that has
+// it cannot be explained away by pointing at a machine that does record it.  A
+// generic "42 of 108 kinds are blind" is true and moves nobody; "these two
+// hosts can run 42 things between them and none of them leaves a trace" is the
+// sentence a detection lead acts on.
+
+VIEWS.blind = async (view) => {
+  const draw = async () => {
+    view.replaceChildren(el("h2", {}, "Blind spots"),
+      el("div", { class: "empty" }, el("span", { class: "spin" }), " intersecting the fleet…"));
+    let data;
+    try { data = await api("/api/blindspot"); }
+    catch (e) {
+      view.replaceChildren(el("h2", {}, "Blind spots"), el("div", { class: "note bad" }, e.message));
+      return;
+    }
+    const counts = data.counts || {};
+    const everywhere = data.silent_everywhere || [];
+
+    const hostBlocks = (data.hosts || []).map((h) => {
+      const silent = h.silent || [];
+      const covered = h.covered || [];
+      const outside = h.outside || [];
+      const pills = (list, tone) => list.slice(0, 30).map((k) =>
+        el("span", { class: "pill", style: "font-size:10px" + (tone ? ";background:rgba(248,81,73,.15);"
+          + "border-color:rgba(248,81,73,.35)" : "") }, k));
+      return el("div", { style: "margin-bottom:16px" },
+        el("div", { class: "row", style: "margin-bottom:6px" },
+          el("a", { href: "#", class: "mono",
+            onclick: (e) => { e.preventDefault(); go("agent", { agent: h.agent }); } }, h.agent),
+          h.host ? el("span", { class: "sub", style: "margin:0" }, h.host) : null,
+          el("span", { class: "sub", style: "margin:0;font-size:11px" },
+            silent.length + " of " + h.available + " available acts are silent (" + h.silent_pct + "%)")),
+        el("div", { class: "row", style: "gap:4px;margin-bottom:8px" },
+          ...pills(silent, true),
+          silent.length > 30 ? el("span", { class: "sub", style: "margin:0;font-size:10.5px" },
+            "+" + (silent.length - 30) + " more") : null),
+        outside.length ? el("div", { class: "note", style: "font-size:11px;margin-bottom:8px" },
+          "reports capabilities the protocol does not name, so this console cannot score them: "
+          + outside.join(", ")) : null,
+        el("details", {},
+          el("summary", { class: "sub", style: "font-size:11px;cursor:pointer" },
+            "the " + covered.length + " it can do that a rule would see"),
+          el("div", { class: "row", style: "gap:4px;margin-top:6px" }, ...pills(covered, false))));
+    });
+
+    view.replaceChildren(
+      el("h2", {}, "Blind spots"),
+      el("p", { class: "sub" }, "The capability lists intersected with the pack's coverage. "
+        + "A kind that is available on this host and silent everywhere is not an abstract gap "
+        + "in the pack: it is something this host can do right now that no rule will notice."),
+      el("div", { class: "cards" },
+        el("div", { class: "card" }, el("div", { class: "n" }, String(counts.available || 0)),
+          el("div", { class: "k" }, "usable acts")),
+        el("div", { class: "card warn" }, el("div", { class: "n" }, String(counts.covered || 0)),
+          el("div", { class: "k" }, "a rule sees")),
+        el("div", { class: "card bad" }, el("div", { class: "n" }, String(counts.silent || 0)),
+          el("div", { class: "k" }, "silent")),
+        el("div", { class: "card bad" }, el("div", { class: "n" }, String(counts.silent_everywhere || 0)),
+          el("div", { class: "k" }, "silent everywhere"))),
+      el("div", { class: "note" + (everywhere.length ? " bad" : ""), style: "margin-bottom:12px" },
+        data.sentence || ""),
+      everywhere.length ? el("div", { class: "panel", style: "margin-bottom:14px" },
+        el("h3", {}, "silent on every host that has them"),
+        el("div", { class: "sub", style: "margin:0 0 8px" },
+          "No host in this engagement would record these, so a deployment cannot claim the pack "
+          + "covers them by pointing at another machine."),
+        el("div", { class: "row", style: "gap:4px" },
+          ...everywhere.map((k) => el("span", { class: "pill", style: "font-size:10.5px;"
+            + "background:rgba(248,81,73,.18);border-color:rgba(248,81,73,.4)" }, k)))) : null,
+      panel("per host", el("div", {}, ...hostBlocks)));
+  };
+  draw();
+};
+
+// ---------------------------------------------------------------------------
+// What next: the engagement's gaps, read off its own panels
+// ---------------------------------------------------------------------------
+//
+// The console shows twenty panels and an operator still has to hold the shape
+// of the engagement in their head: which hosts survive a reboot, which have
+// yielded credentials, what the tripwires are doing.  Facts are not a plan.
+//
+// This page is the judgement written down: a list of questions about the
+// engagement, each answered from the panel it reads, with the call that would
+// change a "missing".  It is about *gaps*, not order -- a playbook that said
+// "do A then B" would be wrong the first time an engagement went sideways,
+// which is the normal case.
+
+const PLAYBOOK_AREA = {
+  persistence: "automation", credentials: "vault", lateral: "operator",
+  reach: "pivot", tripwires: "canary", baseline: "hunt", cases: "casefile", hunt: "hunt",
+};
+
+VIEWS.playbook = async (view) => {
+  const draw = async () => {
+    view.replaceChildren(el("h2", {}, "What next"),
+      el("div", { class: "empty" }, el("span", { class: "spin" }), " reading the engagement…"));
+    let data;
+    try { data = await api("/api/playbook"); }
+    catch (e) {
+      view.replaceChildren(el("h2", {}, "What next"), el("div", { class: "note bad" }, e.message));
+      return;
+    }
+    const counts = data.counts || {};
+    const gaps = data.gaps || [];
+    const done = data.done || [];
+    const unchecked = data.unchecked || [];
+
+    const gapCard = (g) => el("div", { class: "panel", style: "margin-bottom:10px" },
+      el("div", { class: "row", style: "margin-bottom:6px" },
+        pill("missing", "bad"),
+        el("strong", {}, g.question),
+        el("span", { class: "sub", style: "margin:0;font-size:11px" }, "reads " + g.reads)),
+      el("div", { class: "note", style: "margin-bottom:8px;font-size:11.5px" }, g.why),
+      el("div", { class: "sub", style: "margin:0 0 8px;font-size:11.5px" }, g.evidence),
+      el("div", { class: "row" },
+        el("button", { class: "btn", style: "font-size:11.5px",
+          onclick: () => go(PLAYBOOK_AREA[g.id] || "overview") }, "go to " + g.call),
+        el("span", { class: "sub", style: "margin:0;font-size:11px" }, g.rpc)));
+
+    const doneRow = (d) => el("div", { class: "panel", style: "margin-bottom:8px" },
+      el("div", { class: "row" }, pill("done", "ok"), el("span", {}, d.question),
+        el("span", { class: "sub", style: "margin:0;font-size:11px" }, d.evidence)));
+
+    const uncheckedRow = (u) => el("div", { class: "panel", style: "margin-bottom:8px" },
+      el("div", { class: "row" }, pill("unchecked", "warn"), el("span", {}, u.question),
+        el("span", { class: "sub", style: "margin:0;font-size:11px" }, u.evidence)));
+
+    const left = el("div", {},
+      el("h3", {}, "missing"),
+      gaps.length ? el("div", {}, ...gaps.map(gapCard))
+                  : el("div", { class: "empty" }, "nothing this console can check is missing"));
+
+    const rightKids = [el("h3", {}, "already there")];
+    rightKids.push(done.length ? el("div", {}, ...done.map(doneRow))
+                               : el("div", { class: "empty" }, "nothing yet"));
+    if (unchecked.length) {
+      rightKids.push(el("div", { style: "margin-top:14px" }, el("h3", {}, "could not check"),
+        el("div", { class: "sub", style: "margin:0 0 8px;font-size:11.5px" },
+          "These are not satisfied and they are not missing. The panel they read did not come "
+          + "back, and a page that guessed would be worse than one that says so."),
+        el("div", {}, ...unchecked.map(uncheckedRow))));
+    }
+
+    view.replaceChildren(
+      el("h2", {}, "What next"),
+      el("p", { class: "sub" }, "The engagement's gaps, read off the panels the console already "
+        + "has. Not an order -- a list of things that are currently missing, true whenever it is "
+        + "read. A check whose panel was refused is *unchecked*, never satisfied: a plan built on "
+        + "a panel that never loaded says \"you have credentials\" about a vault nobody could open."),
+      el("div", { class: "cards" },
+        el("div", { class: "card " + (gaps.length ? "bad" : "ok") },
+          el("div", { class: "n" }, String(counts.gaps || 0)), el("div", { class: "k" }, "missing")),
+        el("div", { class: "card ok" }, el("div", { class: "n" }, String(counts.done || 0)),
+          el("div", { class: "k" }, "done")),
+        el("div", { class: "card warn" }, el("div", { class: "n" }, String(counts.unchecked || 0)),
+          el("div", { class: "k" }, "unchecked")),
+        el("div", { class: "card" }, el("div", { class: "n" }, String(counts.total || 0)),
+          el("div", { class: "k" }, "checks"))),
+      el("div", { class: "note", style: "margin-bottom:14px" }, data.sentence || ""),
+      el("div", { class: "grid2" }, left, el("div", {}, ...rightKids)));
+  };
+  draw();
 };
 
 // ---------------------------------------------------------------------------

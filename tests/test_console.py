@@ -1462,3 +1462,139 @@ def test_the_drift_endpoint_filters_by_state(connected, console):
     status, moved = _request(address, "/api/packdrift?state=moved", token=token)
     assert status == 200
     assert all(r["state"] == "moved" for r in moved["rows"])
+
+
+# ---------------------------------------------------------------------------
+# Blind spots: the capability lists against the coverage table
+# ---------------------------------------------------------------------------
+
+def test_a_silent_and_available_kind_is_the_finding():
+    """Available here, and nothing records it -- that is not an abstract gap.
+
+    A kind that is silent but unavailable is somebody else's problem; a kind
+    that is covered but unavailable is not a risk today.  Only the intersection
+    is the finding.
+    """
+    from umbra_console import blindspot, exposure
+    kinds = [r["kind"] for r in exposure.kinds()]
+    agent = {"id": "h1", "caps": ["shell", "keylog", "inject"]}
+    report = blindspot.host(agent, kinds)
+    assert "keylog" in report["silent"]
+    assert "shell" in report["covered"] and "keylog" not in report["covered"]
+    assert report["available"] == 3
+    assert 0 < report["silent_pct"] < 100
+
+
+def test_a_kind_silent_on_every_host_that_has_it_is_the_strong_claim():
+    """Silent on one host and seen on another is not the same finding.
+
+    "Silent everywhere" cannot be explained away by pointing at a machine that
+    does record it, so the fleet report keeps the two apart.
+    """
+    from umbra_console import blindspot, exposure
+    kinds = [r["kind"] for r in exposure.kinds()]
+    agents = [{"id": "h1", "caps": ["keylog"]}, {"id": "h2", "caps": ["keylog"]}]
+    report = blindspot.fleet(agents, kinds)
+    assert "keylog" in report["silent_everywhere"]
+    single = blindspot.fleet([{"id": "h1", "caps": ["keylog"]},
+                              {"id": "h2", "caps": ["shell"]}], kinds)
+    assert "keylog" in single["silent_everywhere"]
+    assert single["counts"]["silent_everywhere"] == 1
+
+
+def test_a_capability_the_protocol_does_not_name_is_reported_apart():
+    """`caps` can carry a kind the coverage table has never seen.  That is a
+    hole in this console's knowledge, not a silent capability."""
+    from umbra_console import blindspot, exposure
+    kinds = [r["kind"] for r in exposure.kinds()]
+    report = blindspot.host({"id": "h1", "caps": ["shell", "a.new.kind"]}, kinds)
+    assert report["outside"] == ["a.new.kind"]
+    assert "a.new.kind" not in report["silent"] and "a.new.kind" not in report["covered"]
+
+
+def test_an_empty_fleet_has_no_blind_spot_to_report():
+    from umbra_console import blindspot, exposure
+    kinds = [r["kind"] for r in exposure.kinds()]
+    report = blindspot.fleet([], kinds)
+    assert report["agents"] == 0 and report["counts"]["available"] == 0
+    assert "no host" in report["sentence"]
+
+
+def test_the_blindspot_endpoint_reads_the_connected_fleet(connected, console):
+    address, token = console
+    status, report = _request(address, "/api/blindspot", token=token)
+    assert status == 200, report
+    assert report["agents"] == len(report["hosts"])
+    assert "counts" in report and "silent_everywhere" in report
+    status, one = _request(address, "/api/blindspot?agent=nobody", token=token)
+    assert status == 200 and one["hosts"] == []
+
+
+# ---------------------------------------------------------------------------
+# The playbook: gaps, and the difference between "missing" and "unread"
+# ---------------------------------------------------------------------------
+
+def test_a_panel_that_was_refused_is_unchecked_not_satisfied():
+    """The whole reason the third state exists.
+
+    A plan built on a panel that never loaded says "you have credentials"
+    about a vault nobody could open.
+    """
+    from umbra_console import playbook
+    plan = playbook.plan({"credentials": {"ok": False, "error": "creds.list: refused", "rows": []}})
+    row = next(r for r in plan["rows"] if r["id"] == "credentials")
+    assert row["state"] == "unchecked"
+    assert "refused" in row["evidence"]
+    assert row not in plan["gaps"] and row not in plan["done"]
+
+
+def test_a_panel_that_did_not_load_is_unchecked_not_missing():
+    from umbra_console import playbook
+    plan = playbook.plan({})
+    assert all(r["state"] == "unchecked" for r in plan["rows"])
+    assert plan["gaps"] == []
+    assert "not the same as satisfied" in plan["sentence"]
+
+
+def test_an_empty_panel_is_missing_and_says_what_it_looked_at():
+    from umbra_console import playbook
+    plan = playbook.plan({"credentials": {"ok": True, "rows": []},
+                          "agents": {"ok": True, "rows": [{"id": "h1"}]}})
+    row = next(r for r in plan["rows"] if r["id"] == "credentials")
+    assert row["state"] == "missing" and row["evidence"] == "the list is empty"
+    lateral = next(r for r in plan["rows"] if r["id"] == "lateral")
+    assert lateral["state"] == "missing" and "second one" in lateral["evidence"]
+
+
+def test_one_host_is_not_a_network_and_two_are():
+    from umbra_console import playbook
+    one = playbook.plan({"agents": {"ok": True, "rows": [{"id": "h1"}]}})
+    assert next(r for r in one["rows"] if r["id"] == "lateral")["state"] == "missing"
+    two = playbook.plan({"agents": {"ok": True, "rows": [{"id": "h1"}, {"id": "h2"}]}})
+    assert next(r for r in two["rows"] if r["id"] == "lateral")["state"] == "done"
+
+
+def test_persistence_is_read_from_the_agent_row():
+    from umbra_console import playbook
+    none = playbook.plan({"agents": {"ok": True, "rows": [{"id": "h1", "persist": ""}]}})
+    assert next(r for r in none["rows"] if r["id"] == "persistence")["state"] == "missing"
+    some = playbook.plan({"agents": {"ok": True,
+                                     "rows": [{"id": "h1", "persist": "installed"}]}})
+    assert next(r for r in some["rows"] if r["id"] == "persistence")["state"] == "done"
+
+
+def test_every_rule_names_a_call_and_a_reason():
+    """A gap with no call is a complaint, not a plan."""
+    from umbra_console import playbook
+    for rule in playbook.RULES:
+        assert rule["call"] and rule["rpc"], rule["id"]
+        assert rule["why"].strip(), rule["id"]
+        assert rule["question"].strip().endswith("?"), rule["id"]
+
+
+def test_the_playbook_endpoint_reads_the_engagement(connected, console):
+    address, token = console
+    status, plan = _request(address, "/api/playbook", token=token)
+    assert status == 200, plan
+    assert plan["rows"] and plan["counts"]["total"] == len(plan["rows"])
+    assert sum(plan["counts"][k] for k in ("gaps", "done", "unchecked")) == plan["counts"]["total"]

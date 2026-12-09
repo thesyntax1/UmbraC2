@@ -193,6 +193,18 @@ lives in `defense/` and is not built into any artefact.
   on a working tree is reported as *not comparable* rather than as a
   revision mismatch, because a false finding on the revision teaches a reader
   to ignore the page.
+- **The intersection is the finding.** `Blind spots` intersects the capability
+  lists with the coverage table: not "42 kinds are blind" (true, inert) but
+  "these hosts can run 84 acts and none of them leaves a trace". A kind silent
+  on every host that has it is kept apart from one silent on only some, and a
+  capability the protocol does not name is reported as *unscorable* rather than
+  folded into silence.
+- **The engagement's gaps are read off its own panels.** `What next` asks
+  eight questions (does any host survive a reboot, is there a second host, what
+  are the tripwires doing) and answers each from the panel it reads, with the
+  call that would change a "missing". A check whose panel was **refused** is
+  `unchecked` -- neither satisfied nor missing -- because a plan built on an
+  unread panel says "you have credentials" about a vault nobody could open.
 
 ### Changed
 

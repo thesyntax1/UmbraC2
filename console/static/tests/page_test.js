@@ -89,6 +89,24 @@ async function fetch(url, opts) {
     data = { total: 2, dropped: 0, rows: [
       { seq: 2, at: 1700000000, command: "sleep", rpc: "agents.sleep", ok: false, ms: 9, error: "refused" },
       { seq: 1, at: 1699999990, command: "agents", rpc: "agents.list", ok: true, ms: 12, error: "" }] };
+  else if (url === "/api/blindspot")
+    data = { agents: 1, kinds: 2, counts: { silent: 1, covered: 1, available: 2,
+      outside: 0, silent_everywhere: 1 }, silent_everywhere: ["keylog"],
+      silent_somewhere: [], sentence: "1 host reports 2 usable capabilities",
+      hosts: [{ agent: "h1", host: "lab", state: "online", caps: 2, available: 2,
+                silent: ["keylog"], covered: ["shell"], unavailable: 0, outside: [],
+                silent_pct: 50.0 }] };
+  else if (url === "/api/playbook")
+    data = { counts: { gaps: 1, done: 1, unchecked: 1, total: 3 },
+      sentence: "1 thing missing",
+      gaps: [{ id: "persistence", question: "does any host survive a reboot?",
+               call: "persist", rpc: "task.submit", why: "a beacon with no persistence dies",
+               reads: "agents", state: "missing", evidence: "2 host(s), none with an entry" }],
+      done: [{ id: "lateral", question: "is there a second host?", state: "done",
+               evidence: "2 host(s) reachable" }],
+      unchecked: [{ id: "reach", question: "is there a way in?", state: "unchecked",
+                    evidence: "the panel was refused" }],
+      rows: [] };
   else if (url.startsWith("/api/packdrift"))
     data = { available: true, schema: "umbra-defense-iocs/1",
       generated_by: "defense/tools/collect_iocs.py",
@@ -216,7 +234,7 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
   // Pages that draw a `note bad` on purpose with a good fixture.  `exposure`
   // is one: the session panel says "sent and not seen" for a blind kind, which
   // is the finding the panel exists to show, not an error the page hit.
-  const ALLOWED_BAD = new Set(["forensics", "pivot", "overview", "everything", "exposure"]);
+  const ALLOWED_BAD = new Set(["forensics", "pivot", "overview", "everything", "exposure", "blind"]);
   const proc = (p) => new Promise((res) => setTimeout(res, p));
   // The page list is the page's own: a view added to PAGES and not walked
   // here would be a view nobody has executed.
@@ -284,7 +302,7 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
     // The pages that are reports by design: their data is the deliverable.
     const READ_ONLY = new Set(["overview", "team", "detect", "iocs", "coverage",
                                "telemetry", "mapping", "rendered", "scan", "gates",
-                               "ledger", "commands", "history", "exposure", "caps", "capskind", "drift"]);
+                               "ledger", "commands", "history", "exposure", "caps", "capskind", "drift", "blind", "playbook"]);
     for (const page of pages) {
       sandbox.go(page); await proc(90);
       const view = byId["#view"];
