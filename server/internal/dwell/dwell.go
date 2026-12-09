@@ -73,7 +73,11 @@ var stageOrder = []string{
 	StageAccess, StageExecute, StageCollect, StageMove, StagePersist, StageImpact, StageUnknown,
 }
 
-func stageRank(stage string) int {
+func stageRank(stage string) int { return Rank(stage) }
+
+// Rank is where a stage sits in the order an intrusion moves, so another
+// package can sort stages the way the report does without a second table.
+func Rank(stage string) int {
 	for i, name := range stageOrder {
 		if name == stage {
 			return i

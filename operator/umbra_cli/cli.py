@@ -1539,6 +1539,36 @@ def describe_dwell(host: Dict[str, Any]) -> str:
     return f"{days}d{hours:02d}h"
 
 
+def run_exposure(client: OperatorClient, console: Console, args: Any) -> int:
+    """Where the engagement could go, and what would be seen on the way.
+
+    The reach says which hosts are a few hops away and through which
+    accounts.  The coverage says which stages this fleet would see happen,
+    see late, or never see.  Alone each answers half a question: a file
+    server two hops away is not news until you know both hops are dark.
+
+    `--sensor` names what this fleet collects; without one, nothing is
+    collected and every path is blind -- which is the honest answer for a
+    fleet whose collection nobody described.  The judgement is the server's,
+    so two consoles cannot judge the same fleet differently.
+    """
+    payload = client.exposure_paths(args.sensor or [])
+    if args.json:
+        emit(payload)
+        return 0
+    print(payload.get("note") or "nothing is reachable")
+    paths = payload.get("paths") or []
+    if not paths:
+        return 0
+    print(f"{'HOST':<18}{'HOPS':<6}{'VERDICT':<9}VIA")
+    for path in paths:
+        via = " -> ".join(f"{step.get('via', '?')}@{step.get('to', '?')}"
+                          for step in path.get("steps") or [])
+        print(f"{path.get('to', '?'):<18}{path.get('length', 0):<6}"
+              f"{path.get('verdict', '?'):<9}{via}")
+    return 0
+
+
 def run_creds_path(client: OperatorClient, console: Console, args: Any) -> int:
     """The keys as a way in.
 
@@ -4859,6 +4889,13 @@ def build_parser() -> argparse.ArgumentParser:
     creds_export.add_argument("--kind", default="")
     creds_export.add_argument("--query", default="")
 
+    exposure = sub.add_parser(
+        "exposure",
+        help="where the engagement could go, and what would be seen on the way")
+    exposure.add_argument("--sensor", action="append", default=[],
+                          help="a sensor source this fleet collects (repeatable)")
+    exposure.add_argument("--json", action="store_true")
+
     creds_path = sub.add_parser(
         "creds-path",
         help="the keys as a way in: how few hops to a host")
@@ -6591,6 +6628,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             return run_creds_reuse(client, console, args)
         elif args.cmd == "creds-path":
             return run_creds_path(client, console, args)
+        elif args.cmd == "exposure":
+            return run_exposure(client, console, args)
         elif args.cmd == "evade-report":
             if args.agent:
                 run_task_and_wait(client, console, args.agent, "evade.report", {},

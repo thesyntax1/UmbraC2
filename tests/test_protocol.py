@@ -11872,6 +11872,91 @@ def test_the_keys_are_a_way_in():
         server.stop()
 
 
+def test_exposure_joins_the_reach_to_the_coverage():
+    """Where the engagement could go, and which of those steps anybody sees.
+
+    Neither half answers the question alone: a file server two hops away is
+    a fact, and the same file server two hops away with both hops dark is
+    tonight's work.  The join must not invent a third rule -- the reach is
+    the killpath's and the verdicts are the dwell's -- so this test pins the
+    one place it could: a hop is the access stage and nothing else.
+    """
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    from mock_server import _exposure, MockServer  # noqa: WPS433
+    from umbra_cli.client import OperatorClient  # noqa: WPS433
+
+    exposure_go = read_text("server/internal/exposure/exposure.go")
+    operator = read_text("server/internal/link/operator.go")
+    rbac = read_text("server/internal/rbac/rbac.go")
+    client_src = read_text("operator/umbra_cli/client.py")
+    cli_src = read_text("operator/umbra_cli/cli.py")
+    protocol = read_text("docs/PROTOCOL.md")
+
+    # the join consumes both packages and re-derives neither
+    assert "killpath.Path" in exposure_go and "dwell.Coverage" in exposure_go
+    assert "func Build(reach []killpath.Path, stages []dwell.Coverage)" in exposure_go
+    assert 'case "exposure.paths"' in operator
+    assert re.search(r'"exposure.paths":\s+Viewer,', rbac)
+    assert 'self.rpc("exposure.paths"' in client_src
+    assert "run_exposure" in cli_src
+    assert re.search(r'sub\.add_parser\(\s*"exposure"', cli_src)
+    assert "`exposure.paths`" in protocol
+
+    creds = [
+        {"agent_id": "web-01", "account": "svc_sql", "target": "fs-01",
+         "kind": "password", "digest": "abcdef012345678", "confidence": 90},
+    ]
+
+    # no sensors: the one hop is dark, and the summary says so
+    dark = _exposure(["web-01"], creds, [])
+    assert dark["count"] == 1, dark
+    assert dark["paths"][0]["verdict"] == "blind", dark["paths"][0]
+    assert dark["silent"] == 1 and dark["visible"] == 0
+    assert "access" in dark["blind_stages"], dark
+    assert "without a single sensor" in dark["note"], dark["note"]
+    # the material is a digest prefix and an account, never a secret
+    step = dark["paths"][0]["steps"][0]
+    assert step["digest"] == "abcdef012345"
+    assert "secret" not in step
+
+    # process_creation is access's first sensor: the same path is now seen
+    lit = _exposure(["web-01"], creds, ["process_creation"])
+    assert lit["paths"][0]["verdict"] == "seen", lit["paths"][0]
+    assert lit["visible"] == 1 and lit["silent"] == 0
+    assert "seen as it happens" in lit["note"], lit["note"]
+
+    # file_creation is a later sensor of access: the path shows up late
+    late = _exposure(["web-01"], creds, ["file_creation"])
+    assert late["paths"][0]["verdict"] == "late", late["paths"][0]
+    assert late["late"] == 1
+    assert "after the fact" in late["note"], late["note"]
+
+    # a hop is the access stage: if a hop were credited to collect, a fleet
+    # collecting only collect sensors would report this path as watched
+    wrong = _exposure(["web-01"], creds, ["file_access", "process_access"])
+    assert wrong["paths"][0]["verdict"] == "blind", (
+        "a hop was credited to the collect stage, which it does not cross")
+
+    # nothing reachable is not a finding and must not be dressed as one
+    nothing = _exposure(["web-01"], [], [])
+    assert nothing["count"] == 0
+    assert "nothing is reachable" in nothing["note"]
+
+    # and the same answer over the wire
+    token = b"exposure-token-0123456"
+    server = MockServer(AGENT_PSK, {"alice": token})
+    server.start()
+    client = OperatorClient(server.address, token.decode(), "alice")
+    try:
+        client.connect()
+        answer = client.exposure_paths([])
+        assert answer["count"] == 0, answer
+        assert "nothing is reachable" in answer["note"]
+    finally:
+        client.close()
+        server.stop()
+
+
 def test_the_same_key_opens_other_doors():
     """The reuse of a secret: one digest, more than one host.
 

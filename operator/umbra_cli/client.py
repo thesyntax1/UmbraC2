@@ -1178,6 +1178,18 @@ class OperatorClient:
             raise OperatorError(res.error)
         return res.data or {}
 
+    def exposure_paths(self, sensors: Optional[List[str]] = None) -> Dict[str, Any]:
+        """The reach and the coverage joined: every host the engagement
+        could reach, and which of those steps anybody would see.
+
+        `sensors` is what this fleet collects -- the same names
+        `dwell_coverage` takes.  The judgement is the server's.
+        """
+        res = self.rpc("exposure.paths", {"sensors": list(sensors or [])})
+        if not res.ok:
+            raise OperatorError(res.error)
+        return res.data or {}
+
     def creds_reuse(self) -> Dict[str, Any]:
         """The secrets that serve on more than one host, grouped by
         digest — the reuse is provable without a value leaving the

@@ -712,6 +712,7 @@ Operator RPC commands, with the minimum role each requires:
 | `dwell.host` | viewer | one host's whole timeline: the fleet row, plus `timeline` — every moment in order, each with `kind`, `stage`, `at`, `task`, and `seen` when that kind is an effect and not an act |
 | `dwell.coverage` | viewer | what the fleet could have seen, stage by stage: `sensors` (the source names the caller collects, counted), `stages` — each with `needed`, `live`, `missing`, `earliest_live` and a `verdict` of `seen`, `late` or `blind`, `hosts`, `note` |
 | `creds.path` | viewer | the keys as a way in: from the hosts this engagement holds, the fewest hops to `goal` — or every host it could reach, nearest first. Each path carries `hops` (each with `from`, `via`, `to`, `kind`, `digest`, `confidence`), `length`, the `accounts` that will need rotating, and a note saying it is a plan and not a promise. Never material |
+| `exposure.paths` | viewer | the reach and the coverage joined: every host the engagement could reach, each with `steps` (every hop judged — `stage`, `verdict`, `earliest_live`), the path's `verdict` (`blind`, `late` or `seen` — the worst of its steps), the `blind_stages` it crosses, and the accounts it would spend. Sorted the quietest first. `sensors` is what the caller collects |
 | `creds.reuse` | viewer | the secrets that serve on more than one host, grouped by digest: `digest` (first 12 hexits), `count`, `hosts`, `accounts`, `targets`, `kind`. Never a value |
 | `silence.add` | operator | promise to worry about a quiet host: `agent`, `seconds` (5..604800), optional `cooldown` (default ten times the pause). One watch per host |
 | `silence.list` | viewer | the watches, each with how quiet its host is now and when it last spoke |
@@ -2646,6 +2647,28 @@ enabled, whether the password was rotated, whether the host is patched
 against the technique — is a question no server can answer from a
 vault, and a shortest path presented as a certainty is how people walk
 into a honeypot.
+
+**Where it could go, and who would see it.**  `dwell.coverage` says
+which stages a fleet's sensors would catch, and `creds.path` says which
+hosts are a few hops away; neither answers the question a blue team
+asks before the red team walks.  `exposure.paths` joins them: every host
+the engagement could reach, with each hop judged, and the paths sorted
+the quietest first — because the answer is a work list, and the top of
+it is tonight.  A path is as visible as its *worst* step: one dark hop
+is enough to walk the rest in the dark, so a path with any `blind` step
+is reported `blind` and the summary names the stage no host on the
+fleet collects.
+
+The join deliberately has no opinions of its own.  The reach comes from
+the killpath and the verdicts from the dwell, and the one thing this
+layer decides is which stage a hop crosses — and a hop is `access`.
+Moving with a credential is getting in somewhere, not collecting, not
+persisting and not destroying; crediting a hop to a deeper stage would
+let a fleet report itself as watching a stage the path never crosses.
+A stage the caller never judged is not assumed seen either: nothing is
+known about it, so the step it would judge is blind, which is the same
+rule the coverage reads apply to a fleet whose collection nobody
+described.
 
 **The news of nothing.**  The alarms of the day fire when something
 happens; a host that went quiet does nothing, and nothing fires no

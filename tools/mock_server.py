@@ -1181,6 +1181,75 @@ def _path_note(goal: str, hops, confidence: int) -> str:
             "authentication succeeds is a question only the host can answer.")
 
 
+def _exposure(owned, creds, sensors) -> Dict[str, Any]:
+    """The reach and the coverage joined: where it could go, and what of it
+    anybody would see.  The judgement is not made here -- the reach comes
+    from `_killpath` and the verdicts from the same rule `dwell.coverage`
+    uses, and this only says which stage a hop crosses."""
+    reach = _killpath(owned, creds)["paths"]
+    sensor_set = {str(s) for s in sensors if str(s)}
+    rows = []
+    blind_all = []
+    for path in reach:
+        steps, worst, blind = [], 2, []
+        for hop in path["hops"]:
+            stage = "access"  # a hop is getting in somewhere
+            needed = DWELL_SENSORS.get(stage) or []
+            live = [s for s in needed if s in sensor_set]
+            if not live:
+                verdict, earliest = "blind", ""
+            elif live[0] == needed[0]:
+                verdict, earliest = "seen", needed[0]
+            else:
+                verdict, earliest = "late", live[0]
+            steps.append({**hop, "stage": stage, "verdict": verdict,
+                          "earliest_live": earliest})
+            worst = min(worst, {"blind": 0, "late": 1, "seen": 2}[verdict])
+            if verdict == "blind" and stage not in blind:
+                blind.append(stage)
+                if stage not in blind_all:
+                    blind_all.append(stage)
+        word = {0: "blind", 1: "late", 2: "seen"}[worst]
+        rows.append({"from": path["from"], "to": path["to"], "length": path["length"],
+                     "confidence": path["confidence"], "steps": steps,
+                     "verdict": word, "blind_stages": blind,
+                     "accounts": path["accounts"],
+                     "note": _exposure_note(path["to"], path["length"], word)})
+    rank = {"blind": 0, "late": 1, "seen": 2}
+    rows.sort(key=lambda row: (rank[row["verdict"]], row["length"], row["to"]))
+    counts = {word: sum(1 for row in rows if row["verdict"] == word)
+              for word in ("blind", "late", "seen")}
+    return {"paths": rows, "count": len(rows), "silent": counts["blind"],
+            "late": counts["late"], "visible": counts["seen"],
+            "blind_stages": blind_all, "owned": sorted({_path_host(h) for h in owned}),
+            "note": _exposure_note_summary(rows, counts, blind_all)}
+
+
+def _exposure_note(host: str, hops: int, verdict: str) -> str:
+    how = "one hop away" if hops == 1 else f"{hops} hops away"
+    what = {"blind": "the way there is dark",
+            "late": "the way there shows up only afterwards",
+            "seen": "the way there would be seen"}[verdict]
+    return f"{host} is {how} and {what}"
+
+
+def _exposure_note_summary(rows, counts, blind) -> str:
+    if not rows:
+        return "nothing is reachable: there is no path for the sensors to miss"
+    if counts["blind"] == 0 and counts["late"] == 0:
+        return (f"{len(rows)} host(s) reachable, and every path to them would be "
+                "seen as it happens.")
+    if counts["blind"]:
+        note = (f"{len(rows)} host(s) reachable, and {counts['blind']} of them would "
+                "be walked without a single sensor firing")
+    else:
+        return (f"{len(rows)} host(s) reachable, and every one of them would show up "
+                "only after the fact.")
+    if blind:
+        note += f": no host on this fleet collects {', '.join(blind)}"
+    return note + "."
+
+
 def _dwell_rank(stage: str) -> int:
     return DWELL_ORDER.index(stage) if stage in DWELL_ORDER else len(DWELL_ORDER)
 
@@ -4163,6 +4232,7 @@ class MockServer:
         "dwell.coverage": "viewer",
         "creds.reuse": "viewer",
         "creds.path": "viewer",
+        "exposure.paths": "viewer",
         "silence.add": "operator",
         "onboard.add": "operator",
         "onboard.list": "viewer",
@@ -6134,6 +6204,14 @@ class MockServer:
             rows.sort(key=lambda row: (order.get(row["shape"], 5),
                                        row.get("cv", 0.0), row["agent_id"]))
             return ok({"fleet": rows, "count": len(rows)})
+
+        # ---- the way in, and who would see it ----------------------------
+        if cmd == "exposure.paths":
+            sensors = [str(s) for s in (args.get("sensors") or []) if str(s)]
+            with self._lock:
+                owned = [str(agent) for agent in self.agents]
+                creds = [dict(c) for c in self.credentials]
+            return ok(_exposure(owned, creds, sensors))
 
         # ---- the keys as a way in -----------------------------------------
         if cmd == "creds.path":

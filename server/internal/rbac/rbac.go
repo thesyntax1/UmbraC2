@@ -232,6 +232,10 @@ var requirements = map[string]string{
 	// name accounts and hosts, never material.
 	"creds.path": Viewer,
 
+	// Where the engagement could go and what would be seen on the way: the
+	// reach and the coverage joined.  A viewer reads it like the other two.
+	"exposure.paths": Viewer,
+
 	// The timeline of the engagement: reading it is reading, so a viewer
 	// sees it.  Nothing here writes -- the moments come from the hub.
 	"dwell.fleet":     Viewer,

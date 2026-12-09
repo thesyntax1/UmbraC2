@@ -26,6 +26,7 @@ import (
 	"github.com/thesyntax1/UmbraC2/server/internal/crypt"
 	"github.com/thesyntax1/UmbraC2/server/internal/dossier"
 	"github.com/thesyntax1/UmbraC2/server/internal/dwell"
+	"github.com/thesyntax1/UmbraC2/server/internal/exposure"
 	"github.com/thesyntax1/UmbraC2/server/internal/hook"
 	"github.com/thesyntax1/UmbraC2/server/internal/hub"
 	"github.com/thesyntax1/UmbraC2/server/internal/hunt"
@@ -3189,6 +3190,42 @@ func (s *Server) handleRPC(log *slog.Logger, op *hub.Operator, req map[string]an
 		out["timeline"] = moments
 		return reply(out)
 
+	case "exposure.paths":
+		// The two halves in one answer: where the engagement could go, and
+		// what this fleet would have seen on the way.
+		//
+		// The judgement is not made here.  The reach comes from the killpath
+		// and the stage verdicts from the dwell, and this joins them: a
+		// third opinion about what a sensor covers would be a second place
+		// to be wrong.
+		creds := s.Hub.Store().Credentials("", "", "", credsPathLimit)
+		agents := s.Hub.Store().Agents()
+		owned := make([]string, 0, len(agents))
+		for _, agent := range agents {
+			if agent != nil && agent.ID != "" {
+				owned = append(owned, agent.ID)
+			}
+		}
+		reach := killpath.Build(owned, creds).Reach()
+		live := s.liveSensors(args)
+		verdicts := dwell.CoverageOf(len(owned), func(sensor string) bool { return live[sensor] > 0 })
+		report := exposure.Build(reach, verdicts)
+
+		rows := make([]any, 0, len(report.Paths))
+		for _, path := range report.Paths {
+			rows = append(rows, exposureMap(path))
+		}
+		return reply(upk.Map{
+			"paths":        rows,
+			"count":        int64(len(rows)),
+			"silent":       int64(report.Silent),
+			"late":         int64(report.Late),
+			"visible":      int64(report.Visible),
+			"blind_stages": dwellStrings(report.BlindStages),
+			"owned":        dwellStrings(owned),
+			"note":         report.Note,
+		})
+
 	case "creds.path":
 		// The keys as a way in: from the hosts this engagement holds, the
 		// fewest hops to the host the operator asked about.
@@ -5711,6 +5748,38 @@ func (s *Server) approvalGuard(kind string) error {
 // built from more material than this is a graph whose answer nobody could
 // audit, and the vault keeps the rest for the operator who asks for it.
 const credsPathLimit = 2000
+
+// exposureMap is the wire shape of one reachable host and its way in.
+func exposureMap(path exposure.Path) upk.Map {
+	steps := make([]any, 0, len(path.Steps))
+	for _, step := range path.Steps {
+		out := upk.Map{
+			"from":       step.From,
+			"via":        step.Via,
+			"to":         step.To,
+			"kind":       step.Kind,
+			"digest":     step.Digest,
+			"confidence": int64(step.Confidence),
+			"stage":      step.Stage,
+			"verdict":    step.Verdict,
+		}
+		if step.Earliest != "" {
+			out["earliest_live"] = step.Earliest
+		}
+		steps = append(steps, out)
+	}
+	return upk.Map{
+		"from":         path.From,
+		"to":           path.To,
+		"length":       int64(path.Length),
+		"confidence":   int64(path.Confidence),
+		"steps":        steps,
+		"verdict":      path.Verdict,
+		"blind_stages": dwellStrings(path.BlindStages),
+		"accounts":     dwellStrings(path.Accounts),
+		"note":         path.Note,
+	}
+}
 
 // pathMap is the wire shape of one path.
 func pathMap(path killpath.Path) upk.Map {
