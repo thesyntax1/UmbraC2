@@ -995,8 +995,9 @@ pub fn deadman_arm(
     args: &Value,
 ) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let minutes = args.u64_or("minutes", 0);
+    let until = args.u64_or("until", 0);
     let path = deadman_path();
-    if minutes == 0 {
+    if minutes == 0 && until == 0 {
         // The switch is disarmed: the implant stays as long as the
         // operator keeps it.
         return match fs::remove_file(&path) {
@@ -1011,19 +1012,29 @@ pub fn deadman_arm(
             Err(e) => Err(e.to_string()),
         };
     }
-    let deadline = now_millis() + u128::from(minutes) * 60_000;
+    let deadline = if until > 0 {
+        u128::from(until) * 1000
+    } else {
+        now_millis() + u128::from(minutes) * 60_000
+    };
+    let window = if until > 0 {
+        format!("until {until}")
+    } else {
+        format!("for {minutes} minutes")
+    };
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
+    // the file keeps "deadline|minutes": minutes is 0 when armed by date,
+    // and the reader only ever consults the deadline
     fs::write(&path, format!("{deadline}|{minutes}")).map_err(|e| e.to_string())?;
-    let text = format!(
-        "wipe.deadman: the implant ends itself if the operator does not check in for {minutes} minutes\n"
-    );
+    let text = format!("wipe.deadman: the implant ends itself {window}\n");
     Ok((
         text,
         vec![
             ("wipe_deadman", upk::u(minutes)),
             ("wipe_deadman_deadline", upk::u((deadline / 1000) as u64)),
+            ("wipe_deadman_until", upk::u(until)),
         ],
     ))
 }
@@ -1048,6 +1059,60 @@ pub fn deadman_fired() -> bool {
         Some((deadline, _)) => now_millis() >= deadline,
         None => false,
     }
+}
+
+/// The state of the switch: armed or not, when it fires, and why.
+pub fn deadman_status(
+    _ctx: &Context,
+    _args: &Value,
+) -> Result<(String, Vec<(&'static str, Value)>), String> {
+    match deadman_state() {
+        Some((deadline, minutes)) => {
+            let left = if now_millis() >= deadline { 0 } else { deadline - now_millis() };
+            Ok((
+                "wipe.deadman: status\n".to_string(),
+                vec![
+                    ("deadman_armed", upk::u(1)),
+                    ("deadline", upk::u((deadline / 1000) as u64)),
+                    ("left_ms", upk::u(left as u64)),
+                    ("left_minutes", upk::u(left / 60_000)),
+                    ("armed_for_minutes", upk::u(minutes)),
+                ],
+            ))
+        }
+        None => Ok((
+            "wipe.deadman: the switch is not armed\n".to_string(),
+            vec![("deadman_armed", upk::u(0))],
+        )),
+    }
+}
+
+/// Fire the switch by hand: the operator who suspects the implant is
+/// under analysis can end it immediately.
+pub fn deadman_trigger(
+    _ctx: &Context,
+    _args: &Value,
+) -> Result<(String, Vec<(&'static str, Value)>), String> {
+    let deadline = now_millis() - 1;
+    let path = deadman_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    fs::write(&path, format!("{deadline}|0")).map_err(|e| e.to_string())?;
+    Ok((
+        "wipe.deadman: the switch fired by hand\n".to_string(),
+        vec![],
+    ))
+}
+
+/// Remove every trace of the engagement and then the implant itself:
+/// state, journal, catalogue, dead-man state, binary.
+pub fn wipe_all(
+    ctx: &Context,
+    args: &Value,
+) -> Result<(String, Vec<(&'static str, Value)>), String> {
+    let _ = wipe(ctx, args)?;
+    self_destruct(ctx, args)
 }
 
 /// The state of the switch: the deadline and the window.

@@ -313,6 +313,9 @@ impl Config {
             sleep_obfuscate: env::var("UMBRA_SLEEP_OBFUSCATE")
                 .map(|v| v != "0" && v.to_lowercase() != "false")
                 .unwrap_or(true),
+            sleep_mask: env::var("UMBRA_SLEEP_MASK")
+                .ok()
+                .filter(|v| !v.is_empty()),
             peer_listen: pick("UMBRA_PEER_LISTEN", COMPILED_PEER_LISTEN),
             vpn_addr: pick("UMBRA_VPN_ADDR", COMPILED_VPN_ADDR),
             smtp_addr: pick("UMBRA_SMTP_ADDR", ""),

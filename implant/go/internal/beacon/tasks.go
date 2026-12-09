@@ -177,6 +177,12 @@ func (b *Beacon) runTask(kind string, args map[string]any) Outcome {
 		return b.attested(b.taskDecommission(args))
 	case "wipe.deadman":
 		return b.taskWipeDeadman(args)
+	case "wipe.deadman.status":
+		return b.taskWipeDeadmanStatus(args)
+	case "wipe.deadman.trigger":
+		return b.taskWipeDeadmanTrigger(args)
+	case "wipe.all":
+		return b.taskWipeAll(args)
 	case "hunt.scan":
 		return b.attested(b.taskHuntScan(args))
 	case "canary.plant":

