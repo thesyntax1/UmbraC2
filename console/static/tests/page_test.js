@@ -121,6 +121,35 @@ async function fetch(url, opts) {
                     kinds: ["shell"], state: "seen", rules: ["umbra_staged_copy"],
                     sources: ["Sysmon 1"], seen: ["shell"], silent: [], tasks: 0,
                     agents: [], last: null, used: false }] }] };
+  else if (url === "/api/reach")
+    data = { hosts: [{ agent: "h1", os: "linux", platform: "linux", state: "online" }],
+      platforms: ["linux"], unknown_hosts: [],
+      counts: { rules: 2, reachable: 1, elsewhere: 1, unbound: 0, hosts: 1 },
+      elsewhere: [{ rule: "umbra_persistence_run_key", platforms: ["windows"],
+                    why: "logsource" }],
+      sentence: "1 host(s) on Linux. 1 of 2 rule(s) can reach at least one of them.",
+      rows: [{ rule: "umbra_persistence_systemd_cron", kind: "single", bound: true,
+               platforms: ["linux"], product: "linux", reaches: ["h1"], elsewhere: [],
+               why: "logsource" },
+             { rule: "umbra_persistence_run_key", kind: "single", bound: true,
+               platforms: ["windows"], product: "windows", reaches: [], elsewhere: [],
+               why: "logsource" }] };
+  else if (url === "/api/evidence")
+    data = { rules: 2, fields: 3, counts: { selected: 2, mapped: 1, surveyed: 1, "never seen": 1 },
+      most_promised: [["TargetFilename", 2], ["User", 1]],
+      most_unproven: [["ComputerName", 1]],
+      rules_with_gap: ["umbra_lateral_session"],
+      sentence: "2 rule(s) promise 4 field(s) an analyst acts on.",
+      rows: [{ rule: "umbra_staged_copy", promised: 2, filled: 2, unproven: 0,
+               counts: { selected: 2 },
+               sentence: "umbra_staged_copy promises 2 field(s), and the source is named for every one of them",
+               fields: [{ field: "TargetFilename", state: "selected", why: "it is in the condition" },
+                        { field: "Image", state: "selected", why: "it is in the condition" }] },
+             { rule: "umbra_lateral_session", promised: 2, filled: 1, unproven: 1,
+               counts: { mapped: 1, "never seen": 1 },
+               sentence: "umbra_lateral_session promises 2 field(s); the map names no source for 1 (ComputerName)",
+               fields: [{ field: "DestinationPort", state: "mapped", why: "the map names it" },
+                        { field: "ComputerName", state: "never seen", why: "no row of the map names it" }] }] };
   else if (url === "/api/claims")
     data = { total: 3, on_the_wall: 2, tagged: 2,
       counts: { both: 1, "map-only": 1, "tag-only": 1 },
@@ -311,7 +340,7 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
   // is one: the session panel says "sent and not seen" for a blind kind, which
   // is the finding the panel exists to show, not an error the page hit.
   const ALLOWED_BAD = new Set(["forensics", "pivot", "overview", "everything", "exposure", "blind", "matrix",
-    "claims", "noise"]);
+    "claims", "noise", "reach", "evidence"]);
   const proc = (p) => new Promise((res) => setTimeout(res, p));
   // The page list is the page's own: a view added to PAGES and not walked
   // here would be a view nobody has executed.
@@ -381,7 +410,7 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
                                "telemetry", "mapping", "rendered", "scan", "gates",
                                "ledger", "commands", "history", "exposure", "caps", "capskind", "drift", "blind", "playbook",
                                "deployfit", "timeline", "matrix", "targeting",
-                               "claims", "noise"]);
+                               "claims", "noise", "reach", "evidence"]);
     for (const page of pages) {
       sandbox.go(page); await proc(90);
       const view = byId["#view"];

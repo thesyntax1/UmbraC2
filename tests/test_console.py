@@ -2062,3 +2062,126 @@ def test_the_claims_endpoint_answers_over_http(connected, console):
     assert status == 200
     assert report["on_the_wall"] == 38
     assert report["rows"] and "verdict" in report["rows"][0]
+
+
+# ---------------------------------------------------------------------------
+# The reach of a rule: the platform it is written for, against the fleet
+# ---------------------------------------------------------------------------
+#
+# `Deployment fit` asks whether a rule's sensor exists.  These pin the question
+# that comes before it -- is the rule written for this machine at all -- and
+# the three answers it can have.
+
+
+def test_a_windows_rule_reaches_no_linux_host():
+    from umbra_console import reach
+    report = reach.report([{"id": "h1", "os": "linux"}, {"id": "h2", "os": "linux"}])
+    row = next(r for r in report["rows"] if r["rule"] == "umbra_persistence_run_key")
+    assert row["bound"] is True and row["platforms"] == ["windows"]
+    assert row["reaches"] == []
+    assert "umbra_persistence_run_key" in [e["rule"] for e in report["elsewhere"]]
+
+
+def test_a_linux_rule_reaches_the_linux_hosts():
+    from umbra_console import reach
+    report = reach.report([{"id": "h1", "os": "linux"}, {"id": "w1", "os": "windows"}])
+    row = next(r for r in report["rows"] if r["rule"] == "umbra_persistence_systemd_cron")
+    assert row["reaches"] == ["h1"]
+
+
+def test_a_rule_that_reads_a_sensor_is_not_platform_bound():
+    from umbra_console import reach
+    report = reach.report([{"id": "h1", "os": "linux"}])
+    row = next(r for r in report["rows"] if r["rule"] == "umbra_beacon_http_checkin")
+    # a Zeek rule reads traffic, not the endpoint: calling it "reaches nothing"
+    # would be as wrong as calling it "reaches everything"
+    assert row["bound"] is False and row["reaches"] == ["h1"]
+
+
+def test_a_correlation_inherits_its_members_platform():
+    from umbra_console import reach
+    report = reach.report([{"id": "w1", "os": "windows"}, {"id": "l1", "os": "linux"}])
+    row = next(r for r in report["rows"] if r["rule"] == "umbra_foothold_chain")
+    # staged copy, run key and the check-in: the check-in is unbound, the other
+    # two are Windows, so the sequence can only fire on the Windows host
+    assert row["kind"] == "correlation" and row["reaches"] == ["w1"]
+
+
+def test_an_os_the_console_does_not_know_is_reported_not_guessed():
+    from umbra_console import reach
+    report = reach.report([{"id": "p1", "os": "plan9"}])
+    assert report["unknown_hosts"] == ["p1"]
+    assert report["platforms"] == []
+    assert "did not name" in report["sentence"]
+
+
+def test_an_empty_fleet_is_not_a_coverage_number():
+    from umbra_console import reach
+    report = reach.report([])
+    assert report["counts"]["reachable"] == 0
+    assert "no fleet to measure" in report["sentence"]
+
+
+def test_the_reach_endpoint_measures_the_connected_fleet(connected, console):
+    address, token = console
+    status, report = _request(address, "/api/reach", token=token)
+    assert status == 200
+    assert report["counts"]["rules"] == 12
+    assert report["platforms"] == ["linux"]
+
+
+# ---------------------------------------------------------------------------
+# The evidence: a rule's promised columns against what can fill them
+# ---------------------------------------------------------------------------
+
+
+def test_a_field_in_the_condition_is_backed_by_the_condition():
+    from umbra_console import evidence
+    rule = {"name": "r", "fields": ["TargetFilename", "User"],
+            "selections": {"write": {"TargetFilename|endswith": ".exe"}}}
+    rep = evidence.evidence(rule, [])
+    states = {f["field"]: f["state"] for f in rep["fields"]}
+    assert states["TargetFilename"] == "selected"
+    # `User` is promised and matched by nothing, in a rule whose only selection
+    # is a filename: the alert may arrive with the column empty
+    assert states["User"] == "never seen"
+    assert rep["unproven"] == 1
+
+
+def test_the_telemetry_map_backs_a_field_the_rule_does_not_select():
+    from umbra_console import evidence, pack
+    rules = {r["name"]: r for r in pack.rules()["sigma"]}
+    rep = evidence.evidence(rules["umbra_credential_access"])
+    # SourceImage is a field and not a selection on purpose (a renamed binary
+    # would be missed); the map names it for the LSASS row, which is the
+    # evidence that it arrives
+    states = {f["field"]: f["state"] for f in rep["fields"]}
+    assert states["SourceImage"] in ("selected", "mapped")
+
+
+def test_a_field_from_the_same_source_is_surveyed_not_promised():
+    from umbra_console import evidence
+    rule = {"name": "r", "fields": ["TargetFilename", "User"],
+            "selections": {"write": {"TargetFilename|endswith": ".exe"}}}
+    rep = evidence.evidence(rule, [{"trace": "t", "source": "s",
+                                    "field": "`TargetFilename` = a path", "rule": "r.yml"}])
+    states = {f["field"]: f["state"] for f in rep["fields"]}
+    assert states["User"] == "surveyed"
+
+
+def test_the_evidence_report_reads_the_real_pack():
+    from umbra_console import evidence
+    report = evidence.report()
+    assert report["rules"] == 10
+    assert report["fields"] >= 20
+    # the promise is graded, never assumed: every field has one of four states
+    assert set(report["counts"]) <= {"selected", "mapped", "surveyed", "never seen"}
+    assert "backed by" in report["sentence"]
+
+
+def test_the_evidence_endpoint_grades_every_single_rule(connected, console):
+    address, token = console
+    status, report = _request(address, "/api/evidence", token=token)
+    assert status == 200
+    assert report["rules"] == 10
+    assert all(r["promised"] for r in report["rows"])

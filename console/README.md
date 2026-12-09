@@ -50,6 +50,8 @@ with the token in the fragment, which browsers do not send to the server.
 | Which host | the fleet ranked for one kind, every point named, a tie reported as a tie | `GET /api/targeting`, `GET /api/targeting?kind=` |
 | The claim wall | what each Sigma rule's `attack.tNNNN` tag claims, against the technique the ATT&CK wall maps | `GET /api/claims`, the rules' tags |
 | The price of a run | how many rules one kind lights up, on the sensors this deployment runs | `GET /api/noise`, `GET /api/noise?kind=` |
+| The reach of a rule | which rules are written for the platforms this fleet actually runs | `GET /api/reach`, each agent's `os` |
+| The evidence | the columns a rule promises, against the ones it can fill | `GET /api/evidence`, the rules' `fields` |
 
 `Commands` is the part worth the word "interface". It is not a curated
 menu: it is a walk of `umbra_cli.cli.build_parser()`, so every command, every
@@ -328,6 +330,63 @@ in the pack; counting it as one would make the loudest family in the pack read
 as a single alarm. And when the deployment table does not answer, every rule
 counts as live and the sentence says the estate is unknown -- the page does not
 draw a calm number for a question nobody answered.
+
+## The reach of a rule, and the fleet it is written for
+
+`Deployment fit` asks whether a rule's sensor exists. It never asked the
+question that comes first: **is this rule written for the machine in front of
+us?** A Run-key rule is `logsource: product: windows` because a Run key is a
+Windows object; every beacon reports its `os` at hello. The two vocabularies
+are the same and nobody had joined them, so a fleet of Linux hosts showed nine
+rules as live detection that could never fire on it.
+
+The comparison is exact, and the three answers are kept apart:
+
+| answer | means |
+|---|---|
+| **reaches** | the rule's platform is the host's platform |
+| **elsewhere** | the rule is bound to a platform this fleet does not have -- a rule for another engagement, not a rule watching this one |
+| **not platform-bound** | the rule reads a *sensor* (Zeek, a proxy) or a category with no product, so it is not bound to an endpoint at all |
+
+Live, on the demo fleet: 2 Linux hosts, **3 of 12 rules can reach them**, 9
+are elsewhere. A correlation has no logsource of its own and inherits the
+intersection of its members' reach -- `umbra_foothold_chain` needs the staged
+copy and the Run key (Windows) and the check-in (unbound), so it can only fire
+where the two Windows members can.
+
+An `os` the console does not recognise is reported and counted as reaching
+nothing, rather than guessed into a platform. And an empty fleet is not a
+coverage number: the page says there is nothing to measure instead of printing
+`0 of 12`.
+
+## The evidence: the promise a rule makes to the analyst
+
+A rule's `fields` list is a promise -- *these columns will be in the alert*.
+Nothing had ever checked it, and it can be checked, because two other files
+already answer the question: the rule's own **condition** names fields the log
+must carry, and `defense/telemetry/telemetry-map.md` names the field an analyst
+looks at for each trace.
+
+So every promised column is graded, and only the last class is a defect:
+
+- **selected** -- it is in the condition, so the log carries it by construction
+  (21 fields);
+- **mapped** -- not a selection on purpose, but the telemetry map names it for
+  this rule's trace (`SourceImage` in `umbra_credential_access`: a field and not
+  a condition, because requiring it would miss every renamed binary);
+- **surveyed** -- the rule selects *another* column from the same source, so
+  the source is right and the column is plausibly there. Evidence by
+  association, and labelled as such (`User`, in seven rules' `fields` and none
+  of their conditions);
+- **never seen** -- no row of the map names it for this rule and no selection
+  comes from that source. Four fields in the pack, all on
+  `umbra_lateral_session` (`ComputerName`, `DestinationHostname`, `Image`),
+  where the map's "Field to look at" cell names ports instead.
+
+That last row is a *map* gap as much as a rule gap, and the page says which is
+which instead of deleting a column from a rule that probably needs it. The
+number an analyst actually cares about is on the cards: of 43 promised fields,
+39 are backed and 4 are not.
 
 **A command is not runnable here when it needs something a browser does not
 have.** `clean`, `scrub` and `hygiene` read the operator's own machine;

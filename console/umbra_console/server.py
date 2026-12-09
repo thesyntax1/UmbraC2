@@ -61,6 +61,8 @@ from umbra_console import matrix as matrix_mod            # noqa: E402
 from umbra_console import targeting as targeting_mod      # noqa: E402
 from umbra_console import claims as claims_mod            # noqa: E402
 from umbra_console import noise as noise_mod              # noqa: E402
+from umbra_console import reach as reach_mod              # noqa: E402
+from umbra_console import evidence as evidence_mod        # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -536,6 +538,20 @@ def api_get(path: str, query: dict) -> tuple:
                          "kind": wanted,
                          "sentence": rows[0]["why"]}
         return 200, noise_mod.fleet(kinds, deployment_report, known)
+
+    if path == "/api/reach":
+        # Which rules can reach which hosts.  `Deployment fit` asks whether a
+        # rule's sensor exists; this asks the question that comes first -- is
+        # the rule even written for the platform this fleet runs.  A rule that
+        # reaches no host is a rule for another engagement, and the page says
+        # so instead of counting it as detection.
+        return 200, reach_mod.report(_agents())
+
+    if path == "/api/evidence":
+        # What each rule hands the analyst: its `fields` against the column the
+        # rule actually matches on and the column the telemetry map names.  A
+        # field nobody can point at a source for may arrive empty in the alert.
+        return 200, evidence_mod.report()
 
     if path == "/api/timeline":
         # The engagement as a sequence rather than a state.  Assembled from the

@@ -294,6 +294,8 @@ const AREAS = [
   ["blind", "Blind spots", "def"],
   ["matrix", "ATT&CK wall", "def"],
   ["claims", "The claim wall", "def"],
+  ["reach", "The reach of a rule", "def"],
+  ["evidence", "The evidence", "def"],
   ["coverage", "Coverage", "def"],
   ["telemetry", "Telemetry", "def"],
   ["mapping", "Mapping", "def"],
@@ -1688,6 +1690,169 @@ VIEWS.matrix = async (view) => {
       chips, grid);
   };
   draw("");
+};
+
+// ---------------------------------------------------------------------------
+// The reach of a rule: the platform it is written for, against the fleet
+// ---------------------------------------------------------------------------
+//
+// `Deployment fit` asks whether a rule's sensor exists.  It never asked the
+// question that comes first: is this rule even written for the machine in
+// front of us.  A Run-key rule is `product: windows`; a fleet of Linux hosts
+// showed it as live detection anyway, because nothing compared the two.
+//
+// The comparison is exact.  A rule with no product (a port, a connection, a
+// Zeek sensor) is not platform-bound and is counted apart rather than called
+// "everything"; a rule bound to a platform the fleet does not have reaches
+// nothing, and the page names it instead of letting the file count stand in
+// for coverage.
+
+VIEWS.reach = async (view) => {
+  view.replaceChildren(el("h2", {}, "The reach of a rule"),
+    el("div", { class: "empty" }, el("span", { class: "spin" }), " measuring the rules…"));
+  let data;
+  try { data = await api("/api/reach"); }
+  catch (e) {
+    view.replaceChildren(el("h2", {}, "The reach of a rule"),
+      el("div", { class: "note bad" }, e.message));
+    return;
+  }
+  const counts = data.counts || {};
+  const rows = data.rows || [];
+
+  const card = (r) => {
+    const live = (r.reaches || []).length;
+    return el("div", { class: "panel", style: "margin-bottom:6px;padding:8px 10px" + (live ? "" : ";opacity:.85") },
+      el("div", { class: "row", style: "gap:6px" },
+        el("span", { class: "mono", style: "font-size:11.5px" }, r.rule),
+        r.kind === "correlation"
+          ? el("span", { class: "pill", style: "font-size:10px;opacity:.7" }, "correlation") : null,
+        live
+          ? pill(live + " host(s)", "ok")
+          : r.bound ? pill("no host here", "bad") : pill("not platform-bound", "out")),
+      el("div", { class: "sub", style: "margin:4px 0 0;font-size:10.5px" },
+        r.bound
+          ? "written for " + r.platforms.join(", ") + " · " + r.why
+          : "reads a sensor, not an endpoint: " + r.why),
+      live && r.bound
+        ? el("div", { class: "sub", style: "margin:3px 0 0;font-size:10.5px" },
+            "reaches " + r.reaches.slice(0, 6).join(", ")
+            + (r.reaches.length > 6 ? " and " + (r.reaches.length - 6) + " more" : ""))
+        : null);
+  };
+
+  const elsewhere = rows.filter((r) => r.bound && !(r.reaches || []).length);
+  view.replaceChildren(
+    el("h2", {}, "The reach of a rule"),
+    el("p", { class: "sub" }, "A Sigma rule names the platform it is written for "
+      + "with ", el("span", { class: "mono" }, "logsource: product"), "; every beacon "
+      + "reports its own ", el("span", { class: "mono" }, "os"), " at hello. The two "
+      + "had never been compared, so a Run-key rule read as live detection on a fleet "
+      + "of Linux hosts. A rule that reaches no host is not a bad rule -- it is a rule "
+      + "for another engagement, and the count of rules watching *this* fleet is "
+      + "smaller than the number of files in the pack."),
+    el("div", { class: "cards" },
+      el("div", { class: "card ok" }, el("div", { class: "n" }, String(counts.reachable || 0)),
+        el("div", { class: "k" }, "reach a host")),
+      el("div", { class: "card bad" }, el("div", { class: "n" }, String(counts.elsewhere || 0)),
+        el("div", { class: "k" }, "elsewhere")),
+      el("div", { class: "card" }, el("div", { class: "n" }, String(counts.unbound || 0)),
+        el("div", { class: "k" }, "not bound")),
+      el("div", { class: "card" }, el("div", { class: "n" }, String(counts.hosts || 0)),
+        el("div", { class: "k" }, "hosts"))),
+    el("div", { class: "note" + ((counts.elsewhere || 0) ? " bad" : ""), style: "margin-bottom:8px" },
+      data.sentence || ""),
+    (data.unknown_hosts || []).length
+      ? el("div", { class: "note bad", style: "margin-bottom:8px" },
+          "the beacon named an os this console does not know: " + data.unknown_hosts.join(", ")
+          + " -- counted as reaching nothing rather than guessed")
+      : null,
+    el("div", { class: "grid2" },
+      panel("the rules, by what they reach",
+        el("div", {}, ...rows.map(card))),
+      panel("rules for another engagement (" + elsewhere.length + ")",
+        elsewhere.length
+          ? el("div", {}, ...elsewhere.map((r) =>
+              el("div", { class: "panel", style: "margin-bottom:6px;padding:7px 9px" },
+                el("div", { class: "mono", style: "font-size:11px" }, r.rule),
+                el("div", { class: "sub", style: "margin:3px 0 0;font-size:10.5px" },
+                  "written for " + r.platforms.join(", ") + ", and this fleet has "
+                  + (data.platforms || []).join(", ")))))
+          : el("div", { class: "empty" }, "every rule reaches at least one host"))));
+};
+
+// ---------------------------------------------------------------------------
+// The evidence: the columns a rule promises, against the ones it can fill
+// ---------------------------------------------------------------------------
+//
+// A rule's `fields` list is a promise to whoever reads the alert.  Nothing had
+// checked it.  It can be checked because the rule's own condition names fields
+// the log must carry, and the telemetry map names a field for each trace --
+// so a promised column is either selected, mapped, surveyed (the same source,
+// another column) or backed by neither.  The page lists them: an analyst who
+// reads an empty column trusts the rule less, and the fix is usually a line in
+// the map rather than a deletion from the rule.
+
+const EVIDENCE_TONE = {
+  selected: ["selected", "ok"],
+  mapped: ["in the map", "ok"],
+  surveyed: ["same source", "warn"],
+  "never seen": ["no source", "bad"],
+};
+
+VIEWS.evidence = async (view) => {
+  view.replaceChildren(el("h2", {}, "The evidence"),
+    el("div", { class: "empty" }, el("span", { class: "spin" }), " grading the promises…"));
+  let data;
+  try { data = await api("/api/evidence"); }
+  catch (e) {
+    view.replaceChildren(el("h2", {}, "The evidence"),
+      el("div", { class: "note bad" }, e.message));
+    return;
+  }
+  const counts = data.counts || {};
+  const row = (rep) => el("div", { class: "panel", style: "margin-bottom:8px;padding:8px 10px" },
+    el("div", { class: "row", style: "gap:6px" },
+      el("span", { class: "mono", style: "font-size:11.5px" }, rep.rule),
+      pill(rep.filled + "/" + rep.promised + " backed", rep.unproven ? "warn" : "ok")),
+    el("div", { class: "row", style: "gap:4px;margin-top:5px" },
+      ...(rep.fields || []).map((f) => {
+        const [word, tone] = EVIDENCE_TONE[f.state] || ["?", ""];
+        return el("span", { class: "pill", style: "font-size:10px",
+                            title: f.why }, f.field + " · " + word);
+      })),
+    rep.unproven
+      ? el("div", { class: "note bad", style: "font-size:10.5px;margin:6px 0 0" }, rep.sentence)
+      : null);
+
+  view.replaceChildren(
+    el("h2", {}, "The evidence"),
+    el("p", { class: "sub" }, "A rule's ", el("span", { class: "mono" }, "fields"),
+      " list is a promise to whoever reads the alert: these columns will be there. "
+      + "Nothing had checked it. A promised column is backed three ways -- the rule "
+      + "matches on it (the log must carry it), the telemetry map names it for this "
+      + "rule's trace, or the rule selects another column from the same source. "
+      + "A column backed by none of those may arrive empty, and the analyst is the one "
+      + "who finds out."),
+    el("div", { class: "cards" },
+      el("div", { class: "card ok" }, el("div", { class: "n" }, String(counts.selected || 0)),
+        el("div", { class: "k" }, "selected")),
+      el("div", { class: "card ok" }, el("div", { class: "n" }, String(counts.mapped || 0)),
+        el("div", { class: "k" }, "in the map")),
+      el("div", { class: "card warn" }, el("div", { class: "n" }, String(counts.surveyed || 0)),
+        el("div", { class: "k" }, "same source")),
+      el("div", { class: "card bad" }, el("div", { class: "n" }, String(counts["never seen"] || 0)),
+        el("div", { class: "k" }, "no source"))),
+    el("div", { class: "note" + ((counts["never seen"] || 0) ? " bad" : ""), style: "margin-bottom:10px" },
+      data.sentence || ""),
+    el("div", { class: "grid2" },
+      panel("rule by rule", el("div", {}, ...(data.rows || []).map(row))),
+      panel("the columns promised most",
+        el("div", {}, ...(data.most_promised || []).slice(0, 10).map(([name, n]) =>
+          el("div", { class: "row", style: "justify-content:space-between;font-size:11px;padding:3px 0" },
+            el("span", { class: "mono" }, name),
+            el("span", { class: "sub", style: "margin:0;font-size:10.5px" },
+              n + " rule(s)")))))));
 };
 
 // ---------------------------------------------------------------------------

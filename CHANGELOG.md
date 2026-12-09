@@ -264,6 +264,25 @@ lives in `defense/` and is not built into any artefact.
   (`umbra_persistence_*`) is expanded against the pack rather than counted as
   one, and a deployment that does not answer prices every rule as live and
   says the estate is unknown.
+- **The reach of a rule.** `GET /api/reach` joins a rule's `logsource:
+  product` to each beacon's `os` -- the same vocabulary, never compared, so a
+  fleet of Linux hosts showed Windows rules as live detection. Live: 2 Linux
+  hosts, **3 of 12 rules can reach them**, 9 are *elsewhere* (a rule for
+  another engagement, not a rule watching this one). A rule that reads a
+  sensor (Zeek, a proxy) or a category with no product is *not platform-bound*
+  and is counted apart rather than called "everything"; a correlation inherits
+  the intersection of its members' reach; an `os` the console does not know is
+  reported, not guessed; and an empty fleet prints "nothing to measure" rather
+  than `0 of 12`.
+- **The evidence.** `GET /api/evidence` grades the promise a rule makes with
+  its `fields` list against the two files that answer it: the rule's own
+  condition (a column it matches on must exist) and the telemetry map (the
+  column an analyst looks at). 43 promised fields in the pack: 21 selected, 18
+  surveyed from the same source, and **4 backed by neither** -- all on
+  `umbra_lateral_session`, where the map names ports instead of
+  `ComputerName`/`DestinationHostname`. That last class is a map gap as much as
+  a rule gap, and the page reports which rather than deleting a column from a
+  rule that probably needs it.
 
 ### Changed
 
