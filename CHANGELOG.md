@@ -240,6 +240,30 @@ lives in `defense/` and is not built into any artefact.
   and **the list is sorted the way the sentence decides** (the table was sorted
   by score while the winner's reason was printed under a different row). A tie
   is reported as a tie: *host-1 and host-2 are equally ready for shell*.
+- **The claim wall: what the rules say, against what the map has.**
+  `GET /api/claims` compares each Sigma rule's `attack.tNNNN` tag -- a claim
+  about what the rule catches -- with the technique-to-kind table in
+  `attack.go`. The two had never met, and the three ways they disagree need
+  three fixes: **both** (7) nothing to do; **inherited** (21) the square is
+  green because its *kinds* are covered, not because a rule was aimed at the
+  technique, which is the answer an auditor gets to "which rule catches
+  T1113?"; and **off the map** (10) a rule claims a technique the wall does
+  not describe at all -- `T1036` Masquerading, `T1053` Scheduled Task, `T1071`
+  -- where either the map or the rule is out of step. A sub-technique tag
+  claims its parent because the wall has no sub-technique rows, and a tactic
+  tag claims nothing.
+- **The price of a run.** `GET /api/noise` prices a task kind by how many
+  rules it lights up, on the sensors the deployment table says exist. A
+  verdict answers "does anything see this"; this answers "how much will it
+  cost", and the two are not the same: `persist` is three rules on two
+  platforms, `inject` is one, both merely "covered". The invariant the page
+  keeps is that **a rule that cannot fire does not make a call quiet**: it is
+  invisible to that rule instead, so the dark rules are counted apart and
+  named with the setting each needs. Live, that separates 95 kinds that fire
+  nothing from 35 that look watched and cannot be seen. A wildcard rule
+  (`umbra_persistence_*`) is expanded against the pack rather than counted as
+  one, and a deployment that does not answer prices every rule as live and
+  says the estate is unknown.
 
 ### Changed
 

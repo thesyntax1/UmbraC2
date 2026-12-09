@@ -121,6 +121,37 @@ async function fetch(url, opts) {
                     kinds: ["shell"], state: "seen", rules: ["umbra_staged_copy"],
                     sources: ["Sysmon 1"], seen: ["shell"], silent: [], tasks: 0,
                     agents: [], last: null, used: false }] }] };
+  else if (url === "/api/claims")
+    data = { total: 3, on_the_wall: 2, tagged: 2,
+      counts: { both: 1, "map-only": 1, "tag-only": 1 },
+      inherited: [{ technique: "T1082", name: "System Information Discovery",
+                    state: "silent", kinds: ["sysinfo"] }],
+      off_map: [{ technique: "T1036", rules: ["umbra_staged_copy"] }],
+      sentence: "2 technique(s) on the wall. 1 are claimed by a rule and mapped to a kind",
+      rows: [{ technique: "T1055", name: "Process Injection", tactic: "defense-evasion",
+               kinds: ["inject"], state: "seen", verdict: "both",
+               rules: ["umbra_process_injection"],
+               claims: [{ rule: "umbra_process_injection", title: "Injection", level: "high",
+                          file: "defense/sigma/umbra_process_injection.yml",
+                          tag: "attack.t1055" }] },
+             { technique: "T1082", name: "System Information Discovery", tactic: "discovery",
+               kinds: ["sysinfo"], state: "silent", verdict: "map-only", rules: [], claims: [] },
+             { technique: "T1036", name: "", tactic: "", kinds: [], state: "off-map",
+               verdict: "tag-only", rules: ["umbra_staged_copy"],
+               claims: [{ rule: "umbra_staged_copy", title: "Staged copy", level: "medium",
+                          file: "defense/sigma/umbra_staged_copy.yml", tag: "attack.t1036" }] }] };
+  else if (url.startsWith("/api/noise"))
+    data = { total: 2, available: true,
+      counts: { quiet: 1, silent: 1 },
+      sentence: "2 kind(s). 1 fire nothing at all, 1 cost at least one alarm.",
+      blind_not_silent: [{ kind: "creds", rules: ["umbra_credential_access"], needs: ["Sysmon"] }],
+      rows: [{ kind: "shell", verdict: "covered", source: "Sysmon 1", price: "quiet",
+               why: "one rule, one sensor", live: 1, dark: 0, blind_not_silent: false,
+               rules: [{ rule: "umbra_staged_copy", state: "ready", needs: [], live: true }] },
+             { kind: "creds", verdict: "covered", source: "Sysmon 10", price: "silent",
+               why: "no rule can fire here", live: 0, dark: 1, blind_not_silent: true,
+               rules: [{ rule: "umbra_credential_access", state: "needs-setting",
+                         needs: ["Sysmon"], live: false }] }] };
   else if (url === "/api/timeline")
     data = { counts: { events: 2, timed: 2, untimed: 0, episodes: 1, failed: 0, hosts: 1 },
       sentence: "2 act(s) across 1 host(s), in 1 episode(s)",
@@ -279,7 +310,8 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
   // Pages that draw a `note bad` on purpose with a good fixture.  `exposure`
   // is one: the session panel says "sent and not seen" for a blind kind, which
   // is the finding the panel exists to show, not an error the page hit.
-  const ALLOWED_BAD = new Set(["forensics", "pivot", "overview", "everything", "exposure", "blind", "matrix"]);
+  const ALLOWED_BAD = new Set(["forensics", "pivot", "overview", "everything", "exposure", "blind", "matrix",
+    "claims", "noise"]);
   const proc = (p) => new Promise((res) => setTimeout(res, p));
   // The page list is the page's own: a view added to PAGES and not walked
   // here would be a view nobody has executed.
@@ -348,7 +380,8 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
     const READ_ONLY = new Set(["overview", "team", "detect", "iocs", "coverage",
                                "telemetry", "mapping", "rendered", "scan", "gates",
                                "ledger", "commands", "history", "exposure", "caps", "capskind", "drift", "blind", "playbook",
-                               "deployfit", "timeline", "matrix", "targeting"]);
+                               "deployfit", "timeline", "matrix", "targeting",
+                               "claims", "noise"]);
     for (const page of pages) {
       sandbox.go(page); await proc(90);
       const view = byId["#view"];

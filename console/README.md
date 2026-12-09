@@ -48,6 +48,8 @@ with the token in the fragment, which browsers do not send to the server.
 | The sequence | what happened, in what order, on which host, split into episodes | `GET /api/timeline` |
 | ATT&CK wall | all 38 techniques the pack knows, one square each: do we run it, and would anything see it | `GET /api/matrix`, `server/internal/attack/attack.go` |
 | Which host | the fleet ranked for one kind, every point named, a tie reported as a tie | `GET /api/targeting`, `GET /api/targeting?kind=` |
+| The claim wall | what each Sigma rule's `attack.tNNNN` tag claims, against the technique the ATT&CK wall maps | `GET /api/claims`, the rules' tags |
+| The price of a run | how many rules one kind lights up, on the sensors this deployment runs | `GET /api/noise`, `GET /api/noise?kind=` |
 
 `Commands` is the part worth the word "interface". It is not a curated
 menu: it is a walk of `umbra_cli.cli.build_parser()`, so every command, every
@@ -278,6 +280,54 @@ had:
 And a tie is reported as a tie: `host-1 and host-2 are equally ready for shell;
 the console has no reason to prefer one`. Inventing a tiebreak -- the alphabet,
 the newest -- would hide exactly the fact the operator needs.
+
+## The claim wall: two descriptions of one technique
+
+A Sigma rule carries `attack.t1055`-style tags -- the author's *claim* about
+which technique the rule catches. The ATT&CK wall is built from `attack.go`,
+where each technique lists the task kinds that carry it. Those are not two
+spellings of one fact, and until this page existed nothing had ever compared
+them.
+
+They disagree in three ways, and the three want three different fixes:
+
+| verdict | means | the fix |
+|---|---|---|
+| **both** | a rule names the technique *and* the map has it | nothing |
+| **inherited** | the wall has the technique, no rule names it, and its kinds are priced `seen`/`partly` | the square's green comes from the kinds underneath it -- a rule watches the *act*, not the technique |
+| **off the map** | a rule claims a technique `attack.go` does not describe (`T1036` Masquerading, `T1053` Scheduled Task, `T1071`) | either the map is short of a technique or the rule is aimed outside it |
+
+Today: 7 both, 21 inherited, 10 off the map, out of 38 squares. The inherited
+row is the one an auditor asks about -- *"which rule catches T1113?"* -- and the
+honest answer is that the square is green because `screenshot` is covered, not
+because a rule was written about screen capture.
+
+Tags collapse to the parent (`attack.t1055.001` claims T1055), because the wall
+has no sub-technique rows, and a tag that names a *tactic* (`attack.persistence`)
+is not a claim about any square at all.
+
+## The price of a run: a count, not a verdict
+
+`Exposure` says whether something sees a kind. It does not say **how loud** it
+is, and the verdict cannot: `persist` is three rules on two platforms, `inject`
+is one, and both are "covered". So the page counts the rules a call would light
+up and prices it -- *silent*, *quiet*, *audible*, *loud*, *deafening* -- on the
+sensors this deployment actually runs, joined from `Deployment fit`.
+
+The distinction the page will not blur: **a rule whose sensor is missing does
+not make a call quiet.** The call is *invisible* to that rule, which is exactly
+the failure `Deployment fit` exists to draw, and averaging the two into one
+calm number would turn the worst case in the pack into a reassuring page. So
+the rules that cannot fire are counted apart (`dark`), each is named with the
+setting it needs, and the sentence says "invisible, not quiet". Live: 108 kinds,
+95 fire nothing, 13 cost at least one alarm, and **35 have a rule that cannot
+fire where it is deployed**.
+
+A wildcard rule (`umbra_persistence_*`) is expanded against the rules actually
+in the pack; counting it as one would make the loudest family in the pack read
+as a single alarm. And when the deployment table does not answer, every rule
+counts as live and the sentence says the estate is unknown -- the page does not
+draw a calm number for a question nobody answered.
 
 **A command is not runnable here when it needs something a browser does not
 have.** `clean`, `scrub` and `hygiene` read the operator's own machine;

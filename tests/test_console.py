@@ -1906,3 +1906,159 @@ def test_the_targeting_endpoint_ranks_and_refuses_a_typo(connected, console):
     assert status == 200 and ranked["kind"] == "shell"
     status, typo = _request(address, "/api/targeting?kind=shll", token=token)
     assert status == 404 and "names no kind" in typo["error"]
+
+
+# ---------------------------------------------------------------------------
+# The claim wall: a rule's tag against the wall's map
+# ---------------------------------------------------------------------------
+#
+# Two descriptions of one technique, never compared before.  These tests pin
+# the three verdicts apart, because they are three different reports: a rule
+# to write, a map to extend, or nothing.
+
+
+def test_a_sub_technique_tag_claims_its_parent():
+    from umbra_console import claims
+    # the wall has no sub-technique rows, so `attack.t1055.001` is a claim
+    # about T1055 and must not become a square of its own
+    assert claims._technique_of("attack.t1055.001") == "T1055"
+    assert claims._technique_of("attack.T1055") == "T1055"
+
+
+def test_a_tactic_tag_is_not_a_claim():
+    from umbra_console import claims
+    # `attack.persistence` names a phase, not a technique: counting it would
+    # invent a square the wall has never had
+    assert claims._technique_of("attack.persistence") is None
+    assert claims._technique_of("attack.t1059.001") == "T1059"
+
+
+def test_a_technique_a_rule_names_and_the_map_has_is_both():
+    from umbra_console import claims
+    report = claims.report([{"name": "r1", "tags": ["attack.t1055"],
+                             "file": "x.yml", "title": "t", "level": "high"}])
+    row = next(r for r in report["rows"] if r["technique"] == "T1055")
+    assert row["verdict"] == "both" and row["rules"] == ["r1"]
+
+
+def test_a_technique_only_a_rule_names_is_off_the_map():
+    from umbra_console import claims
+    # T1036 Masquerading is in no row of attack.go: the wall cannot show it,
+    # and rounding it into "covered" would hide a rule aimed outside the map
+    report = claims.report([{"name": "r1", "tags": ["attack.t1036"], "file": "x.yml"}])
+    row = next(r for r in report["rows"] if r["technique"] == "T1036")
+    assert row["verdict"] == "tag-only" and row["state"] == "off-map"
+    assert report["counts"]["tag-only"] >= 1
+
+
+def test_a_square_only_the_map_knows_inherits_its_verdict():
+    from umbra_console import claims
+    report = claims.report([])
+    seen = [r for r in report["rows"] if r["verdict"] == "map-only"
+            and r["state"] in ("seen", "partly")]
+    # the finding the page exists for: these squares are green because of the
+    # kinds underneath them, and no rule is aimed at the technique itself
+    assert seen, "the wall should have at least one square priced by its kinds"
+    assert report["inherited"]
+
+
+def test_the_claim_wall_reads_the_pack_by_default():
+    from umbra_console import claims
+    report = claims.report()
+    assert report["on_the_wall"] == 38
+    assert report["tagged"] >= 10
+    # the sentence has to name the finding, not just the counts: a square
+    # whose rule watches the act rather than the technique
+    assert "inherit" in report["sentence"]
+
+
+def test_the_claims_endpoint_separates_the_three(tmp_path):
+    from umbra_console import claims
+    report = claims.report()
+    assert set(report["counts"]) <= {"both", "map-only", "tag-only"}
+    assert report["counts"]["map-only"] + report["counts"]["both"] == 38
+
+
+# ---------------------------------------------------------------------------
+# The price of a run: a count of alarms, not a verdict
+# ---------------------------------------------------------------------------
+
+
+def test_a_wildcard_rule_is_expanded_against_the_pack():
+    from umbra_console import noise
+    # `umbra_persistence_*` is three rules on two platforms; counting it as
+    # one would make the loudest family in the pack read as a single alarm
+    assert noise._expand("umbra_persistence_*",
+                         ["umbra_persistence_run_key",
+                          "umbra_persistence_scheduled_task",
+                          "umbra_persistence_systemd_cron"]) == [
+        "umbra_persistence_run_key",
+        "umbra_persistence_scheduled_task",
+        "umbra_persistence_systemd_cron"]
+
+
+def test_a_rule_that_cannot_fire_here_is_not_quiet():
+    from umbra_console import noise
+    deployment = {"rows": [{"rule": "umbra_x", "state": "needs-product",
+                            "needs": ["an EDR"]}]}
+    rows = noise.kind_prices(["inject"], deployment, ["umbra_x"])
+    placeholders = {"inject": {"rule": "umbra_x", "verdict": "covered", "source": ""}}
+    original = noise._exposure.for_kind
+    noise._exposure.for_kind = lambda kind: placeholders.get(kind)
+    try:
+        row = noise.kind_prices(["inject"], deployment, ["umbra_x"])[0]
+    finally:
+        noise._exposure.for_kind = original
+    assert row["live"] == 0 and row["dark"] == 1
+    # the sentence the page draws: invisible, not quiet
+    assert row["price"] == "silent" and row["blind_not_silent"] is True
+
+
+def test_the_price_counts_the_rules_that_actually_fire():
+    from umbra_console import noise
+    deployment = {"rows": [
+        {"rule": "a", "state": "ready", "needs": []},
+        {"rule": "b", "state": "ready", "needs": []},
+        {"rule": "c", "state": "needs-setting", "needs": ["Sysmon"]}]}
+    original = noise._exposure.for_kind
+    noise._exposure.for_kind = lambda kind: {"rule": "a", "verdict": "covered", "source": ""}
+    try:
+        one = noise.kind_prices(["shell"], deployment, ["a", "b", "c"])[0]
+    finally:
+        noise._exposure.for_kind = original
+    assert one["live"] == 1 and one["price"] == "quiet"
+
+    noise._exposure.for_kind = lambda kind: {"rule": "a", "verdict": "covered", "source": ""}
+    try:
+        noisy = noise.kind_prices(["shell"], deployment, ["a"])[0]
+    finally:
+        noise._exposure.for_kind = original
+    assert noisy["price"] == "quiet"
+
+
+def test_without_a_deployment_nothing_is_called_quiet():
+    from umbra_console import noise
+    report = noise.fleet(["shell"], None, [])
+    # no deployment answer means every rule counts as live, and the sentence
+    # says the estate is unknown rather than drawing a calm page
+    assert report["available"] is False
+    assert "deployment did not answer" in report["sentence"]
+
+
+def test_the_noise_endpoint_prices_one_kind_and_refuses_a_typo(connected, console):
+    address, token = console
+    status, whole = _request(address, "/api/noise", token=token)
+    assert status == 200 and whole["total"] > 0
+    status, one = _request(address, "/api/noise?kind=persist", token=token)
+    assert status == 200 and one["kind"] == "persist"
+    assert one["rows"][0]["kind"] == "persist"
+    status, typo = _request(address, "/api/noise?kind=persistt", token=token)
+    assert status == 404 and "names no kind" in typo["error"]
+
+
+def test_the_claims_endpoint_answers_over_http(connected, console):
+    address, token = console
+    status, report = _request(address, "/api/claims", token=token)
+    assert status == 200
+    assert report["on_the_wall"] == 38
+    assert report["rows"] and "verdict" in report["rows"][0]

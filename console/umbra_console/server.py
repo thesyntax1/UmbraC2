@@ -59,6 +59,8 @@ from umbra_console import deployment as deployment_mod    # noqa: E402
 from umbra_console import timeline as timeline_mod        # noqa: E402
 from umbra_console import matrix as matrix_mod            # noqa: E402
 from umbra_console import targeting as targeting_mod      # noqa: E402
+from umbra_console import claims as claims_mod            # noqa: E402
+from umbra_console import noise as noise_mod              # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -508,6 +510,32 @@ def api_get(path: str, query: dict) -> tuple:
             except Exception:                       # noqa: BLE001 - one source
                 usage = None
         return 200, matrix_mod.wall(usage)
+
+    if path == "/api/claims":
+        # What the rules claim against what the wall maps.  A Sigma rule's
+        # `attack.t1055` tag and the wall's "T1055 is inject" are two separate
+        # statements, and nothing had ever compared them: the page separates a
+        # technique a rule names, a technique only the map knows (whose "seen"
+        # is inherited from its kinds), and a technique only a rule knows.
+        return 200, claims_mod.report()
+
+    if path == "/api/noise":
+        # What one call costs in noise: how many rules would fire, on sensors
+        # this deployment actually has.  `?kind=` prices one kind, without it
+        # the whole protocol.  A rule whose sensor is missing is counted apart
+        # and named -- a call is never quiet because nothing could see it.
+        deployment_report = deployment_mod.report()
+        known = [r["rule"] for r in deployment_report["rows"]]
+        kinds = [r["kind"] for r in exposure_mod.kinds()]
+        wanted = (query.get("kind") or [""])[0].strip()
+        if wanted:
+            if exposure_mod.for_kind(wanted) is None:
+                return 404, {"error": f"the protocol names no kind {wanted!r}"}
+            rows = noise_mod.kind_prices([wanted], deployment_report, known)
+            return 200, {"rows": rows, "total": 1, "available": True,
+                         "kind": wanted,
+                         "sentence": rows[0]["why"]}
+        return 200, noise_mod.fleet(kinds, deployment_report, known)
 
     if path == "/api/timeline":
         # The engagement as a sequence rather than a state.  Assembled from the

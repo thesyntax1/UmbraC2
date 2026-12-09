@@ -285,6 +285,7 @@ const AREAS = [
   ["playbook", "What next", "ops"],
   ["timeline", "The sequence", "ops"],
   ["targeting", "Which host", "ops"],
+  ["noise", "The price of a run", "ops"],
   ["exposure", "Exposure", "def"],
   ["detect", "Rules", "def"],
   ["iocs", "Indicators", "def"],
@@ -292,6 +293,7 @@ const AREAS = [
   ["deployfit", "Deployment fit", "def"],
   ["blind", "Blind spots", "def"],
   ["matrix", "ATT&CK wall", "def"],
+  ["claims", "The claim wall", "def"],
   ["coverage", "Coverage", "def"],
   ["telemetry", "Telemetry", "def"],
   ["mapping", "Mapping", "def"],
@@ -1689,6 +1691,101 @@ VIEWS.matrix = async (view) => {
 };
 
 // ---------------------------------------------------------------------------
+// The claim wall: what the rules say they catch, against what the wall maps
+// ---------------------------------------------------------------------------
+//
+// Two descriptions of one technique existed and never met.  A Sigma rule tags
+// `attack.t1055` -- a claim about what it detects.  The wall builds T1055 from
+// the kinds in `attack.go` (`inject`) and prices it by their coverage.  When
+// the two agree, fine.  When only the rule names the technique, the wall
+// cannot show it (T1036 "Masquerading", T1053 "Scheduled Task").  When only
+// the wall has it, the square's green is *inherited* from its kinds and no
+// rule is aimed at the technique at all -- which is the row an auditor would
+// ask about.
+//
+// The page draws the three apart because they are three different reports:
+// a rule to write, a map to extend, or nothing to do.
+
+const CLAIM_TONE = {
+  both: ["named by a rule", "ok"],
+  "map-only": ["inherited", "warn"],
+  "tag-only": ["off the map", "bad"],
+};
+
+VIEWS.claims = async (view) => {
+  const draw = async (only) => {
+    view.replaceChildren(el("h2", {}, "The claim wall"),
+      el("div", { class: "empty" }, el("span", { class: "spin" }), " reading the rules…"));
+    let data;
+    try { data = await api("/api/claims"); }
+    catch (e) {
+      view.replaceChildren(el("h2", {}, "The claim wall"),
+        el("div", { class: "note bad" }, e.message));
+      return;
+    }
+    const counts = data.counts || {};
+    const rows = (data.rows || []).filter((r) => !only || r.verdict === only);
+
+    const row = (r) => {
+      const [word, tone] = CLAIM_TONE[r.verdict] || ["?", ""];
+      const box = el("div", { class: "panel", style: "margin-bottom:6px;padding:8px 10px" },
+        el("div", { class: "row", style: "gap:6px" },
+          el("span", { class: "mono", style: "font-size:11px;color:var(--dim)" }, r.technique),
+          r.name ? el("span", { style: "font-size:11.5px" }, r.name) : null,
+          pill(word, tone)),
+        el("div", { class: "row", style: "gap:4px;margin-top:5px" },
+          ...(r.rules || []).map((n) =>
+            el("span", { class: "pill", style: "font-size:10px" }, n)),
+          ...(r.kinds || []).slice(0, 4).map((k) =>
+            el("span", { class: "pill", style: "font-size:10px;opacity:.65" }, k))),
+        r.verdict === "map-only"
+          ? el("div", { class: "sub", style: "margin:5px 0 0;font-size:10.5px" },
+              "the square is priced as " + r.state + " because of its kinds; no rule names "
+              + r.technique + " itself")
+          : null,
+        r.verdict === "tag-only"
+          ? el("div", { class: "sub", style: "margin:5px 0 0;font-size:10.5px" },
+              "a rule claims this technique and attack.go does not describe it, so the wall "
+              + "has no square to put it on")
+          : null);
+      return box;
+    };
+
+    const chips = el("div", { class: "row", style: "margin-bottom:12px" },
+      el("button", { class: "btn" + (!only ? " primary" : ""), onclick: () => draw("") },
+        "everything " + (data.total || 0)),
+      ...Object.keys(CLAIM_TONE).map((k) =>
+        el("button", { class: "btn" + (only === k ? " primary" : ""), onclick: () => draw(k) },
+          CLAIM_TONE[k][0] + " " + (counts[k] || 0))));
+
+    view.replaceChildren(
+      el("h2", {}, "The claim wall"),
+      el("p", { class: "sub" }, "A Sigma rule's ",
+        el("span", { class: "mono" }, "attack.tNNNN"), " tag is a claim about what it catches; "
+        + "the ATT&CK wall is a map from technique to task kind, built from the server's own "
+        + "table. The two had never been compared, and where they disagree the disagreement is "
+        + "the finding: a technique only a rule names cannot be shown on the wall, and a square "
+        + "only the map knows is green because of its *kinds*, not because a rule was aimed at it."),
+      el("div", { class: "cards" },
+        el("div", { class: "card ok" }, el("div", { class: "n" }, String(counts.both || 0)),
+          el("div", { class: "k" }, "named by a rule")),
+        el("div", { class: "card warn" },
+          el("div", { class: "n" }, String(counts["map-only"] || 0)),
+          el("div", { class: "k" }, "inherited")),
+        el("div", { class: "card bad" },
+          el("div", { class: "n" }, String(counts["tag-only"] || 0)),
+          el("div", { class: "k" }, "off the map")),
+        el("div", { class: "card" }, el("div", { class: "n" }, String(data.on_the_wall || 0)),
+          el("div", { class: "k" }, "on the wall"))),
+      el("div", { class: "note" + ((counts["tag-only"] || 0) ? " bad" : ""), style: "margin-bottom:8px" },
+        data.sentence || ""),
+      chips,
+      el("div", {}, ...rows.map(row)));
+  };
+  draw("");
+};
+
+// ---------------------------------------------------------------------------
 // Which host: the call, and the host that should take it
 // ---------------------------------------------------------------------------
 //
@@ -1772,6 +1869,81 @@ function targetingReport(r) {
         (h.reasons || []).map((x) =>
           (x.delta > 0 ? "+" + x.delta : String(x.delta)) + " " + x.why).join("  ·  ")))));
 }
+
+// ---------------------------------------------------------------------------
+// The price of a run: how many rules a call lights up, and on what
+// ---------------------------------------------------------------------------
+//
+// `Exposure` says whether anything sees a kind.  It does not say how much:
+// `persist` is three rules across two platforms, `inject` is one, and both
+// are "covered".  The price of a call is a count of alarms, on the sensors this
+// deployment actually runs -- joined from the deployment table, so a rule whose
+// sensor is missing is counted apart and *named*.  That separation is the
+// point: a call with a rule that cannot fire here is invisible, not quiet, and
+// averaging the two would turn the worst case in the pack into a calm page.
+
+const NOISE_TONE = {
+  silent: ["silent", "out"],
+  quiet: ["quiet", "ok"],
+  audible: ["audible", "warn"],
+  loud: ["loud", "bad"],
+  deafening: ["deafening", "bad"],
+};
+
+VIEWS.noise = async (view) => {
+  const draw = async (kind) => {
+    const input = el("input", { placeholder: "a task kind, e.g. persist", class: "mono",
+                                style: "width:220px;font-size:12px" });
+    if (kind) input.value = kind;
+    const out = el("div", {});
+    const ask = async () => {
+      const k = input.value.trim();
+      out.replaceChildren(el("div", { class: "empty" }, el("span", { class: "spin" }), " pricing…"));
+      let data;
+      try { data = await api("/api/noise" + (k ? "?kind=" + encodeURIComponent(k) : "")); }
+      catch (e) { out.replaceChildren(el("div", { class: "note bad" }, e.message)); return; }
+      const rows = data.rows || [];
+      out.replaceChildren(
+        el("div", { class: "note" + (rows.some((r) => r.blind_not_silent) ? " bad" : ""),
+                    style: "margin-bottom:10px" }, data.sentence || ""),
+        ...rows.map((r) => {
+          const [word, tone] = NOISE_TONE[r.price] || ["?", ""];
+          return el("div", { class: "panel", style: "margin-bottom:8px;padding:8px 10px" },
+            el("div", { class: "row", style: "gap:6px" },
+              el("span", { class: "mono", style: "font-size:12px" }, r.kind),
+              pill(word, tone),
+              el("span", { class: "sub", style: "margin:0;font-size:10.5px" },
+                r.live + " would fire" + (r.dark ? " · " + r.dark + " cannot here" : "")),
+              el("span", { class: "sub", style: "margin:0;font-size:10.5px" }, r.verdict)),
+            (r.rules || []).length
+              ? el("div", { class: "row", style: "gap:4px;margin-top:5px" },
+                  ...r.rules.map((x) => el("span", {
+                    class: "pill", style: "font-size:10px" + (x.live ? "" : ";opacity:.55"),
+                    title: x.live ? "fires here" : "cannot fire here: " + (x.needs || []).join(", "),
+                  }, x.rule + (x.live ? "" : " (dark)"))))
+              : el("div", { class: "sub", style: "margin:5px 0 0;font-size:10.5px" },
+                  "no rule in the pack names this kind"),
+            r.blind_not_silent
+              ? el("div", { class: "note bad", style: "font-size:10.5px;margin:6px 0 0" },
+                  "invisible, not quiet: " + (r.rules[0].needs || []).join(", ")
+                  + " is not on this deployment, so nothing fires whatever the call does")
+              : null);
+        }));
+    };
+    const goBtn = el("button", { class: "btn primary", onclick: ask }, "price it");
+    view.replaceChildren(
+      el("h2", {}, "The price of a run"),
+      el("p", { class: "sub" }, "What one call costs in noise: the rules it would light up, "
+        + "on the sensors this deployment actually runs. A verdict says *whether* something "
+        + "sees a kind; this says *how much*, which is the number an operator weighs before "
+        + "sending it. A rule whose sensor is missing is counted apart and named, because a "
+        + "call is never quiet when the reason is that nothing could see it."),
+      el("div", { class: "row", style: "margin-bottom:14px" }, input, goBtn),
+      out);
+    ask();
+  };
+  draw("");
+};
 
 // ---------------------------------------------------------------------------
 // Fleet actions: one call, many hosts, one report
