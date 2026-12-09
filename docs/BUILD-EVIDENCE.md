@@ -108,7 +108,7 @@ of this page is CI-only.  Three jobs, one commit (`93b679c`):
 | `rust beacon` | `cargo check --locked --all-targets` + `cargo test --locked --all-targets` + `cargo build --locked --release` + `--selftest` | **green** |
 | `rust beacon (--features chacha)` | the same four, with `--features chacha` | **green** |
 | `rust beacon (the macOS target compiles)` | `cargo check --locked --all-targets --target x86_64-apple-darwin` and `aarch64-apple-darwin` | **green** |
-| `rust beacon (runs on a real macOS host)` | `cargo test` + `cargo build` + `--selftest` on `macos-latest` | **green when the run job passes; see §4a** |
+| `rust beacon (runs on a real macOS host)` | `cargo test` + `cargo build` + `--selftest` on `macos-latest` | **green** (run 48309352031, `3555f26`) |
 
 The test log of the run — read from the temporary `ci/log-rust` branch, because
 the job log itself sits on a blob host this machine cannot reach — says:
@@ -151,9 +151,10 @@ code, not a wrong assertion:
 
 **What this does not prove.**  It compiles and its own tests pass; it has not
 been run against a real server from Rust (the Go and Python beacons have been),
-the macOS target is type-checked on Linux, and the new run job on a real Mac
-has not been green yet at the time of this line -- it is asserted by a
-workflow, not by a run in this checkout -- the
+the macOS target is type-checked on Linux by one job and run on a real Mac by
+another (both green), though what the second proves stops at the boundary in
+§4a -- a runner has no display, so capture and the event tap are called and
+not observed -- the
 `chacha` job proves the suite runs with that feature, not that an operator uses
 it, and **no job in the matrix compiles the Windows-gated code** — 118
 `cfg(windows)` blocks across 18 files, including its own `keylog_to_file`.
@@ -184,6 +185,16 @@ display, no accessibility permission.  The probe prints what happened, the
 workflow asserts the *format* and the one capability a headless Mac does have
 (the pasteboard: `pbcopy` then `--selftest` must say `clipboard … ran`), and a
 capability that claims to have run while carrying an error fails the step.
+
+**What the first run said.**  The job went red on its first two attempts, and
+both failures were real: the probe's own tests called `probe()`, which on a
+headless runner starts a real keyboard-reader thread and on a Mac opens a
+CoreGraphics event tap -- a unit test that reaches into the machine it runs on.
+The tests now assert the *reporting*, which is pure, and the capability list,
+which is a constant.  Being able to read that failure at all took two fixes to
+`scripts/ci_tail.sh`: its annotation said "test failed, to rerun pass `--lib`"
+and nothing else, because `cargo test` fails with an `error:` line that names
+no test and the wrapper matched that branch first.
 
 **What this still does not prove.**  A `macos-latest` runner is a real Mac,
 but it is not the target an operator meets: no display, no TCC permission to
