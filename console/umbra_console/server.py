@@ -57,6 +57,8 @@ from umbra_console import blindspot as blindspot_mod      # noqa: E402
 from umbra_console import playbook as playbook_mod        # noqa: E402
 from umbra_console import deployment as deployment_mod    # noqa: E402
 from umbra_console import timeline as timeline_mod        # noqa: E402
+from umbra_console import matrix as matrix_mod            # noqa: E402
+from umbra_console import targeting as targeting_mod      # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -477,6 +479,35 @@ def api_get(path: str, query: dict) -> tuple:
         # without having looked
         panels["hunt"] = panels_mod._one(TEAM.rpc, "hunt.list")
         return 200, playbook_mod.plan(panels)
+
+    if path == "/api/targeting":
+        # Which host should take this call, and why in one sentence.  Every host
+        # starts even, every reason is named with its weight, and a tie is
+        # reported as a tie -- inventing a tiebreak would hide the fact that the
+        # console has no reason to prefer one.
+        agents = _agents()
+        kinds = [r["kind"] for r in exposure_mod.kinds()]
+        wanted = (query.get("kind") or [""])[0].strip()
+        if wanted:
+            if exposure_mod.for_kind(wanted) is None:
+                return 404, {"error": f"the protocol names no kind {wanted!r}"}
+            return 200, targeting_mod.rank(agents, wanted)
+        return 200, targeting_mod.kinds_for(agents, kinds)
+
+    if path == "/api/matrix":
+        # The ATT&CK wall with the pack's answer on each square: what this
+        # engagement has actually run (the server's own report), and whether a
+        # rule would see it (the kinds the technique covers, scored by the
+        # coverage table).  One square, both halves of the product.
+        usage = None
+        if TEAM.client is not None:
+            try:
+                answer = TEAM.rpc("attack.coverage", {})
+                if answer.get("ok"):
+                    usage = answer.get("data") or {}
+            except Exception:                       # noqa: BLE001 - one source
+                usage = None
+        return 200, matrix_mod.wall(usage)
 
     if path == "/api/timeline":
         # The engagement as a sequence rather than a state.  Assembled from the

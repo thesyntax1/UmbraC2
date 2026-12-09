@@ -218,6 +218,28 @@ lives in `defense/` and is not built into any artefact.
   not answer contributes nothing and is named; an untimed row is shown last
   and counted, because placing it at the epoch would be a lie about the one
   thing a timeline exists to show.
+- **The wall: the two halves in one frame.** `GET /api/matrix` reads the 38
+  techniques out of `server/internal/attack/attack.go` -- the file the pack
+  itself maps to -- and joins each technique's task kinds to their coverage
+  verdict, so every square says both *can we run this* and *would anything see
+  it*. Four states, four fixes: seen 20, partly 8, silent 10, unmapped 0. The
+  columns follow MITRE's kill-chain order, which is written down in
+  `matrix.TACTICS` because it is not the intuitive one (`discovery` follows
+  `credential-access`, not `persistence`) and a test now pins it. The second
+  axis is the engagement's: `attack.coverage` marks what this run has used, and
+  a report that does not come back leaves `used` **null**, not zero -- "nothing
+  ran" and "nobody answered" are different answers and this is the one place
+  where the difference is the whole page.
+- **Which host: the question asked one second before typing.** `GET
+  /api/targeting` ranks the fleet for one kind and names the reason on every
+  point -- online, idle, checking in every 5 s, build has the kind -- instead of
+  handing back a bare number. Two faults the first run found are now the
+  design: a host **without the kind is never chosen whatever it scores** (the
+  first version picked an online host that could not shell over an offline host
+  that could, because it ranked readiness when the question was capability),
+  and **the list is sorted the way the sentence decides** (the table was sorted
+  by score while the winner's reason was printed under a different row). A tie
+  is reported as a tie: *host-1 and host-2 are equally ready for shell*.
 
 ### Changed
 

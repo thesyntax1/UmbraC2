@@ -1750,3 +1750,159 @@ def test_a_panel_that_did_not_load_contributes_nothing_to_the_sequence():
     from umbra_console import timeline
     assert timeline.from_panels({"tasks": {"ok": False, "error": "refused", "rows": []}}) == []
     assert timeline.from_panels({}) == []
+
+
+# ---------------------------------------------------------------------------
+# The ATT&CK wall: one square, two halves of the product
+# ---------------------------------------------------------------------------
+
+def test_the_wall_is_read_from_the_server_table():
+    """38 techniques, read out of `attack.go` rather than copied."""
+    from umbra_console import matrix
+    techniques = matrix.table()
+    assert len(techniques) >= 38, f"only {len(techniques)} techniques found"
+    ids = {t["id"] for t in techniques}
+    assert "T1059" in ids and "T1055" in ids
+    for technique in techniques:
+        assert technique["kinds"], f"{technique['id']} covers no kind"
+        assert technique["tactic"], f"{technique['id']} has no tactic"
+
+
+def test_a_techniques_verdict_is_its_kinds_verdicts():
+    """`T1055` is `inject`, which the pack sees; `T1056` is `keylog`, which
+    nothing sees.  The verdict belongs to the kinds, not to the number."""
+    from umbra_console import matrix
+    wall = matrix.wall(None)
+    squares = {s["id"]: s for col in wall["columns"] for s in col["squares"]}
+    assert squares["T1055"]["state"] in ("seen", "partly")
+    assert squares["T1056"]["state"] == "silent"
+    assert "keylog" in squares["T1056"]["silent"]
+
+
+def test_a_technique_of_mixed_kinds_is_partly_not_seen():
+    """`T1027` covers evade.profile (partial) and hygiene.memory (blind)."""
+    from umbra_console import matrix
+    wall = matrix.wall(None)
+    squares = {s["id"]: s for col in wall["columns"] for s in col["squares"]}
+    square = squares["T1027"]
+    assert square["state"] in ("partly", "silent")
+    if square["state"] == "partly":
+        assert square["seen"] and square["silent"]
+
+
+def test_usage_unknown_is_not_usage_zero():
+    """A zero is a fact and a missing number is not."""
+    from umbra_console import matrix
+    unknown = matrix.wall(None)
+    assert unknown["usage_known"] is False
+    assert unknown["used"] is None
+    assert all(s["used"] is None for col in unknown["columns"] for s in col["squares"])
+    assert "no square claims" in unknown["sentence"]
+
+    known = matrix.wall({"techniques": [{"id": "T1082", "tasks": 3}],
+                         "covered": 1, "total": 38, "unmapped": []})
+    assert known["usage_known"] is True and known["used"] == 1
+    square = next(s for col in known["columns"] for s in col["squares"] if s["id"] == "T1082")
+    assert square["tasks"] == 3 and square["used"] is True
+
+
+def test_an_unmapped_kind_is_reported_rather_than_dropped():
+    from umbra_console import matrix
+    wall = matrix.wall({"techniques": [], "covered": 0, "total": 38,
+                        "unmapped": ["a.new.kind"]})
+    assert wall["unmapped"] == ["a.new.kind"]
+    assert "fallen behind" in wall["sentence"]
+
+
+def test_the_wall_is_in_kill_chain_order():
+    from umbra_console import matrix
+    wall = matrix.wall(None)
+    order = [c["tactic"] for c in wall["columns"]]
+    # MITRE's order: discovery comes *after* credential-access and before
+    # lateral movement, which is not the intuitive one and is the reason the
+    # order is written down in one place (`matrix.TACTICS`) instead of inferred
+    assert order.index("execution") < order.index("persistence")
+    assert order.index("credential-access") < order.index("discovery")
+    assert order.index("discovery") < order.index("collection")
+    assert order.index("collection") < order.index("command-and-control")
+
+
+def test_the_matrix_endpoint_reads_the_wall(connected, console):
+    address, token = console
+    status, wall = _request(address, "/api/matrix", token=token)
+    assert status == 200, wall
+    assert wall["total"] >= 38 and wall["columns"]
+    assert sum(wall["counts"].values()) == wall["total"]
+
+
+# ---------------------------------------------------------------------------
+# Which host: readiness, ranked, with every reason named
+# ---------------------------------------------------------------------------
+
+def test_the_best_host_is_the_readiest_one_and_says_why():
+    from umbra_console import targeting
+    agents = [
+        {"id": "h1", "state": "online", "caps": ["shell"], "sleep": 5, "busy": 0},
+        {"id": "h2", "state": "online", "caps": ["shell"], "sleep": 300, "busy": 3},
+    ]
+    report = targeting.rank(agents, "shell")
+    assert report["best"] == ["h1"] and not report["tied"]
+    assert "h1 is the best host" in report["sentence"]
+    assert any("online" in r["why"] for r in report["rows"][0]["reasons"])
+
+
+def test_a_host_without_the_kind_is_ranked_but_never_chosen():
+    from umbra_console import targeting
+    report = targeting.rank([
+        {"id": "h1", "state": "online", "caps": ["inject"], "sleep": 5, "busy": 0},
+        {"id": "h2", "state": "offline", "caps": ["shell"], "sleep": 5, "busy": 0},
+    ], "shell")
+    assert report["best"] == ["h2"], "the only host with the kind should win"
+    assert any("does not implement" in r["why"] for r in report["rows"][1]["reasons"])
+
+
+def test_a_tie_is_reported_as_a_tie():
+    """Inventing a tiebreak would hide that the console has no reason."""
+    from umbra_console import targeting
+    twins = [{"id": i, "state": "online", "caps": ["shell"], "sleep": 5, "busy": 0}
+             for i in ("h1", "h2")]
+    report = targeting.rank(twins, "shell")
+    assert report["tied"] is True and sorted(report["best"]) == ["h1", "h2"]
+    assert "equally ready" in report["sentence"]
+
+
+def test_a_kind_no_host_has_says_build_not_choice():
+    from umbra_console import targeting
+    report = targeting.rank([{"id": "h1", "state": "online", "caps": ["shell"]}], "wasm")
+    assert report["best"] == []
+    assert "build, not the choice" in report["sentence"]
+
+
+def test_a_panicked_beacon_is_penalised():
+    from umbra_console import targeting
+    calm = targeting.rank([{"id": "h1", "state": "online", "caps": ["shell"],
+                            "sleep": 5, "busy": 0}], "shell")
+    panic = targeting.rank([{"id": "h1", "state": "online", "caps": ["shell"], "sleep": 5,
+                             "busy": 0, "panicked": True}], "shell")
+    assert panic["rows"][0]["score"] < calm["rows"][0]["score"]
+    assert any("panic" in r["why"] for r in panic["rows"][0]["reasons"])
+
+
+def test_the_picker_lists_the_kinds_where_the_choice_matters():
+    from umbra_console import targeting
+    report = targeting.kinds_for(
+        [{"id": "h1", "caps": ["shell", "inject"]}, {"id": "h2", "caps": ["shell"]}],
+        ["shell", "inject", "wasm"])
+    assert report["some"] == ["inject"]
+    assert report["every"] == ["shell"]
+    assert "wasm" in report["none"]
+
+
+def test_the_targeting_endpoint_ranks_and_refuses_a_typo(connected, console):
+    address, token = console
+    status, split = _request(address, "/api/targeting", token=token)
+    assert status == 200 and "some" in split
+    status, ranked = _request(address, "/api/targeting?kind=shell", token=token)
+    assert status == 200 and ranked["kind"] == "shell"
+    status, typo = _request(address, "/api/targeting?kind=shll", token=token)
+    assert status == 404 and "names no kind" in typo["error"]

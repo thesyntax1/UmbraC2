@@ -284,12 +284,14 @@ const AREAS = [
   ["capskind", "Can I run this?", "ops"],
   ["playbook", "What next", "ops"],
   ["timeline", "The sequence", "ops"],
+  ["targeting", "Which host", "ops"],
   ["exposure", "Exposure", "def"],
   ["detect", "Rules", "def"],
   ["iocs", "Indicators", "def"],
   ["drift", "Pack drift", "def"],
   ["deployfit", "Deployment fit", "def"],
   ["blind", "Blind spots", "def"],
+  ["matrix", "ATT&CK wall", "def"],
   ["coverage", "Coverage", "def"],
   ["telemetry", "Telemetry", "def"],
   ["mapping", "Mapping", "def"],
@@ -1564,6 +1566,212 @@ VIEWS.timeline = async (view) => {
   };
   draw();
 };
+
+// ---------------------------------------------------------------------------
+// The ATT&CK wall, with the pack's answer on every square
+// ---------------------------------------------------------------------------
+//
+// The server has a coverage report -- how many finished tasks touch each
+// technique -- and it is a table of numbers.  The pack has a verdict for every
+// task kind.  Every technique covers a set of kinds, so each square can say two
+// things at once, and they are the two halves of the product:
+//
+//   the offensive one  -- has this engagement run it, how often, on which hosts
+//   the defensive one  -- would anybody have seen it
+//
+// A technique is `seen` when every kind it covers is seen, `partly` when some
+// are and `silent` when none is.  A technique nobody has used is still drawn:
+// the wall is a map of what is possible, not a receipt for what happened.
+
+const MATRIX_TONE = {
+  seen: ["seen", "ok"],
+  partly: ["partly", "warn"],
+  silent: ["silent", "bad"],
+  unmapped: ["unmapped", "out"],
+};
+
+VIEWS.matrix = async (view) => {
+  const draw = async (only) => {
+    view.replaceChildren(el("h2", {}, "The ATT&CK wall"),
+      el("div", { class: "empty" }, el("span", { class: "spin" }), " reading the wall…"));
+    let data;
+    try { data = await api("/api/matrix"); }
+    catch (e) {
+      view.replaceChildren(el("h2", {}, "The ATT&CK wall"), el("div", { class: "note bad" }, e.message));
+      return;
+    }
+    const counts = data.counts || {};
+    const columns = data.columns || [];
+
+    // one square: the id, the name, how often it ran, and what sees it.
+    // Clicking opens the detail underneath the square -- the kinds, which of
+    // them nothing sees, and every rule that fires -- because "partly" is a
+    // verdict that needs its two halves shown to be useful.
+    const square = (s) => {
+      const [word, tone] = MATRIX_TONE[s.state] || ["?", ""];
+      if (only && s.state !== only) return null;
+      const box = el("div", { style: "margin-bottom:6px" });
+      const head = el("div", {
+        class: "panel",
+        style: "padding:8px 10px;cursor:pointer;margin-bottom:0;"
+             + (s.used ? "border-color:var(--ok,#3fb950);" : ""),
+        title: s.kinds.join(", "),
+      },
+        el("div", { class: "row", style: "gap:6px" },
+          el("span", { class: "mono", style: "font-size:10.5px;color:var(--dim)" }, s.id),
+          el("span", { class: "sub", style: "margin:0;font-size:10.5px" },
+            s.tasks === null ? "" : (s.tasks ? s.tasks + "×" : ""))),
+        el("div", { style: "font-size:11px;line-height:1.25" }, s.name),
+        el("div", { class: "row", style: "margin-top:4px" }, pill(word, tone)));
+      const detail = el("div", { class: "panel",
+        style: "display:none;margin:4px 0 8px;padding:8px 10px" });
+      head.addEventListener("click", () => {
+        if (detail.style.display !== "none") { detail.style.display = "none"; return; }
+        detail.replaceChildren(
+          el("div", { class: "sub", style: "margin:0 0 6px;font-size:11px" },
+            "kinds: " + s.kinds.join(", ")),
+          (s.silent || []).length ? el("div", { class: "note bad",
+            style: "font-size:11px;margin-bottom:5px" },
+            "nothing sees: " + s.silent.join(", ")) : null,
+          (s.seen || []).length ? el("div", { class: "note",
+            style: "font-size:11px;margin-bottom:5px" },
+            "a rule fires on: " + s.seen.join(", ")) : null,
+          (s.rules || []).length ? el("div", { class: "row", style: "gap:4px" },
+            ...s.rules.map((r) => el("span", { class: "pill", style: "font-size:10px" }, r))) : null,
+          (s.agents || []).length ? el("div", { class: "sub",
+            style: "margin:6px 0 0;font-size:10.5px" },
+            "run on: " + s.agents.join(", ")) : null);
+        detail.style.display = "block";
+      });
+      box.append(head, detail);
+      return box;
+    };
+
+    const grid = el("div", { style: "display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px" },
+      ...columns.map((col) => el("div", {},
+        el("div", { class: "row", style: "margin-bottom:6px" },
+          el("strong", { style: "font-size:11.5px;text-transform:uppercase;letter-spacing:.04em" },
+            col.tactic),
+          col.used ? el("span", { class: "pill", style: "font-size:10px" }, col.used + " used") : null),
+        ...col.squares.map((s) => square(s)).filter(Boolean))));
+
+    const chips = el("div", { class: "row", style: "margin-bottom:12px" },
+      el("button", { class: "btn" + (!only ? " primary" : ""), onclick: () => draw("") },
+        "the whole wall " + (data.total || 0)),
+      ...Object.keys(MATRIX_TONE).map((s) =>
+        el("button", { class: "btn" + (only === s ? " primary" : ""), onclick: () => draw(s) },
+          MATRIX_TONE[s][0] + " " + (counts[s] || 0))));
+
+    view.replaceChildren(
+      el("h2", {}, "The ATT&CK wall"),
+      el("p", { class: "sub" }, "Every technique the server can map, in kill-chain order, with "
+        + "what this engagement has run and whether the pack would have noticed. A technique is "
+        + "\"seen\" when a rule fires on every kind it covers, \"partly\" when some are seen and "
+        + "some are not, and \"silent\" when none is -- and an unused technique is still on the "
+        + "wall, because this is a map of what is possible, not a receipt."),
+      el("div", { class: "cards" },
+        el("div", { class: "card ok" }, el("div", { class: "n" }, String(counts.seen || 0)),
+          el("div", { class: "k" }, "seen")),
+        el("div", { class: "card warn" }, el("div", { class: "n" }, String(counts.partly || 0)),
+          el("div", { class: "k" }, "partly")),
+        el("div", { class: "card bad" }, el("div", { class: "n" }, String(counts.silent || 0)),
+          el("div", { class: "k" }, "silent")),
+        el("div", { class: "card" }, el("div", { class: "n" },
+          data.used === null ? "?" : String(data.used || 0)),
+          el("div", { class: "k" }, "used here"))),
+      el("div", { class: "note" + ((counts.silent || 0) ? " bad" : ""), style: "margin-bottom:8px" },
+        data.sentence || ""),
+      (data.unmapped || []).length ? el("div", { class: "note bad", style: "margin-bottom:8px" },
+        "on no square: " + data.unmapped.join(", ")) : null,
+      chips, grid);
+  };
+  draw("");
+};
+
+// ---------------------------------------------------------------------------
+// Which host: the call, and the host that should take it
+// ---------------------------------------------------------------------------
+//
+// An operator with two hosts and a call to make picks one, and the reasons are
+// real: one is asleep for the next four seconds, one is already busy, one is a
+// different platform and will refuse the kind.  None of that was on a page.
+// The agent table shows the fields; it does not rank them, and ranking is the
+// job.
+//
+// Every deduction and every bonus is named with its weight, because a score
+// nobody can argue with is a score nobody should act on.  A tie is reported as
+// a tie: inventing a tiebreak would hide the fact that the console has no
+// reason to prefer one.
+//
+// What this does not do: say which host is more interesting.  It ranks on
+// readiness -- can this call land right now -- and says so.
+
+VIEWS.targeting = async (view) => {
+  const draw = async (kind) => {
+    const input = el("input", { placeholder: "a task kind, e.g. shell", class: "mono",
+                                style: "width:220px;font-size:12px" });
+    if (kind) input.value = kind;
+    const out = el("div", {});
+    const ask = async () => {
+      const k = input.value.trim();
+      out.replaceChildren(el("div", { class: "empty" }, el("span", { class: "spin" }), " ranking…"));
+      if (!k) {
+        // no kind: show the calls where picking a host actually changes the answer
+        let split;
+        try { split = await api("/api/targeting"); }
+        catch (e) { out.replaceChildren(el("div", { class: "note bad" }, e.message)); return; }
+        out.replaceChildren(
+          el("div", { class: "note", style: "margin-bottom:10px" }, split.sentence || ""),
+          el("div", { class: "grid2" },
+            panel("only some hosts can take these " + ((split.some || []).length),
+              (split.some || []).length
+                ? el("div", { class: "row", style: "gap:4px" },
+                    ...split.some.map((x) => el("a", { href: "#", class: "pill",
+                      style: "font-size:10.5px",
+                      onclick: (e) => { e.preventDefault(); input.value = x; ask(); } }, x)))
+                : el("div", { class: "empty" }, "every kind is on every host")),
+            panel("no host can take these " + ((split.none || []).length),
+              el("div", { class: "row", style: "gap:4px" },
+                ...(split.none || []).slice(0, 60).map((x) =>
+                  el("span", { class: "pill", style: "font-size:10px;opacity:.6" }, x))))));
+        return;
+      }
+      let report;
+      try { report = await api("/api/targeting?kind=" + encodeURIComponent(k)); }
+      catch (e) { out.replaceChildren(el("div", { class: "note bad" }, e.message)); return; }
+      out.replaceChildren(targetingReport(report));
+    };
+    const goBtn = el("button", { class: "btn primary", onclick: ask }, "rank the hosts");
+    view.replaceChildren(
+      el("h2", {}, "Which host"),
+      el("p", { class: "sub" }, "One call against the fleet, ranked on readiness -- can this land "
+        + "right now -- with every reason named and weighted. A tie is a tie: the console will not "
+        + "pretend to prefer one host when it has no reason to."),
+      el("div", { class: "row", style: "margin-bottom:14px" }, input, goBtn),
+      out);
+    ask();
+  };
+  draw("");
+};
+
+function targetingReport(r) {
+  const rows = r.rows || [];
+  return el("div", {},
+    el("div", { class: "note " + (r.best && r.best.length ? "" : "bad"),
+                style: "margin-bottom:12px" }, r.sentence || ""),
+    ...rows.map((h, i) => el("div", { class: "panel",
+      style: "margin-bottom:10px" + (i === 0 && h.score === (rows[0] || {}).score
+        ? ";border-color:var(--ok,#3fb950)" : "") },
+      el("div", { class: "row", style: "margin-bottom:6px" },
+        el("span", { class: "mono", style: "font-size:12px" }, h.agent),
+        h.host ? el("span", { class: "sub", style: "margin:0;font-size:11px" }, h.host) : null,
+        pill(h.can ? "can" : "cannot", h.can ? "ok" : "bad"),
+        el("span", { class: "sub", style: "margin:0;font-size:11px" },
+          "score " + h.score + (h.raw !== h.score ? " (clamped from " + h.raw + ")" : ""))),
+      el("div", { class: "sub", style: "margin:0;font-size:11px" },
+        (h.reasons || []).map((x) =>
+          (x.delta > 0 ? "+" + x.delta : String(x.delta)) + " " + x.why).join("  ·  ")))));
+}
 
 // ---------------------------------------------------------------------------
 // Fleet actions: one call, many hosts, one report

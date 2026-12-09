@@ -46,6 +46,8 @@ with the token in the fragment, which browsers do not send to the server.
 | What next | the engagement's gaps, read off its own panels | `GET /api/playbook` |
 | Deployment fit | will each rule fire in this deployment, from the telemetry map's own words | `GET /api/deployment` |
 | The sequence | what happened, in what order, on which host, split into episodes | `GET /api/timeline` |
+| ATT&CK wall | all 38 techniques the pack knows, one square each: do we run it, and would anything see it | `GET /api/matrix`, `server/internal/attack/attack.go` |
+| Which host | the fleet ranked for one kind, every point named, a tie reported as a tie | `GET /api/targeting`, `GET /api/targeting?kind=` |
 
 `Commands` is the part worth the word "interface". It is not a curated
 menu: it is a walk of `umbra_cli.cli.build_parser()`, so every command, every
@@ -223,6 +225,59 @@ Two rules keep it honest. A source that did not answer contributes nothing and
 the page says which sources it read; a row with no time is placed **last** and
 counted, not at the epoch -- a timeline that put an undated row at 1970 would
 lie about the one thing it exists to show.
+
+## The wall, and the two questions it answers at once
+
+Every coverage number in this repository counts one side. `defense/COVERAGE.md`
+says which of the 108 task kinds a rule watches; `attack.go` says which of the
+38 techniques a kind implements. Nobody had put them in the same frame, and the
+pair is the point: a technique is only a problem if the operator can run it
+**and** nothing would see it.
+
+`ATT&CK wall` reads the technique table straight out of
+`server/internal/attack/attack.go` -- id, name, tactic, the task kinds that carry
+it -- and joins each kind to its coverage verdict. Every square gets one of four
+states: **seen** (a rule watches every kind the technique needs), **partly**
+(some), **silent** (none), and **unmapped** (the technique has no kinds, so
+there is nothing to watch). Today: 20 seen, 8 partly, 10 silent, 38 total.
+
+The columns are in kill-chain order, and the order is written down in one place
+(`matrix.TACTICS`) instead of being inferred, because MITRE's is not the
+intuitive one -- `discovery` comes *after* `credential-access`, not after
+`persistence`, and a test pins it. A tactic the table does not name is sorted
+last rather than dropped.
+
+The second axis is the engagement's own: the page asks the server for
+`attack.coverage` and marks the techniques this run has actually used. If the
+call does not come back, `used` is `null` and the page says the report did not
+arrive -- **zero and unknown are different answers**, and drawing "0 used" for a
+server that never answered would be a small lie in the one place where the
+difference matters.
+
+## Which host, and why the answer is a sentence
+
+The console could already answer "can anybody run this?" (`Can I run this?`). It
+could not answer the question the operator asks one second before typing:
+**which host should take this call**. `Which host` ranks the connected fleet for
+one kind and writes the reason next to every point, so the number is never the
+only thing on the row: online +20, idle +10, checking in every 5 s +8, and a
+host whose build does not implement the kind is marked and never chosen.
+
+Two decisions came out of the first run, and both were bugs the first version
+had:
+
+- **a host that cannot run the kind is never chosen, whatever it scores.** The
+  first version ranked on the total and picked an online host without the kind
+  over an offline host with it -- a score that answers "how ready is this host"
+  when the question was "who can take this call". Readiness breaks ties among
+  the capable; it does not create them.
+- **the list has to agree with the sentence above it.** If the winner is `h2`,
+  `h2` is at the top of the table; the first version sorted rows by score and
+  printed the winner's reason under a row that was not the winner.
+
+And a tie is reported as a tie: `host-1 and host-2 are equally ready for shell;
+the console has no reason to prefer one`. Inventing a tiebreak -- the alphabet,
+the newest -- would hide exactly the fact the operator needs.
 
 **A command is not runnable here when it needs something a browser does not
 have.** `clean`, `scrub` and `hygiene` read the operator's own machine;

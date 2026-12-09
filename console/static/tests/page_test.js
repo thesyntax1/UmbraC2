@@ -100,6 +100,27 @@ async function fetch(url, opts) {
              { rule: "umbra_lateral_session", logsource: "category=network_connection",
                category: "network_connection", product: "", state: "unknown", needs: [],
                traces: [] }] };
+  else if (url.startsWith("/api/targeting"))
+    data = url.includes("kind=")
+      ? { kind: "shell", best: ["h1"], tied: false, sentence: "h1 is the best host for shell",
+          rows: [{ agent: "h1", host: "lab", os: "linux", state: "online", score: 95, raw: 95,
+                   can: true, reasons: [{ delta: 20, why: "the beacon is online" }] },
+                 { agent: "h2", host: "lab2", os: "windows", state: "online", score: 60, raw: 60,
+                   can: true, reasons: [{ delta: 10, why: "it has nothing in flight" }] }] }
+      : { agents: 2, some: ["inject"], every: ["shell"], none: ["wasm"], sentence: "2 host(s)" };
+  else if (url === "/api/matrix")
+    data = { total: 2, counts: { seen: 1, silent: 1 }, used: 1, usage_known: true,
+      unmapped: [], coverages: 1, sentence: "2 technique(s) on the wall",
+      columns: [{ tactic: "discovery", used: 1,
+        counts: { seen: 1, silent: 1 },
+        squares: [{ id: "T1082", name: "System Information Discovery", tactic: "discovery",
+                    kinds: ["sysinfo"], state: "silent", rules: [], sources: [],
+                    seen: [], silent: ["sysinfo"], tasks: 1, agents: ["h1"],
+                    last: 1700000000, used: true },
+                  { id: "T1059", name: "Command and Scripting Interpreter", tactic: "discovery",
+                    kinds: ["shell"], state: "seen", rules: ["umbra_staged_copy"],
+                    sources: ["Sysmon 1"], seen: ["shell"], silent: [], tasks: 0,
+                    agents: [], last: null, used: false }] }] };
   else if (url === "/api/timeline")
     data = { counts: { events: 2, timed: 2, untimed: 0, episodes: 1, failed: 0, hosts: 1 },
       sentence: "2 act(s) across 1 host(s), in 1 episode(s)",
@@ -258,7 +279,7 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
   // Pages that draw a `note bad` on purpose with a good fixture.  `exposure`
   // is one: the session panel says "sent and not seen" for a blind kind, which
   // is the finding the panel exists to show, not an error the page hit.
-  const ALLOWED_BAD = new Set(["forensics", "pivot", "overview", "everything", "exposure", "blind"]);
+  const ALLOWED_BAD = new Set(["forensics", "pivot", "overview", "everything", "exposure", "blind", "matrix"]);
   const proc = (p) => new Promise((res) => setTimeout(res, p));
   // The page list is the page's own: a view added to PAGES and not walked
   // here would be a view nobody has executed.
@@ -327,7 +348,7 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
     const READ_ONLY = new Set(["overview", "team", "detect", "iocs", "coverage",
                                "telemetry", "mapping", "rendered", "scan", "gates",
                                "ledger", "commands", "history", "exposure", "caps", "capskind", "drift", "blind", "playbook",
-                               "deployfit", "timeline"]);
+                               "deployfit", "timeline", "matrix", "targeting"]);
     for (const page of pages) {
       sandbox.go(page); await proc(90);
       const view = byId["#view"];
