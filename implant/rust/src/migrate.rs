@@ -200,6 +200,7 @@ mod windows {
     }
 
 #[cfg(windows)]
+#[cfg(windows)]
 extern "system" {
     pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
     pub fn CloseHandle(object: *mut c_void) -> i32;
