@@ -199,6 +199,7 @@ mod windows {
         pub flags: u32,
     }
 
+#[cfg(windows)]
 mod kernel32 {
     use std::os::raw::c_void;
     extern "system" {
