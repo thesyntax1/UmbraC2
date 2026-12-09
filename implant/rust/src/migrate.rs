@@ -542,8 +542,6 @@ mod ntdll {
     }
 }
 
-const CREATE_SUSPENDED: u32 = 0x00000004;
-
 /// Process Hollowing: create a suspended process, replace its memory with
 /// the payload, and resume it at the payload's entry point.  The original
 /// process never runs the payload; only the hollowed shell does.

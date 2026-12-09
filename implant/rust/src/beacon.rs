@@ -1188,8 +1188,9 @@ fn sleep_secs(secs: u64) {
 /// How the beacon hides its memory footprint while it sleeps.
 /// `decommit` frees the pages before the nap and remaps them after;
 /// `noaccess` marks them inaccessible to scanners; `echo` does both.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 enum SleepMask {
+    #[default]
     Decommit,
     NoAccess,
     Echo,

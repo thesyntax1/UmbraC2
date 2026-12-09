@@ -1069,13 +1069,15 @@ pub fn deadman_status(
     match deadman_state() {
         Some((deadline, minutes)) => {
             let left = if now_millis() >= deadline { 0 } else { deadline - now_millis() };
+            let deadline_s: u64 = (deadline / 1000) as u64;
+            let left_u64: u64 = left as u64;
             Ok((
                 "wipe.deadman: status\n".to_string(),
                 vec![
                     ("deadman_armed", upk::u(1)),
-                    ("deadline", upk::u((deadline / 1000) as u64)),
-                    ("left_ms", upk::u(left as u64)),
-                    ("left_minutes", upk::u(left / 60_000)),
+                    ("deadline", upk::u(deadline_s)),
+                    ("left_ms", upk::u(left_u64)),
+                    ("left_minutes", upk::u(left_u64 / 60_000)),
                     ("armed_for_minutes", upk::u(minutes)),
                 ],
             ))

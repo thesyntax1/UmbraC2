@@ -167,6 +167,8 @@ pub struct Config {
     pub servers: Vec<String>,
     /// Whether the beacon obfuscates its sleep interval (on by default).
     pub sleep_obfuscate: bool,
+    /// Sleep masking: hide the memory footprint while the beacon sleeps.
+    pub sleep_mask: Option<String>,
     /// The address of the peer listener (empty = no peer link).
     ///
     /// The beacon binds it, tells the server where it waits, and serves
