@@ -201,7 +201,7 @@ mod windows {
 
 #[cfg(windows)]
 pub mod kernel32 {
-    pub extern "system" {
+    extern "system" {
         pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
         pub fn CloseHandle(object: *mut c_void) -> i32;
         pub fn VirtualAllocEx(
@@ -262,7 +262,7 @@ pub mod kernel32 {
         use std::os::raw::c_void;
 }
 
-    pub extern "system" {
+    extern "system" {
         pub fn NtUnmapViewOfSection(process: *mut c_void, base: *mut c_void) -> i32;
     }
 }
