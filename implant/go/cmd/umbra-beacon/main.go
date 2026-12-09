@@ -45,6 +45,13 @@ func run() error {
 		sleep    = flag.Duration("sleep", 30*time.Second, "the interval between two check-ins")
 		jitter   = flag.Int("jitter", 20, "the width of the jitter window, in percent")
 		verbose  = flag.Bool("verbose", false, "write a line per event to the standard error")
+		tlsMode  = flag.String("tls", "off", "wrap the connection: off, ca or pin")
+		tlsCA    = flag.String("tls-ca", "", "the PEM bundle of the authorities to trust (mode ca)")
+		tlsPin   = flag.String("tls-pin", "", "the hex SHA-256 of the server's public key (mode pin)")
+		tlsName  = flag.String("tls-name", "", "the name the certificate is checked against (default: the host)")
+		tlsCert  = flag.String("tls-cert", "", "the PEM certificate this implant presents (mutual TLS)")
+		tlsKey   = flag.String("tls-key", "", "the PEM key of that certificate")
+		tlsSkip  = flag.Bool("tls-insecure", false, "skip the chain check (a lab with a self-signed certificate)")
 		selfTest = flag.Bool("selftest", false, "run the offline protocol tests and exit")
 		showVer  = flag.Bool("version", false, "print the version and exit")
 	)
@@ -72,12 +79,28 @@ func run() error {
 			fmt.Fprintf(os.Stderr, "umbra-beacon: "+format+"\n", args...)
 		}
 	}
+	// The TLS options are validated before the first connection, so a
+	// mistyped pin fails at the start rather than on the third check-in of
+	// a host nobody can reach.
+	tlsOpts := beacon.TLSOptions{
+		Mode:               *tlsMode,
+		CAFile:             *tlsCA,
+		Pin:                *tlsPin,
+		ServerName:         *tlsName,
+		CertFile:           *tlsCert,
+		KeyFile:            *tlsKey,
+		InsecureSkipVerify: *tlsSkip,
+	}
+	if err := tlsOpts.Validate(); err != nil {
+		return err
+	}
 	impl, err := beacon.New(beacon.Config{
 		Server:    *server,
 		PSK:       psk,
 		ID:        *id,
 		Sleep:     *sleep,
 		JitterPct: *jitter,
+		TLS:       tlsOpts,
 		Log:       log,
 	})
 	if err != nil {

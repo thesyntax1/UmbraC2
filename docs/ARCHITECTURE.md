@@ -383,10 +383,21 @@ Choices worth knowing:
   means every cycle gets fresh ephemeral keys;
 * **synchronous HTTP** — no async runtime, so a 1–2 MB static binary instead of a
   much larger one; latency is dominated by the sleep interval anyway;
-* **no TLS in the beacon** — plain TCP and plain HTTP/1.1 only, because the
-  payload is already AEAD-sealed per frame; the gap a tunnel closes is traffic
-  *shape*, not content (see `deploy/nginx-http-transport.conf` and
-  `docs/SECURITY.md` §4, limitation 1);
+* **TLS inside the Go beacon** — the payload is already AEAD-sealed per
+  frame, so TLS is not about the content: it is about the *shape*.  A plain
+  TCP beacon is a strange stream on the wire — a handshake that is not TLS,
+  a length-prefixed frame with no HTTP around it — and a middlebox needs one
+  rule to find it.  A TLS ClientHello is the commonest first packet on the
+  internet.  Three modes (`-tls off|ca|pin`): off is the old connection byte
+  for byte, `ca` checks the chain against a bundle the operator ships, and
+  `pin` commits one SHA-256 of the server's SubjectPublicKeyInfo in the build
+  and refuses any other key — including a certificate from a CA that was
+  later compromised.  `-tls-cert`/`-tls-key` present the implant's own
+  certificate for a server running mutual TLS.  A pinned beacon that gets a
+  different key prints the digest it found, so the operator can tell a
+  rebuilt server from an attacked one.  The Rust beacon does not carry this
+  yet: its lock file is committed and a TLS crate is a new dependency (see
+  `docs/KNOWN-LIMITATIONS.md`);
 * **jitter** — uniform in `[sleep·(1−j), sleep·(1+j)]`, with exponential backoff
   (capped at 5 minutes) when a cycle fails;
 * **sleep obfuscation** — on top of the jitter the beacon takes an occasional

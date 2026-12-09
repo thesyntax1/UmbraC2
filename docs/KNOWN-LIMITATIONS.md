@@ -106,6 +106,32 @@ gives today:
 | Per-test scope records | no harness writes them | an engagement log that records the authorisation per test |
 | CI as evidence | the workflow runs; `go server`, `go implant` and `protocol` are green, the Rust and Android jobs are red | all jobs green on one commit — the release gate |
 
+### TLS is in the Go beacon and not in the Rust one
+
+The Go beacon speaks TLS (`-tls off|ca|pin`, plus a client certificate for
+mutual TLS).  The Rust beacon does not, and the reason is mechanical rather
+than a choice: `Cargo.lock` is committed and CI builds with `--locked`, so a
+TLS crate is a new dependency plus a regenerated lock file, and a lock file
+generated on a machine that cannot reach crates.io is a lock file nobody
+verified.  Until then the Rust beacon's traffic is AEAD-sealed but plain on
+the wire, and the tunnel shape (`deploy/nginx-http-transport.conf`) is the
+cover it has.  What would close it: `rustls`, a regenerated lock, and one
+CI run showing the pinned handshake — the same three things the Go side
+already has.
+
+### EDR interfaces are described and not (yet) bypassed
+
+There is no AMSI provider patching and no ETW consumer detaching anywhere in
+either implant.  The reason a `WriteProcessMemory` against `amsi.dll` is not
+in this tree is not squeamishness — it is that the technique is a per-build,
+per-patch-level sequence of offsets, and shipping one without a test that
+proves it on a named Windows build would be shipping a claim.  `evade.rs`
+answers the question that *can* be answered portably (is this host a
+sandbox, a VM, an analyst's box), and the posture it computes is what a
+bypass would be gated on.  What would close it: a Windows test host, a
+version table, and a check that refuses the technique on a build it does not
+know.
+
 ## 4. The audit trail: two questions an auditor will ask
 
 **"What happens when the audit record cannot be written?"**  The command

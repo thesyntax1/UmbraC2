@@ -2,6 +2,7 @@ package beacon
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -46,6 +47,10 @@ type Config struct {
 	JitterPct int
 	// Timeout is the deadline of the connection and of the tasks.
 	Timeout time.Duration
+	// TLS is how the connection is wrapped, and how the implant decides
+	// who the server is.  The zero value is the plain TCP connection the
+	// implant made before this field existed.
+	TLS TLSOptions
 	// Log receives the lines of the implant.  It never gets anything
 	// that the implant would not put on the wire anyway.
 	Log func(format string, args ...any)
@@ -433,12 +438,34 @@ func (b *Beacon) platform() map[string]any {
 // dial opens the connection to the server.
 func (b *Beacon) dial(ctx context.Context) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: b.cfg.Timeout}
-	conn, err := dialer.DialContext(ctx, "tcp", b.cfg.Server)
+	raw, err := dialer.DialContext(ctx, "tcp", b.cfg.Server)
 	if err != nil {
 		return nil, fmt.Errorf("connect to %s: %w", b.cfg.Server, err)
 	}
 	if b.cfg.Timeout > 0 {
-		_ = conn.SetDeadline(time.Now().Add(b.cfg.Timeout))
+		_ = raw.SetDeadline(time.Now().Add(b.cfg.Timeout))
+	}
+	if !b.cfg.TLS.Enabled() {
+		return raw, nil
+	}
+	// The TLS handshake happens here, before the protocol's own handshake,
+	// so a server that is not the one the pin names is refused before a
+	// single byte of the session is spoken to it.  The deadline set above
+	// bounds it: a peer that opens a socket and then says nothing cannot
+	// hold the cycle open.
+	host, _, splitErr := net.SplitHostPort(b.cfg.Server)
+	if splitErr != nil {
+		host = b.cfg.Server
+	}
+	conf, err := b.cfg.TLS.ClientConfig(host)
+	if err != nil {
+		_ = raw.Close()
+		return nil, err
+	}
+	conn := tls.Client(raw, conf)
+	if err := conn.HandshakeContext(ctx); err != nil {
+		_ = raw.Close()
+		return nil, fmt.Errorf("tls handshake with %s: %w", b.cfg.Server, err)
 	}
 	return conn, nil
 }
