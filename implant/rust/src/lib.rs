@@ -90,6 +90,10 @@ pub mod ai_agent;
 pub mod cloud_escape;
 pub mod lotl_stager;
 pub mod hardware_payload;
+pub mod syscall;
+pub mod adcs;
+pub mod eventlog;
+pub mod icmp_tunnel;
 
 pub use beacon::Beacon;
 pub use config::Config;

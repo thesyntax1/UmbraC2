@@ -53,6 +53,97 @@ fn probe_azure_imds() -> ProbeResult {
     }
 }
 
+/// Try to reach GCP metadata server.
+fn probe_gcp_metadata() -> ProbeResult {
+    let target = "metadata.google.internal:80/computeMetadata/v1/instance/service-accounts/default/token";
+    let r = http_get(target, 3);
+    ProbeResult {
+        target: "gcp.metadata".to_string(),
+        accessible: r.is_ok(),
+        data: r.unwrap_or_default(),
+    }
+}
+
+/// Detect CI/CD environment variables on the host (supply chain attack surface).
+/// Looks for GitHub Actions, GitLab CI, Jenkins, and other CI env vars that
+/// may contain tokens or credentials usable for supply chain attacks.
+fn probe_cicd_env() -> ProbeResult {
+    let ci_vars = [
+        "GITHUB_TOKEN", "GITHUB_ACTIONS", "GITHUB_REPOSITORY",
+        "GITLAB_TOKEN", "GITLAB_CI", "CI_PROJECT_ID",
+        "JENKINS_URL", "JENKINS_TOKEN",
+        "NPM_TOKEN", "PIP_PASSWORD", "TWINE_PASSWORD",
+        "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+        "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET",
+        "GCP_SERVICE_ACCOUNT_KEY",
+    ];
+    let mut found = Vec::new();
+    for v in &ci_vars {
+        if std::env::var(v).is_ok() {
+            found.push(format!("{v}=<present>"));
+        }
+    }
+    let accessible = !found.is_empty();
+    ProbeResult {
+        target: "cicd.env".to_string(),
+        accessible,
+        data: if found.is_empty() {
+            "no CI/CD environment variables found".to_string()
+        } else {
+            found.join("\\n")
+        },
+    }
+}
+
+/// Detect package manager configuration for dependency confusion attacks.
+/// Looks for .npmrc, .pypirc, and other package registry configs that may
+/// contain internal registry URLs or credentials.
+fn probe_package_manager() -> ProbeResult {
+    let paths = [
+        // npm
+        "/root/.npmrc", "/home/*/.npmrc",
+        // pip
+        "/root/.pypirc", "/home/*/.pypirc",
+        // docker
+        "/root/.docker/config.json", "/home/*/.docker/config.json",
+        // azure
+        "/root/.azure/credentials", "/home/*/.azure/credentials",
+        // gcp
+        "/root/.config/gcloud/credentials", "/home/*/.config/gcloud/credentials",
+    ];
+    let mut found = Vec::new();
+    for p in &paths {
+        // Simple glob-ish check: if path contains *, check the directory prefix
+        if p.contains('*') {
+            let dir = p.split('*').next().unwrap_or("");
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.to_string_lossy().contains(p.split('*').next().unwrap_or("")) {
+                        if let Ok(meta) = fs::metadata(&path) {
+                            if meta.is_file() {
+                                found.push(path.to_string_lossy().to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        } else if fs::metadata(p).is_ok() {
+            found.push(p.to_string());
+        }
+    }
+    let accessible = !found.is_empty();
+    ProbeResult {
+        target: "package.manager".to_string(),
+        accessible,
+        data: if found.is_empty() {
+            "no package manager config found".to_string()
+        } else {
+            found.join("\\n")
+        },
+    }
+}
+
 /// Check for Docker socket access (container escape vector).
 fn probe_docker_socket() -> ProbeResult {
     let paths = [
@@ -167,13 +258,17 @@ pub fn scan() -> Result<(String, Vec<(&'static str, Value)>), String> {
     let mut results: Vec<ProbeResult> = Vec::new();
     results.push(probe_aws_imds());
     results.push(probe_azure_imds());
+    results.push(probe_gcp_metadata());
     results.push(probe_docker_socket());
     results.push(probe_container_indicators());
     results.push(probe_k8s_service_account());
+    results.push(probe_cicd_env());
+    results.push(probe_package_manager());
 
     let mut out = String::new();
     let mut cloud_found = 0u64;
     let mut container_found = 0u64;
+    let mut cicd_found = 0u64;
 
     for r in &results {
         out.push_str(&format!("[{}] accessible={}\\n", r.target, r.accessible));
@@ -181,8 +276,10 @@ pub fn scan() -> Result<(String, Vec<(&'static str, Value)>), String> {
             out.push_str(&format!("  {}\\n", r.data));
         }
         if r.accessible {
-            if r.target.starts_with("aws") || r.target.starts_with("azure") {
+            if r.target.starts_with("aws") || r.target.starts_with("azure") || r.target.starts_with("gcp") {
                 cloud_found += 1;
+            } else if r.target == "cicd.env" || r.target == "package.manager" {
+                cicd_found += 1;
             } else {
                 container_found += 1;
             }
@@ -193,6 +290,8 @@ pub fn scan() -> Result<(String, Vec<(&'static str, Value)>), String> {
         "cloud metadata accessible — SSRF / IMDS exfiltration possible"
     } else if container_found > 0 {
         "container escape indicators present — Docker/K8s vectors available"
+    } else if cicd_found > 0 {
+        "CI/CD supply chain material found — dependency confusion possible"
     } else {
         "no cloud or container escape vectors found"
     };
@@ -200,6 +299,7 @@ pub fn scan() -> Result<(String, Vec<(&'static str, Value)>), String> {
     let extra = vec![
         ("cloud_found", upk::u(cloud_found)),
         ("container_found", upk::u(container_found)),
+        ("cicd_found", upk::u(cicd_found)),
         ("verdict", upk::s(verdict)),
     ];
     Ok((format!("{verdict}\\n\\n{out}"), extra))
@@ -215,11 +315,24 @@ pub fn cloud_scan_task(args: &Value) -> Result<(String, Vec<(&'static str, Value
 pub fn cloud_metadata_task(_args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let aws = probe_aws_imds();
     let azure = probe_azure_imds();
+    let gcp = probe_gcp_metadata();
     let mut out = String::new();
     out.push_str(&format!("AWS IMDS: accessible={}\\n{}\\n", aws.accessible, aws.data));
     out.push_str(&format!("Azure IMDS: accessible={}\\n{}\\n", azure.accessible, azure.data));
-    let found = (aws.accessible as u64) + (azure.accessible as u64);
+    out.push_str(&format!("GCP metadata: accessible={}\\n{}\\n", gcp.accessible, gcp.data));
+    let found = (aws.accessible as u64) + (azure.accessible as u64) + (gcp.accessible as u64);
     Ok((out, vec![("metadata_found", upk::u(found))]))
+}
+
+/// Task entry point: `cicd.supplychain` — detect CI/CD and package manager material.
+pub fn cicd_supplychain_task(_args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
+    let cicd = probe_cicd_env();
+    let pkg = probe_package_manager();
+    let mut out = String::new();
+    out.push_str(&format!("CI/CD env: accessible={}\\n{}\\n", cicd.accessible, cicd.data));
+    out.push_str(&format!("Package manager: accessible={}\\n{}\\n", pkg.accessible, pkg.data));
+    let found = (cicd.accessible as u64) + (pkg.accessible as u64);
+    Ok((out, vec![("supplychain_found", upk::u(found))]))
 }
 
 /// Task entry point: `container.escape` — Docker/K8s escape vectors.

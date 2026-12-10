@@ -1,0 +1,33 @@
+title: UmbraC2 Direct Syscall Usage — EDR Hook Bypass
+id: c2d3e4f5-6a7b-4c8d-9e0f-1a2b3c4d5e6f
+name: umbra_syscall
+status: experimental
+level: high
+description: >
+  Detects direct syscall usage (halo's gate style) where the beacon calls
+  ntdll functions via `syscall` instruction instead of the normal API
+  gateway.  The `syscall.resolve` and `syscall.list` tasks enumerate and
+  invoke syscall numbers directly, bypassing user-mode EDR hooks on ntdll.
+references:
+  - implant/rust/src/syscall.rs
+  - defense/telemetry/telemetry-map.md (section 3)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.t1055
+  - attack.t1134
+logsource:
+  category: process_access
+  product: windows
+detection:
+  selection_syscall:
+    CallTrace|contains: 'syscall'
+    SourceImage|contains: 'ntdll.dll'
+  condition: selection_syscall
+falsepositives:
+  - Legitimate low-level system tools that use direct syscalls (rare).
+fields:
+  - SourceImage
+  - TargetImage
+  - CallTrace
+  - User

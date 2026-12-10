@@ -1,0 +1,36 @@
+title: UmbraC2 Event Log Manipulation
+id: e4f5a6b7-8c9d-4e0f-1a2b-3c4d5e6f7a8b
+name: umbra_eventlog
+status: experimental
+level: high
+description: >
+  Detects Windows event log clearing or record deletion performed by the
+  beacon.  The `eventlog.clear`, `eventlog.clear_all` and
+  `eventlog.delete_by_id` tasks manipulate Security, System and Application
+  logs to hide the implant's traces.
+references:
+  - implant/rust/src/eventlog.rs
+  - defense/telemetry/telemetry-map.md (section 3)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.t1070.001
+  - attack.t1070
+logsource:
+  category: eventlog
+  product: windows
+detection:
+  selection_clear:
+    Operation: 'ClearEventLog'
+  selection_delete:
+    EventID:
+      - 1102
+      - 104
+  condition: selection_clear or selection_delete
+falsepositives:
+  - Legitimate log rotation or administration by authorized personnel.
+fields:
+  - LogName
+  - Operation
+  - EventID
+  - User

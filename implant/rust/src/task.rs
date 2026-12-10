@@ -41,8 +41,16 @@ pub fn capabilities() -> Vec<&'static str> {
         "ldap.query", "ssh.exec",
         // AI Agent: post-exploitation suggestions.
         "ai.analyze", "ai.suggest",
+        // Syscall: direct kernel syscalls for EDR bypass (Windows).
+        "syscall.resolve", "syscall.list",
+        // ADCS: certificate template vulnerability detection (ESC1-ESC8).
+        "adcs.scan", "adcs.status",
+        // EventLog: Windows event log manipulation.
+        "eventlog.clear", "eventlog.clear_all", "eventlog.delete_by_id", "eventlog.status",
+        // ICMP Tunnel: ICMP-based data exfiltration.
+        "icmp.send", "icmp.recv", "icmp.status",
         // Cloud & Container Escape: metadata SSRF, Docker/K8s vectors.
-        "cloud.scan", "cloud.metadata", "container.escape",
+        "cloud.scan", "cloud.metadata", "container.escape", "cicd.supplychain",
         // LOTL / Phishing C2: third-party webhook channels and phishing server.
         "lotl.slack", "lotl.discord", "lotl.telegram", "lotl.status", "phish.server",
         // Hardware Payload: BadUSB, Rubber Ducky, Wi-Fi Pineapple.
@@ -930,9 +938,24 @@ pub fn run(ctx: &Context, kind: &str, args: &Value) -> Outcome {
         // ---- AI Agent -------------------------------------------------------
         "ai.analyze" => attested_answer(ctx, crate::ai_agent::analyze_task(args)),
         "ai.suggest" => attested_answer(ctx, crate::ai_agent::suggest_task(args)),
+        "syscall.resolve" => attested_answer(ctx, crate::syscall::resolve_task(args)),
+        "syscall.list" => attested_answer(ctx, crate::syscall::resolve_list_task(args)),
+        // ADCS: certificate template vulnerability detection (ESC1-ESC8).
+        "adcs.scan" => attested_answer(ctx, crate::adcs::adcs_scan_task(args)),
+        "adcs.status" => attested_answer(ctx, crate::adcs::adcs_status_task(args)),
+        // EventLog: Windows event log manipulation.
+        "eventlog.clear" => attested_answer(ctx, crate::eventlog::eventlog_clear_task(args)),
+        "eventlog.clear_all" => attested_answer(ctx, crate::eventlog::eventlog_clear_all_task(args)),
+        "eventlog.delete_by_id" => attested_answer(ctx, crate::eventlog::eventlog_delete_by_id_task(args)),
+        "eventlog.status" => attested_answer(ctx, crate::eventlog::eventlog_status_task(args)),
+        // ICMP Tunnel: ICMP-based data exfiltration.
+        "icmp.send" => attested_answer(ctx, crate::icmp_tunnel::icmp_send_task(args)),
+        "icmp.recv" => attested_answer(ctx, crate::icmp_tunnel::icmp_recv_task(args)),
+        "icmp.status" => attested_answer(ctx, crate::icmp_tunnel::icmp_status_task(args)),
         // ---- Cloud & Container Escape ---------------------------------------
         "cloud.scan" => attested_answer(ctx, crate::cloud_escape::cloud_scan_task(args)),
         "cloud.metadata" => attested_answer(ctx, crate::cloud_escape::cloud_metadata_task(args)),
+        "cicd.supplychain" => attested_answer(ctx, crate::cloud_escape::cicd_supplychain_task(args)),
         "container.escape" => attested_answer(ctx, crate::cloud_escape::container_escape_task(args)),
         // ---- LOTL / Phishing C2 ---------------------------------------------
         "lotl.slack" => attested_answer(ctx, crate::lotl_stager::lotl_slack(args)),
