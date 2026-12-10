@@ -1,0 +1,40 @@
+title: UmbraC2 Cloud & Container Escape Scan
+id: 9b0c1d2e-3f4a-4b5c-6d7e-8f9a0b1c2d3e
+name: umbra_cloud_escape
+status: experimental
+level: high
+description: >
+  Detects cloud metadata service (IMDS/IMDSS) access and container escape
+  reconnaissance.  The `cloud.scan`, `cloud.metadata` and `container.escape`
+  tasks probe AWS/Azure metadata endpoints, the Docker socket, and
+  Kubernetes service account tokens.
+references:
+  - implant/rust/src/cloud_escape.rs
+  - defense/telemetry/telemetry-map.md (section 3)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.t1552
+  - attack.t1613
+logsource:
+  category: proxy
+  product: generic
+detection:
+  selection_imds:
+    url|contains:
+      - '169.254.169.254'
+  selection_docker:
+    url|contains:
+      - '/var/run/docker.sock'
+      - '/run/docker.sock'
+  selection_k8s:
+    url|contains:
+      - '/var/run/secrets/kubernetes.io'
+  condition: selection_imds or selection_docker or selection_k8s
+falsepositives:
+  - Legitimate cloud SDK or container orchestration tooling.
+fields:
+  - url
+  - source_ip
+  - destination_ip
+  - user_agent

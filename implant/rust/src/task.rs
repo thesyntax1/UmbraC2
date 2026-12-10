@@ -39,6 +39,14 @@ pub fn capabilities() -> Vec<&'static str> {
         "evade.profile", "evade.shape", "evade.killswitch", "hygiene.memory",
         "hygiene.process", "wmi.exec", "smb.exec", "winrm.exec", "dcom.exec",
         "ldap.query", "ssh.exec",
+        // AI Agent: post-exploitation suggestions.
+        "ai.analyze", "ai.suggest",
+        // Cloud & Container Escape: metadata SSRF, Docker/K8s vectors.
+        "cloud.scan", "cloud.metadata", "container.escape",
+        // LOTL / Phishing C2: third-party webhook channels and phishing server.
+        "lotl.slack", "lotl.discord", "lotl.telegram", "lotl.status", "phish.server",
+        // Hardware Payload: BadUSB, Rubber Ducky, Wi-Fi Pineapple.
+        "hardware.ducky", "hardware.wifipineapple", "hardware.generate",
         // The reconnaissance of the profiles, the map of the domain and the
         // suggestions that follow from the findings.
         "recon.suggest", "domain.map",
@@ -919,6 +927,23 @@ pub fn run(ctx: &Context, kind: &str, args: &Value) -> Outcome {
         },
         "evasion.amsi" => attested_answer(ctx, crate::evasion::amsi_bypass().map(|s| (s, vec![]))),
         "evasion.etw" => attested_answer(ctx, crate::evasion::etw_bypass().map(|s| (s, vec![]))),
+        // ---- AI Agent -------------------------------------------------------
+        "ai.analyze" => attested_answer(ctx, crate::ai_agent::analyze_task(args)),
+        "ai.suggest" => attested_answer(ctx, crate::ai_agent::suggest_task(args)),
+        // ---- Cloud & Container Escape ---------------------------------------
+        "cloud.scan" => attested_answer(ctx, crate::cloud_escape::cloud_scan_task(args)),
+        "cloud.metadata" => attested_answer(ctx, crate::cloud_escape::cloud_metadata_task(args)),
+        "container.escape" => attested_answer(ctx, crate::cloud_escape::container_escape_task(args)),
+        // ---- LOTL / Phishing C2 ---------------------------------------------
+        "lotl.slack" => attested_answer(ctx, crate::lotl_stager::lotl_slack(args)),
+        "lotl.discord" => attested_answer(ctx, crate::lotl_stager::lotl_discord(args)),
+        "lotl.telegram" => attested_answer(ctx, crate::lotl_stager::lotl_telegram(args)),
+        "lotl.status" => attested_answer(ctx, crate::lotl_stager::lotl_status(args)),
+        "phish.server" => attested_answer(ctx, crate::lotl_stager::phish_server(args)),
+        // ---- Hardware Payload -----------------------------------------------
+        "hardware.ducky" => attested_answer(ctx, crate::hardware_payload::hardware_ducky(args)),
+        "hardware.wifipineapple" => attested_answer(ctx, crate::hardware_payload::hardware_wifipineapple(args)),
+        "hardware.generate" => attested_answer(ctx, crate::hardware_payload::hardware_generate(args)),
         "forensics.report" => attested_answer(ctx, crate::forensics::surface(ctx, args)),
         "forensics.timeline" => attested_answer(ctx, crate::forensics::timeline(ctx, args)),
         "decommission" => attested_answer(ctx, crate::forensics::decommission(ctx, args)),

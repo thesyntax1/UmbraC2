@@ -1,0 +1,35 @@
+title: UmbraC2 AI Agent — LLM Communication
+id: 8a9b0c1d-2e3f-4a4b-5c6d-7e8f9a0b1c2d
+name: umbra_ai_agent
+status: experimental
+level: medium
+description: >
+  Detects beacon communication with an LLM endpoint for AI-powered
+  post-exploitation suggestions.  The `ai.analyze` task sends host context
+  (sysinfo, process list, network, credentials) to a remote LLM API.
+references:
+  - implant/rust/src/ai_agent.rs
+  - defense/telemetry/telemetry-map.md (section 3)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.t1597
+  - attack.t1071
+logsource:
+  category: proxy
+  product: generic
+detection:
+  selection_llm:
+    url|contains:
+      - 'api.openai.com'
+      - 'api.anthropic.com'
+      - 'api.cohere.ai'
+      - 'generativelanguage.googleapis.com'
+  condition: selection_llm
+falsepositives:
+  - Legitimate AI assistant usage by users on the network.
+fields:
+  - url
+  - user_agent
+  - source_ip
+  - destination_ip

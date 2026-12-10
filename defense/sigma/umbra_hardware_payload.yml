@@ -1,0 +1,42 @@
+title: UmbraC2 Hardware Payload — BadUSB / DuckyScript
+id: b1d2e3f4-5a6b-4c7d-8e9f-0a1b2c3d4e5f
+name: umbra_hardware_payload
+status: experimental
+level: medium
+description: >
+  Detects the aftermath of a BadUSB / Rubber Ducky payload: PowerShell
+  download-and-execute from a remote URL, or certutil-based binary retrieval.
+  The `hardware.ducky` and `hardware.generate` tasks produce DuckyScript that
+  downloads and runs the beacon.
+references:
+  - implant/rust/src/hardware_payload.rs
+  - defense/telemetry/telemetry-map.md (section 3)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.t1059.001
+  - attack.t1105
+logsource:
+  category: process_create
+  product: windows
+detection:
+  selection_powershell_download:
+    Image|endswith:
+      - '\\powershell.exe'
+    CommandLine|contains:
+      - 'Invoke-WebRequest'
+      - 'Invoke-RestMethod'
+      - 'DownloadFile'
+  selection_certutil:
+    Image|endswith:
+      - '\\certutil.exe'
+    CommandLine|contains: '-urlcache'
+  condition: selection_powershell_download or selection_certutil
+falsepositives:
+  - Legitimate administrative PowerShell download scripts.
+  - Certified software updaters using certutil.
+fields:
+  - Image
+  - CommandLine
+  - User
+  - ParentImage

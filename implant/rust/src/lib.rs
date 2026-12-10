@@ -86,6 +86,10 @@ pub mod wasm;
 pub mod desktop;
 pub mod ws;
 pub mod wire;
+pub mod ai_agent;
+pub mod cloud_escape;
+pub mod lotl_stager;
+pub mod hardware_payload;
 
 pub use beacon::Beacon;
 pub use config::Config;
