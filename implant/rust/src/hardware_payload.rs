@@ -609,8 +609,8 @@ pub fn hardware_ducky(args: &Value) -> Result<(String, Vec<(&'static str, Value)
         format!("DuckyScript payload ({} commands, obfuscation={obfuscate}):\n{rendered}", cmds.len()),
         vec![
             ("command_count", upk::u(cmds.len() as u64)),
-            ("payload", upk::s(payload)),
-            ("obfuscation", upk::s(obfuscate)),
+            ("payload", upk::s(&payload)),
+            ("obfuscation", upk::s(&obfuscate)),
         ],
     ))
 }
@@ -645,7 +645,7 @@ pub fn hardware_obfuscate_task(args: &Value) -> Result<(String, Vec<(&'static st
     let obfuscated = obf.apply(&script);
     Ok((
         format!("Obfuscated ({method}):\n{obfuscated}"),
-        vec![("method", upk::s(method)), ("length", upk::u(obfuscated.len() as u64))],
+        vec![("method", upk::s(&method)), ("length", upk::u(obfuscated.len() as u64))],
     ))
 }
 
@@ -693,7 +693,7 @@ pub fn hardware_generate(args: &Value) -> Result<(String, Vec<(&'static str, Val
         _ => PayloadObfuscation::None,
     };
     let obfuscated = obf.apply(&out);
-    Ok((obfuscated, vec![("kind", upk::s(kind)), ("obfuscate", upk::s(obfuscate))]))
+    Ok((obfuscated, vec![("kind", upk::s(&kind)), ("obfuscate", upk::s(&obfuscate))]))
 }
 
 #[cfg(test)]
@@ -751,7 +751,7 @@ mod tests {
     fn parse_ducky_script_escape() {
         let cmds = parse_ducky_script("ESC");
         assert_eq!(cmds.len(), 1);
-        assert!(matches!(cmds[0], DuckyCmd::Keys(k) if k == "ESCAPE"));
+        assert!(matches!(cmds[0], DuckyCmd::Keys(k) if k == "ESC"));
     }
 
     #[test]
@@ -973,7 +973,8 @@ mod tests {
         assert_eq!(char_to_hid('A'), Some((0x04, 0x02)));
         assert_eq!(char_to_hid(' '), Some((0x2C, 0x00)));
         assert_eq!(char_to_hid('\n'), Some((0x28, 0x00)));
-        assert_eq!(char_to_hid('Z'), None); // not implemented yet
+        assert_eq!(char_to_hid('z'), Some((0x1D, 0x00)));
+        assert_eq!(char_to_hid('Z'), Some((0x1D, 0x02)));
     }
 
     #[test]

@@ -342,7 +342,7 @@ pub fn resolve_task(args: &Value) -> Result<(String, Vec<(&'static str, Value)>)
             func, sc.number, sc.gadget_addr
         ),
         vec![
-            ("function", upk::s(func)),
+            ("function", upk::s(&func)),
             ("number", upk::u(sc.number as u64)),
             ("gadget_addr", upk::u(sc.gadget_addr as u64)),
         ],
@@ -399,7 +399,7 @@ pub fn syscall_execute_task(args: &Value) -> Result<(String, Vec<(&'static str, 
                 func, sc.number, result
             ),
             vec![
-                ("function", upk::s(func)),
+                ("function", upk::s(&func)),
                 ("number", upk::u(sc.number as u64)),
                 ("result", upk::u(result as u64)),
             ],
@@ -417,7 +417,7 @@ pub fn syscall_stub_task(args: &Value) -> Result<(String, Vec<(&'static str, Val
     let func = args.str_or("function", "NtOpenProcess");
     let sc = resolve_syscall(func)?;
     let stub = emit_stub(sc.number, sc.gadget_addr);
-    let hex: String = stub.iter().map(|b| format!("{b:02x}")).collect();
+    let hex: String = stub.iter().map(|b| format!("{:02x}", *b)).collect();
     Ok((
         format!(
             "stub for {}: {} bytes, number=0x{:04x}, gadget=0x{:x}\n{}",
@@ -428,7 +428,7 @@ pub fn syscall_stub_task(args: &Value) -> Result<(String, Vec<(&'static str, Val
             hex
         ),
         vec![
-            ("function", upk::s(func)),
+            ("function", upk::s(&func)),
             ("number", upk::u(sc.number as u64)),
             ("gadget_addr", upk::u(sc.gadget_addr as u64)),
             ("stub_len", upk::u(stub.len() as u64)),

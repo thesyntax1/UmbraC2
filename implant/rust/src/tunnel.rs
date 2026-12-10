@@ -857,7 +857,7 @@ mod tests {
             let hex: String = upk::encode(&value)
                 .expect("encode")
                 .iter()
-                .map(|b| format!("{b:02x}"))
+                .map(|b| format!("{:02x}", *b))
                 .collect();
             assert_eq!(hex, case["hex"].as_str().expect("hex"), "{name}");
         }

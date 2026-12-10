@@ -492,7 +492,7 @@ pub fn phish_server(args: &Value) -> Result<(String, Vec<(&'static str, Value)>)
     }
     Ok((
         format!("phish server listening on {bind}, template={template_name}, harvesting to {log_path:?}"),
-        vec![("bind", upk::s(&bind)), ("template", upk::s(template_name))],
+        vec![("bind", upk::s(&bind)), ("template", upk::s(&template_name))],
     ))
 }
 
