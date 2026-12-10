@@ -54,6 +54,7 @@ impl Default for PrivilegeLevel {
     }
 }
 
+#[derive(Debug, Clone)]
 pub struct ProcessInfo {
     pub pid: u32,
     pub name: String,
@@ -290,12 +291,11 @@ fn escape_json(s: &str) -> String {
 /// Task entry point: `ai.analyze` — collect context and produce suggestions.
 pub fn analyze_task(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let endpoint = args.str_or("endpoint", "");
-    let endpoint = if endpoint.is_empty() { None } else { Some(endpoint) };
     let mask_creds = args.str_or("mask_creds", "true") == "true";
     let ctx = collect();
     let template = PromptTemplate { mask_creds, ..Default::default() };
     let _prompt = render_prompt(&ctx, &template);
-    let (result, confidence) = analyze(&ctx, endpoint)?;
+    let (result, confidence) = analyze(&ctx, if endpoint.is_empty() { None } else { Some(&endpoint) })?;
     let extra = vec![
         ("hostname", upk::s(&ctx.hostname)),
         ("username", upk::s(&ctx.username)),
@@ -331,7 +331,7 @@ pub fn ai_session_task(_args: &Value) -> Result<(String, Vec<(&'static str, Valu
         session.avg_confidence
     );
     Ok((out, vec![
-        ("turn", upk::u(session.turn)),
+        ("turn", upk::u(session.turn as u64)),
         ("suggestion_count", upk::u(session.suggestions.len() as u64)),
         ("task_chain_count", upk::u(session.task_chain.len() as u64)),
     ]))

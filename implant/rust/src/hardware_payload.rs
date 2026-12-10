@@ -606,7 +606,7 @@ pub fn hardware_ducky(args: &Value) -> Result<(String, Vec<(&'static str, Value)
     let compiler = DuckyScriptCompiler::new();
     let _hid_reports = compiler.compile(&cmds);
     Ok((
-        format!("DuckyScript payload ({cmds} commands, obfuscation={obfuscate}):\n{rendered}"),
+        format!("DuckyScript payload ({} commands, obfuscation={obfuscate}):\n{rendered}", cmds.len()),
         vec![
             ("command_count", upk::u(cmds.len() as u64)),
             ("payload", upk::s(payload)),
@@ -621,9 +621,9 @@ pub fn hardware_compile_task(args: &Value) -> Result<(String, Vec<(&'static str,
     let cmds = parse_ducky_script(&script);
     let mut compiler = DuckyScriptCompiler::new();
     let reports = compiler.compile(&cmds);
-    let hex: String = reports.iter().flat_map(|r| r.iter().map(|b| format!("{b:02x}"))).collect();
+    let hex: String = reports.iter().flat_map(|r| r.iter().map(|b| format!("{:02x}", *b))).collect();
     Ok((
-        format!("Compiled {cmds} commands into {} HID report bytes:\n{}", reports.len(), hex),
+        format!("Compiled {} commands into {} HID report bytes:\n{}", cmds.len(), reports.len(), hex),
         vec![
             ("command_count", upk::u(cmds.len() as u64)),
             ("report_bytes", upk::u(reports.len() as u64)),
@@ -666,7 +666,7 @@ pub fn hardware_wifipineapple(args: &Value) -> Result<(String, Vec<(&'static str
         ),
         vec![
             ("ssid", upk::s(&variant.ssid)),
-            ("channel", upk::u(variant.channel)),
+            ("channel", upk::u(variant.channel as u64)),
             ("security", upk::s(&variant.security)),
         ],
     ))

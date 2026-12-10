@@ -47,6 +47,20 @@ pub struct LOTLBeacon {
     pub active: bool,
 }
 
+impl Default for LOTLBeacon {
+    fn default() -> Self {
+        Self {
+            channel: LotlChannel::Slack { webhook_url: String::new() },
+            checkin_interval_secs: 300,
+            jitter_secs: 60,
+            last_checkin: None,
+            checkin_count: 0,
+            encoding: BeaconEncoding::default(),
+            active: true,
+        }
+    }
+}
+
 /// Payload encoding methods for beacon check-ins.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BeaconEncoding {
@@ -423,7 +437,7 @@ pub fn lotl_beacon_task(args: &Value) -> Result<(String, Vec<(&'static str, Valu
     Ok((
         format!("LOTL beacon created: channel={channel_type}, interval={interval}s, jitter={jitter}s, encoding={:?}, active={}", encoding, beacon.active),
         vec![
-            ("channel", upk::s(channel_type)),
+            ("channel", upk::s(&channel_type)),
             ("interval", upk::u(interval)),
             ("jitter", upk::u(jitter)),
             ("active", upk::u(1)),
