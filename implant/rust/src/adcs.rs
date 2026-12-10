@@ -12,9 +12,13 @@ use crate::upk::{self, Value};
 
 /// Sonuç: bir ADCS şablonunda tespit edilen zafiyet.
 pub struct EscResult {
+    /// ESC sınıfı (ESC1 .. ESC8).
     pub esc: &'static str,
+    /// Sertifika şablonu adı.
     pub template: String,
+    /// Şablon zafiyete karşı mı?
     pub vulnerable: bool,
+    /// İnsan tarafından okunabilir ayrıntı.
     pub detail: String,
 }
 
@@ -226,11 +230,16 @@ pub fn scan_adcs(ldap_url: &str) -> Result<(String, Vec<(&'static str, Value)>),
     all_results.extend(check_esc8(&templates));
 
     let mut out = String::new();
-    out.push_str(&format!("ADCS scan against {ldap_url}\n"));
-    out.push_str(&format!("Templates found: {}\n", templates.len()));
-    out.push_str(&format!("Vulnerabilities found: {}\n\n", all_results.len()));
+    out.push_str(&format!("ADCS scan against {ldap_url}
+"));
+    out.push_str(&format!("Templates found: {}
+", templates.len()));
+    out.push_str(&format!("Vulnerabilities found: {}
+
+", all_results.len()));
     for r in &all_results {
-        out.push_str(&format!("[{}] {}: {}\n", r.esc, r.template, r.detail));
+        out.push_str(&format!("[{}] {}: {}
+", r.esc, r.template, r.detail));
     }
 
     let extra = vec![
@@ -322,7 +331,9 @@ pub fn adcs_scan_task(args: &Value) -> Result<(String, Vec<(&'static str, Value)
 
 /// Task entry point: `adcs.status` — report ADCS scan capability.
 pub fn adcs_status_task(_args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
-    let out = "ADCS ESC1-ESC8 detection available.\\nUse adcs.scan with args.ldap_url (e.g. ldap://dc.corp.local:389).\\n".to_string();
+    let out = "ADCS ESC1-ESC8 detection available.
+Use adcs.scan with args.ldap_url (e.g. ldap://dc.corp.local:389).
+".to_string();
     Ok((out, vec![("checks", upk::u(8))]))
 }
 

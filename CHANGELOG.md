@@ -130,6 +130,30 @@ lives in `defense/` and is not built into any artefact.
 
 ### Added
 
+- **Rust beacon: 7 capability modules + unit tests** (`implant/rust/src/`):
+  - `syscall` — Windows direct/indirect syscall resolution for EDR bypass
+    (`syscall.resolve`, `syscall.list`);
+  - `adcs` — ADCS ESC1–ESC8 certificate template detection via LDAP
+    (`adcs.scan`, `adcs.status`);
+  - `eventlog` — Windows event log clearing/surgical deletion
+    (`eventlog.clear`, `eventlog.clear_all`, `eventlog.delete_by_id`,
+    `eventlog.status`);
+  - `icmp_tunnel` — ICMP echo covert channel (`icmp.send`, `icmp.recv`,
+    `icmp.status`);
+  - `cloud_escape` — GCP metadata, CI/CD env, package manager probes
+    (`cloud.scan`, `cloud.metadata`, `container.escape`, `cicd.supplychain`);
+  - `ai_agent` — LLM-driven post-exploitation suggestions (`ai.analyze`,
+    `ai.suggest`);
+  - `lotl_stager` — Slack/Discord/Telegram webhook C2 + phishing server
+    (`lotl.slack`, `lotl.discord`, `lotl.telegram`, `lotl.status`,
+    `phish.server`);
+  - `hardware_payload` — Rubber Ducky / BadUSB / Wi-Fi Pineapple payloads
+    (`hardware.ducky`, `hardware.wifipineapple`, `hardware.generate`).
+  All declared in `lib.rs`, dispatched in `task.rs`, covered by unit tests
+  and Sigma rules in `defense/sigma/`. `--locked` respected: no new crates,
+  raw FFI + existing crates only. Windows-only modules documented in
+  `docs/KNOWN-LIMITATIONS.md`.
+
 - **The console** (`console/`, `make console`): a browser for both halves of
   the product. The commands page is generated from the CLI's own argparse
   tree rather than a hand-kept list -- 180 entries, 155 runnable -- so a

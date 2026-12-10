@@ -41,6 +41,8 @@
 //!   registry the Windows registry
 //!   beacon   the actual loop
 
+#![warn(missing_docs)]
+
 pub mod beacon;
 pub mod bof;
 pub mod baseline;

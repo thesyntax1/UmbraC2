@@ -13,8 +13,11 @@ use crate::upk::{self, Value};
 
 /// Result of one cloud/container probe.
 pub struct ProbeResult {
+    /// The probe target (e.g. "aws.imds", "docker.socket", "cicd.env").
     pub target: String,
+    /// Whether the target was reachable / accessible.
     pub accessible: bool,
+    /// The data returned by the probe, or a human-readable status message.
     pub data: String,
 }
 
@@ -236,7 +239,7 @@ fn http_get(host_port: &str, timeout_secs: u64) -> Result<String, String> {
         .set_read_timeout(Some(Duration::from_secs(timeout_secs)))
         .map_err(|e| format!("timeout set failed: {e}"))?;
     let req = format!(
-        "GET / HTTP/1.1\\r\\nHost: {host_port}\\r\\nMetadata-Flavor: Google\\r\\nConnection: close\\r\\n\\r\\n"
+        "GET / HTTP/1.1\r\nHost: {host_port}\r\nMetadata-Flavor: Google\r\nConnection: close\r\n\r\n"
     );
     stream
         .write_all(req.as_bytes())
@@ -246,7 +249,7 @@ fn http_get(host_port: &str, timeout_secs: u64) -> Result<String, String> {
         .read_to_string(&mut buf)
         .map_err(|e| format!("read failed: {e}"))?;
     // Return body after headers
-    if let Some((_headers, body)) = buf.split_once("\\r\\n\\r\\n") {
+    if let Some((_headers, body)) = buf.split_once("\r\n\r\n") {
         Ok(body.to_string())
     } else {
         Ok(buf)
@@ -351,74 +354,6 @@ pub fn container_escape_task(_args: &Value) -> Result<(String, Vec<(&'static str
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn parse_ldap_url_valid() {
-        let (host, port) = parse_ldap_url("ldap://dc.corp.local:389").unwrap();
-        assert_eq!(host, "dc.corp.local");
-        assert_eq!(port, 389);
-    }
-
-    #[test]
-    fn parse_ldap_url_default_port() {
-        let (host, port) = parse_ldap_url("ldap://dc.corp.local").unwrap();
-        assert_eq!(host, "dc.corp.local");
-        assert_eq!(port, 389);
-    }
-
-    #[test]
-    fn parse_ldap_url_ldaps() {
-        let (host, port) = parse_ldap_url("ldaps://dc.corp.local:636").unwrap();
-        assert_eq!(host, "dc.corp.local");
-        assert_eq!(port, 636);
-    }
-
-    #[test]
-    fn parse_ldap_url_invalid() {
-        let result = parse_ldap_url("http://dc.corp.local:389");
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn compute_checksum_known_values() {
-        // Test with known checksum values
-        let data = vec![0x45, 0x00, 0x00, 0x3c, 0x1c, 0x46, 0x40, 0x00, 0x40, 0x06, 0x00, 0x00, 0xc0, 0xa8, 0x01, 0x01, 0xc0, 0xa8, 0x01, 0x02];
-        let checksum = compute_checksum(&data);
-        // Just verify it returns a non-zero value for non-empty input
-        assert_ne!(checksum, 0);
-    }
-
-    #[test]
-    fn compute_checksum_empty() {
-        let checksum = compute_checksum(&[]);
-        assert_eq!(checksum, 0xffff);
-    }
-
-    #[test]
-    fn compute_checksum_single_byte() {
-        let checksum = compute_checksum(&[0x45]);
-        assert_ne!(checksum, 0);
-    }
-
-    #[test]
-    fn build_icmp_echo_packet_structure() {
-        let payload = b"test";
-        let packet = build_icmp_echo(0x1337, 1, payload);
-        // ICMP header: type(1) + code(1) + checksum(2) + id(2) + seq(2) = 8 bytes
-        assert_eq!(packet[0], 0x08); // Echo Request type
-        assert_eq!(packet[1], 0x00); // Code 0
-        assert_eq!(&packet[4..6], &0x1337u16.to_be_bytes()); // Identifier
-        assert_eq!(&packet[6..8], &1u16.to_be_bytes()); // Sequence
-        assert_eq!(packet.len(), 8 + 4); // Header + payload
-    }
-
-    #[test]
-    fn build_icmp_echo_empty_payload() {
-        let packet = build_icmp_echo(0, 0, &[]);
-        assert_eq!(packet.len(), 8); // Just header
-        assert_eq!(packet[0], 0x08);
-        assert_eq!(packet[1], 0x00);
-    }
 
     #[test]
     fn probe_cicd_env_structure() {

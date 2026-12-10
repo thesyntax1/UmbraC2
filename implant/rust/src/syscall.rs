@@ -15,7 +15,9 @@ use crate::upk::{self, Value};
 
 /// A resolved syscall: number and the address of the `syscall; ret` gadget.
 pub struct Syscall {
+    /// The syscall number (the value loaded into `eax` before `syscall`).
     pub number: u16,
+    /// The address of the `syscall; ret` gadget inside ntdll.
     pub gadget_addr: usize,
 }
 

@@ -129,7 +129,7 @@ fn ask_llm(endpoint: &str, ctx: &HostContext) -> Result<String, String> {
         prompt.replace('\\"', "\\\\\\\"").replace('\\n', "\\\\n")
     );
     let request = format!(
-        "POST / HTTP/1.1\\r\\nHost: {}\\r\\nContent-Type: application/json\\r\\nContent-Length: {}\\r\\nConnection: close\\r\\n\\r\\n{}",
+        "POST / HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         endpoint,
         body.len(),
         body
@@ -137,6 +137,11 @@ fn ask_llm(endpoint: &str, ctx: &HostContext) -> Result<String, String> {
     // Raw TCP connect + send; the beacon's transport layer handles TLS when configured.
     // For now return the request as a placeholder the operator can send manually.
     Ok(format!("LLM_REQUEST_READY\\n{endpoint}\\n{request}"))
+}
+
+/// Escape a string for safe inclusion in a JSON string value.
+fn escape_json(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "\\r")
 }
 
 /// Task entry point: `ai.analyze` — collect context and produce suggestions.

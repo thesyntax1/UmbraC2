@@ -6,7 +6,7 @@
 //!
 //! Not: ICMP raw soketler genellikle root/Administrator yetkisi gerektirir.
 
-use std::net::{Ipv4Addr, UdpSocket};
+use std::net::UdpSocket;
 use std::time::Duration;
 use crate::upk::{self, Value};
 
@@ -49,8 +49,6 @@ fn compute_checksum(data: &[u8]) -> u16 {
 #[cfg(unix)]
 fn send_icmp(target: &str, payload: &[u8]) -> Result<String, String> {
     use std::net::SocketAddr;
-    use std::os::unix::net::UnixDatagram;
-    use std::os::unix::io::AsRawFd;
 
     let addr: SocketAddr = target.parse().map_err(|e| format!("bad address {target}: {e}"))?;
     let socket = match std::net::UdpSocket::bind("0.0.0.0:0") {
