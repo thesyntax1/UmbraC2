@@ -1,0 +1,36 @@
+title: UmbraC2 Token Theft and Impersonation
+id: 7f8a9b0c-1d2e-4f3a-4b5c-6d7e8f9a0b1c
+name: umbra_process_token
+status: experimental
+level: high
+description: >
+  Detects token theft: `OpenProcessToken` followed by `DuplicateTokenEx`
+  and `ImpersonateLoggedOnUser` against a non-system process.  UmbraC2 does
+  this through `process.token` to run as another user.  The impersonation
+  persists until the beacon reverts to itself.
+references:
+  - implant/rust/src/proc.rs (steal_token)
+  - defense/telemetry/telemetry-map.md (section 1)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.t1134.001
+  - attack.t1134
+logsource:
+  category: process_access
+  product: windows
+detection:
+  selection_open:
+    CallTrace|contains: 'OpenProcessToken'
+  selection_duplicate:
+    CallTrace|contains: 'DuplicateTokenEx'
+  selection_impersonate:
+    CallTrace|contains: 'ImpersonateLoggedOnUser'
+  condition: selection_open and selection_duplicate and selection_impersonate
+falsepositives:
+  - Legitimate run-as or service accounts that impersonate a user (they
+    usually come from a known service binary, not from a staged copy).
+fields:
+  - SourceImage
+  - TargetImage
+  - User

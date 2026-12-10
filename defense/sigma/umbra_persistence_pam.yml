@@ -1,0 +1,33 @@
+title: UmbraC2 Persistence — PAM Module
+id: 4c5d6e7f-8a9b-4c0d-1e2f-3a4b5c6d7e8f
+name: umbra_persistence_pam
+status: experimental
+level: high
+description: >
+  Detects modification of /etc/pam.d files to load an implant module.
+  UmbraC2 installs this through `persist` with method `pam.module`,
+  so every PAM-authenticated login runs the implant.  Requires root.
+references:
+  - implant/rust/src/persist.rs (pam.module)
+  - defense/telemetry/telemetry-map.md (section 2)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.t1556.004
+logsource:
+  category: file_write
+  product: linux
+detection:
+  selection:
+    TargetFilename|endswith:
+      - '/etc/pam.d/sudo'
+      - '/etc/pam.d/sshd'
+      - '/etc/pam.d/login'
+    Details|contains: 'optional'
+  condition: selection
+falsepositives:
+  - Legitimate PAM configuration changes (rare; they do not load arbitrary modules).
+fields:
+  - TargetFilename
+  - Details
+  - User

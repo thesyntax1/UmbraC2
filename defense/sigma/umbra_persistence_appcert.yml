@@ -1,0 +1,32 @@
+title: UmbraC2 Persistence — AppCert DLLs
+id: 2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d
+name: umbra_persistence_appcert
+status: experimental
+level: high
+description: >
+  Detects AppCert DLL registration (HKLM\System\CurrentControlSet\Control\Session Manager\AppCertDLLs).
+  AppCert DLLs are loaded by CreateProcess into every new process, so the
+  implant rides every program start.  UmbraC2 installs this through
+  `persist` with method `registry.appcert`.
+references:
+  - implant/rust/src/persist.rs (registry.appcert)
+  - defense/telemetry/telemetry-map.md (section 1)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.t1547.010
+logsource:
+  category: registry_set
+  product: windows
+detection:
+  selection:
+    TargetObject|endswith:
+      - '\\SYSTEM\\CurrentControlSet\\Control\\Session Manager'
+    Details|contains: 'AppCertDLLs'
+  condition: selection
+falsepositives:
+  - Legitimate software that registers AppCert DLLs (rare outside of malware).
+fields:
+  - TargetObject
+  - Details
+  - User

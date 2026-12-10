@@ -1,0 +1,31 @@
+title: UmbraC2 Persistence — SSH authorized_keys
+id: 3b4c5d6e-7f8a-4b9c-0d1e-2f3a4b5c6d7e
+name: umbra_persistence_ssh_keys
+status: experimental
+level: medium
+description: >
+  Detects a new entry in ~/.ssh/authorized_keys that runs a command.
+  UmbraC2 installs this through `persist` with method `ssh.authorized_keys`,
+  so every SSH login executes the implant.
+references:
+  - implant/rust/src/persist.rs (ssh.authorized_keys)
+  - defense/telemetry/telemetry-map.md (section 2)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.t1098.004
+logsource:
+  category: file_create
+  product: linux
+detection:
+  selection:
+    TargetFilename|endswith: '/.ssh/authorized_keys'
+  filter:
+    # The implant line contains a marker; legitimate keys do not.
+    TargetFilename|contains: 'implant@umbra'
+  condition: selection and not filter
+falsepositives:
+  - Legitimate SSH key additions (they do not contain a command= prefix).
+fields:
+  - TargetFilename
+  - User

@@ -1,0 +1,28 @@
+title: UmbraC2 Persistence — macOS StartupItem
+id: 5d6e7f8a-9b0c-4d1e-2f3a-4b5c6d7e8f9a
+name: umbra_persistence_startupitem
+status: experimental
+level: medium
+description: >
+  Detects a new StartupItem directory in /Library/StartupItems.
+  UmbraC2 installs this through `persist` with method `launchd.startupitem`,
+  so the implant runs at every boot.  Requires administrator rights.
+references:
+  - implant/rust/src/persist.rs (launchd.startupitem)
+  - defense/telemetry/telemetry-map.md (section 1)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.t1547.013
+logsource:
+  category: file_create
+  product: macos
+detection:
+  selection:
+    TargetFilename|startswith: '/Library/StartupItems/'
+  condition: selection
+falsepositives:
+  - Legitimate StartupItems installed by software (they are rare on modern macOS).
+fields:
+  - TargetFilename
+  - User

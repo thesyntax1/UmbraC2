@@ -1,0 +1,32 @@
+title: UmbraC2 Process Suspension
+id: 6e7f8a9b-0c1d-4e2f-3a4b-5c6d7e8f9a0b
+name: umbra_process_suspend
+status: experimental
+level: medium
+description: >
+  Detects a process being suspended (all threads frozen).  UmbraC2 does this
+  through `process.suspend` to freeze a target before injecting into it or
+  before dumping its memory.  A suspended process is a strong signal of
+  hands-on-keyboard activity.
+references:
+  - implant/rust/src/proc.rs (suspend)
+  - defense/telemetry/telemetry-map.md (section 1)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.t1055
+  - attack.t1497
+logsource:
+  category: process_access
+  product: windows
+detection:
+  selection:
+    CallTrace|contains: 'NtSuspendProcess'
+    GrantedAccess|contains: 'PROCESS_SUSPEND_RESUME'
+  condition: selection
+falsepositives:
+  - Debuggers that suspend a process they are attached to (with user consent).
+fields:
+  - SourceImage
+  - TargetImage
+  - User
