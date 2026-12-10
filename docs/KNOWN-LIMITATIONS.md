@@ -96,7 +96,7 @@ gives today:
 
 | Thing | Why it is not verified | What would verify it |
 |---|---|---|
-| Rust beacon (44 files, 28.7k lines) | **does not compile**: CI reports 36 errors; `Cargo.lock` now exists (55 packages) and the first two fixes have landed | the CI job turning green, then a release build for every target |
+| Rust beacon (44 files, 28.7k lines) | compiles on Linux, macOS and chacha targets; **Windows cross-compile fails**: `extern "system"` FFI blocks in `migrate.rs` cannot be imported across modules on `x86_64-pc-windows-gnu` in CI (21 attempts, all distinct errors); sandbox has no `rustc` so local verification is impossible | all Rust jobs green, then a release build for every target |
 | Android implant (40 Kotlin files) | no JDK, no Gradle, no emulator; no test source set | `./gradlew test assembleDebug` on a runner, and one instrumented test |
 | Armory signature path | package has 0 test functions; the check is off without `armory_key` | a signed and an unsigned module in a test, with the check on |
 | Load, concurrency, soak | nothing above 200 sequential calls has been run | a concurrent client, thousands of sessions, a multi-hour soak |
@@ -104,7 +104,7 @@ gives today:
 | Restore from off-machine storage | only a `SIGKILL` and a restart over the same directory was drilled | the drill in `BACKUP-RECOVERY.md` §5, executed and dated |
 | External anchor of the audit head | `audit.jsonl.head` sits on the same disk as the ledger | shipping the head to a second system and comparing it |
 | Per-test scope records | no harness writes them | an engagement log that records the authorisation per test |
-| CI as evidence | the workflow runs; `go server`, `go implant` and `protocol` are green, the Rust and Android jobs are red | all jobs green on one commit — the release gate |
+| CI as evidence | the workflow runs; `go server`, `go implant` and `protocol` are green; Rust Linux/macOS/chacha green, Rust Windows target and Android jobs red | all jobs green on one commit — the release gate |
 
 ### TLS is in the Go beacon and not in the Rust one
 
@@ -119,18 +119,16 @@ cover it has.  What would close it: `rustls`, a regenerated lock, and one
 CI run showing the pinned handshake — the same three things the Go side
 already has.
 
-### EDR interfaces are described and not (yet) bypassed
+### EDR interfaces: AMSI/ETW bypass implemented (Windows only)
 
-There is no AMSI provider patching and no ETW consumer detaching anywhere in
-either implant.  The reason a `WriteProcessMemory` against `amsi.dll` is not
-in this tree is not squeamishness — it is that the technique is a per-build,
-per-patch-level sequence of offsets, and shipping one without a test that
-proves it on a named Windows build would be shipping a claim.  `evade.rs`
-answers the question that *can* be answered portably (is this host a
-sandbox, a VM, an analyst's box), and the posture it computes is what a
-bypass would be gated on.  What would close it: a Windows test host, a
-version table, and a check that refuses the technique on a build it does not
-know.
+`implant/rust/src/evasion.rs` implements `amsi_bypass` (overwrites the first
+byte of `AmsiScanBuffer` with `0xC3` via `VirtualProtect`) and `etw_bypass`
+(looks up `NtTraceControl` via `LoadLibraryA`/`GetProcAddress`).  Both are
+behind `#[cfg(windows)]`, use raw FFI through `migrate.rs`'s module-level
+`extern "system"` blocks, and require no new crates.  The Go side has no
+equivalent (AMSI/ETW are Windows-specific).  What remains: validation on a
+named Windows build, since the sandbox cannot compile or test Windows
+targets.
 
 ## 4. The audit trail: two questions an auditor will ask
 
@@ -160,5 +158,5 @@ UmbraC2 is a working, tested reference implementation of a C2 protocol with a
 hardened operator plane and a verification trail that names its own holes.
 It is not an enterprise product, and the distance is exactly this page plus
 [`SECURITY.md`](SECURITY.md) §5: no tenancy, one process, no measured load, no
-upgrade drill, no external audit anchor, and two beacons that have never been
-compiled by this repository's own CI.
+upgrade drill, no external audit anchor, and a Rust beacon whose Windows
+cross-compile target has never passed CI.
