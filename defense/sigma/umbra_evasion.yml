@@ -1,0 +1,59 @@
+title: UmbraC2 Evasion — Sleep Masking and AMSI/ETW Blunting
+id: 4f6a8b2c-1d3e-4f5a-9b7c-2a3d4e5f6a7b
+name: umbra_evasion
+status: experimental
+level: medium
+description: >
+  Detects the evasion primitives UmbraC2 uses: `VirtualProtect` called on a
+  region the process just allocated (sleep masking flips pages between
+  NOACCESS/DECOMMIT and back), and `AmsiScanBuffer` first-byte patching
+  (0xC3, "RET") or `NtTraceControl` lookup (ETW bypass).  The sleep mask is
+  invisible on disk -- it is a pair of VirtualProtect calls bracketing a
+  sleep -- so this rule is most useful on hosts with API call tracing enabled.
+references:
+  - implant/rust/src/evasion.rs (amsi_bypass, etw_bypass)
+  - implant/rust/src/beacon.rs (sleep_masked, sleep_hide, sleep_reveal)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.t1562.001
+  - attack.t1562.002
+  - attack.t1055
+logsource:
+  category: process_access
+  product: windows
+detection:
+  selection_virtualprotect_noaccess:
+    CallTrace|contains:
+      - 'VirtualProtect'
+    Protection|contains:
+      - 'PAGE_NOACCESS'
+      - 'PAGE_GUARD'
+  selection_amsi_patch:
+    CallTrace|contains:
+      - 'VirtualProtect'
+    ModuleImage|endswith:
+      - '\\amsi.dll'
+  condition: selection_virtualprotect_noaccess or selection_amsi_patch
+falsepositives:
+  - Legitimate software that marks its own pages no-access (packers, some DRM).
+  - Debuggers that protect memory regions they are inspecting.
+fields:
+  - SourceImage
+  - TargetImage
+  - ModuleImage
+  - Protection
+  - User
+
+# ---- notes --------------------------------------------------------
+
+# Sleep masking (Ekko-class) leaves almost no artefact: the pages are
+# decommitted or marked no-access before the nap and restored after.  The only
+# trace is the VirtualProtect pair.  If you cannot trace API calls, the
+# behavioural proxy is a process that allocates memory, never writes anything
+# to disk, and makes regular outbound connections -- that is the beacon shape,
+# and `umbra_beacon_http_checkin.yml` / `umbra_dns_tunnel_txt.yml` cover the
+# network side of it.
+
+# The AMSI/ETW bypass is Windows-only and requires a named Windows build to
+# validate offsets; see docs/KNOWN-LIMITATIONS.md.

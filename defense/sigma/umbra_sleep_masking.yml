@@ -1,0 +1,48 @@
+title: UmbraC2 Sleep Masking (Ekko-class) Behaviour
+id: 7b3e9c1a-5f4d-4e6b-8a2d-1c3f4e5a6b7c
+name: umbra_sleep_masking
+status: experimental
+level: medium
+description: >
+  Detects the sleep-masking behaviour of the UmbraC2 Rust beacon: a process
+  repeatedly calls VirtualProtect to mark its own memory pages no-access or
+  decommit them, sleeps, then restores the protections.  The pages are invisible
+  to memory scanners during the sleep, which is the entire point of the
+  technique; the detectable artefact is the protect/restore pair itself.
+references:
+  - implant/rust/src/beacon.rs (sleep_masked, sleep_hide, sleep_reveal)
+  - implant/rust/src/evasion.rs
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.t1562.001
+  - attack.t1055
+logsource:
+  category: process_access
+  product: windows
+detection:
+  selection_protect_cycle:
+    CallTrace|contains|all:
+      - 'VirtualProtect'
+    Protection|contains|all:
+      - 'PAGE_NOACCESS'
+      - 'PAGE_READWRITE'
+  condition: selection_protect_cycle
+falsepositives:
+  - Garbage-collected runtimes and JITs that protect/unprotect their heaps.
+  - Legitimate packers and protectors.
+fields:
+  - SourceImage
+  - Protection
+  - User
+
+# ---- notes --------------------------------------------------------
+
+# This rule fires on the *pattern*, not a string: the beacon sleeps for the
+# configured interval (default seconds), flips protections before and after,
+# and repeats.  A host that sees VirtualProtect PAGE_NOACCESS followed by
+# PAGE_READWRITE on the same address range, repeatedly, at regular intervals,
+# is a sleep-masking beacon.
+
+# Pair this with `umbra_beacon_http_checkin.yml`: the same process that masks
+# its memory is the one making regular outbound check-ins.

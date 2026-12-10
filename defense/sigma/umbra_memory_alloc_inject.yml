@@ -1,0 +1,65 @@
+title: UmbraC2 Memory Allocation Followed by Injection
+id: 9c2a4f1e-3d8b-4c7a-9e12-5f6a7b8c9d0e
+name: umbra_memory_alloc_inject
+status: experimental
+level: high
+description: >
+  A process calls `VirtualAllocEx` (or `VirtualAlloc`/`NtAllocateVirtualMemory`)
+  on another process, writes memory into it (`WriteProcessMemory` / `NtWriteVirtualMemory`)
+  and then starts a thread in that target (`CreateRemoteThread` / `NtCreateThreadEx` /
+  `RtlCreateUserThread`).  That three-call sequence -- allocate, write, execute --
+  is what UmbraC2's `inject`, `migrate` and `hollow` tasks all perform, and it is
+  the single most visible behaviour of a cross-process implant.
+references:
+  - implant/rust/src/post.rs (VirtualAllocEx, WriteProcessMemory, CreateRemoteThread)
+  - implant/rust/src/migrate.rs (hollow, hijack, apc)
+  - defense/telemetry/telemetry-map.md (section 1, remote thread row)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.t1055.002
+  - attack.t1055.012
+  - attack.t1055
+logsource:
+  category: process_access
+  product: windows
+detection:
+  selection_alloc:
+    CallTrace|contains|all:
+      - 'VirtualAllocEx'
+      - 'VirtualAlloc'
+      - 'NtAllocateVirtualMemory'
+  selection_write:
+    CallTrace|contains|all:
+      - 'WriteProcessMemory'
+      - 'NtWriteVirtualMemory'
+  selection_thread:
+    CallTrace|contains|all:
+      - 'CreateRemoteThread'
+      - 'NtCreateThreadEx'
+      - 'RtlCreateUserThread'
+  condition: selection_alloc and selection_write and selection_thread
+falsepositives:
+  - Debuggers, profilers and memory-analysis tools that inject threads with consent.
+  - Legitimate remote code injection products (some EDR agents themselves do this).
+fields:
+  - SourceImage
+  - TargetImage
+  - GrantedAccess
+  - StartModule
+  - StartAddress
+  - User
+
+# ---- notes --------------------------------------------------------
+
+# The rule looks for the API *sequence* in one call trace, not three separate
+# events.  If your EDR emits one event per API, join them on SourceImage,
+# TargetImage and a short time window (the implant does all three within
+# milliseconds of each other).
+
+# What to pull when this fires:
+# 1. The memory of SourceImage and TargetImage (a live minidump is best).
+# 2. The staged copy on disk (see umbra_staged_copy.yml) -- the beacon almost
+#    always arrived there first.
+# 3. The persistence entry that launched the staged copy (Run key, scheduled
+#    task, service).

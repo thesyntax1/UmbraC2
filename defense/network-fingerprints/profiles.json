@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "generated_from": "implant/rust/src/profile.rs, implant/go/internal/link/",
+  "transports": {
+    "http": {
+      "default_path": "/api/v1/beacon",
+      "method": "POST",
+      "content_type": "application/octet-stream",
+      "header_order": ["Host", "User-Agent", "Content-Type", "Content-Length"],
+      "tls": "optional (mutual TLS via tls_listen)",
+      "detectable_by": ["http-headers.md", "ja3-ja4.md", "timing.md"]
+    },
+    "websocket": {
+      "upgrade": "websocket",
+      "handshake_headers": ["Host", "User-Agent", "Upgrade", "Connection", "Sec-WebSocket-Key"],
+      "tls": "terminated by proxy or server",
+      "detectable_by": ["http-headers.md", "ja3-ja4.md", "timing.md"]
+    },
+    "dns_tunnel": {
+      "encoding": "base32 labels with numeric prefix",
+      "answer_type": "TXT",
+      "detectable_by": ["timing.md", "resolver logs"]
+    },
+    "raw_tcp_layer3": {
+      "frame_shape": "AEAD prelude + padded payload",
+      "flow": "persistent",
+      "detectable_by": ["timing.md"]
+    }
+  },
+  "ja3_ja4": {
+    "stable_per_build": true,
+    "randomised": false,
+    "sources": ["implant/rust/src/profile.rs", "implant/go/internal/link/"]
+  },
+  "timing": {
+    "interval_operator_chosen": true,
+    "jitter_bounded": true,
+    "sleep_masking_gap": "visible as periodic silence"
+  }
+}

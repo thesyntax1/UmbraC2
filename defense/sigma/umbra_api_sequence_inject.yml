@@ -1,0 +1,55 @@
+title: UmbraC2 API Call Sequence — Allocate, Write, Execute
+id: 1e3a7b5c-9d2f-4e8a-9f1b-4c5d6e7f8a9b
+name: umbra_api_sequence_inject
+status: experimental
+level: critical
+description: >
+  Detects the exact three-API sequence UmbraC2 uses for cross-process injection:
+  `VirtualAllocEx` (PAGE_EXECUTE_READWRITE or PAGE_READWRITE followed by a
+  `VirtualProtect` to PAGE_EXECUTE_READ), then `WriteProcessMemory`, then
+  `CreateRemoteThread`.  The combination is rare in legitimate software and is
+  the fingerprint of `inject.hollow`, `inject.hijack`, `inject.apc` and the
+  reflective loader paths.
+references:
+  - implant/rust/src/post.rs
+  - implant/rust/src/migrate.rs
+  - implant/rust/src/evasion.rs (VirtualProtect is also the AMSI/ETW bypass primitive)
+author: UmbraC2 defence pack
+date: 2026/10/26
+tags:
+  - attack.t1055.002
+  - attack.t1055.012
+  - attack.t1620
+logsource:
+  category: process_access
+  product: windows
+detection:
+  selection_alloc_rwx:
+    CallTrace|contains:
+      - 'VirtualAllocEx'
+    Protection|contains:
+      - 'PAGE_EXECUTE_READWRITE'
+      - 'PAGE_EXECUTE_READ'
+  selection_write:
+    CallTrace|contains:
+      - 'WriteProcessMemory'
+  selection_thread:
+    CallTrace|contains:
+      - 'CreateRemoteThread'
+  condition: selection_alloc_rwx and selection_write and selection_thread
+falsepositives:
+  - JIT compilers and some legitimate injectors (debuggers, profilers).
+fields:
+  - SourceImage
+  - TargetImage
+  - Protection
+  - StartAddress
+  - User
+
+# ---- notes --------------------------------------------------------
+
+# UmbraC2's AMSI/ETW bypass (defense/sigma/umbra_evasion.yml) uses the same
+# VirtualProtect primitive, so a host that fires both rules in quick
+# succession is a strong signal: the beacon allocated RWX memory, wrote a
+# payload, started a thread, and then flipped page protections to blind a
+# memory scanner.

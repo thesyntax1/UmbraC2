@@ -1082,6 +1082,80 @@ and reported, never silently treated as "nothing is installed".
 The full matrix — every operation, every failure, and which platform row is
 NOT VERIFIED — is in [`PERSIST-STATE.md`](PERSIST-STATE.md).
 
+## 6b. Countermeasures — detecting the framework's own evasion techniques
+
+Every evasion the implant performs leaves a behavioural trace.  This section
+maps each technique to the detector that can see it, and to the rule in
+`defense/sigma/` that implements the detector.
+
+### Sleep masking (Ekko-class)
+
+**What the implant does.**  Before each sleep it calls `VirtualProtect` to mark
+its own pages `PAGE_NOACCESS` (or decommits them), sleeps, then restores the
+protections.  A memory scanner that runs during the nap finds nothing.
+
+**What the defender sees.**  The protect/restore pair itself — a process that
+repeatedly flips its own memory between `PAGE_NOACCESS` and `PAGE_READWRITE`
+at regular intervals.  The network side gives the same host away: it checks
+in on a bounded cadence right after each nap.
+
+**Detector.**  `defense/sigma/umbra_sleep_masking.yml` (VirtualProtect cycle)
+paired with `defense/sigma/umbra_beacon_http_checkin.yml` (the check-in that
+follows the nap).  Telemetry: API call tracing / process access events.
+
+**Hardening advice.**  Keep sleep obfuscation on (`UMBRA_SLEEP_OBFUSCATE=0`
+switches it off).  A beacon that checks in on a metronome is easy to signature;
+the mask makes the memory side quiet, but not the timing side.
+
+### AMSI bypass
+
+**What the implant does.**  `amsi_bypass` flips the first byte of
+`AmsiScanBuffer` to `0xC3` (RET) via `VirtualProtect`, so the AMSI scan always
+returns "clean".  Windows only; raw FFI, no new crates.
+
+**What the defender sees.**  `VirtualProtect` called with a protection change
+on a page inside `amsi.dll`, or a call trace that patches the first byte of an
+exported AMSI function.
+
+**Detector.**  `defense/sigma/umbra_evasion.yml` (`selection_amsi_patch`).
+Telemetry: API call tracing on `amsi.dll` module loads.
+
+### ETW bypass
+
+**What the implant does.**  `etw_bypass` looks up `NtTraceControl` via
+`LoadLibraryA`/`GetProcAddress` so the operator can switch ETW off.  Windows
+only.
+
+**What the defender sees.**  `LoadLibraryA("ntdll.dll")` followed by
+`GetProcAddress(..., "NtTraceControl")` from a non-Microsoft image.
+
+**Detector.**  `defense/sigma/umbra_evasion.yml`.  Telemetry: API call tracing.
+
+### Cross-process injection (hollow / hijack / APC)
+
+**What the implant does.**  `inject.hollow`, `inject.hijack`, `inject.apc`
+and the reflective loader all run the same three-API sequence:
+`VirtualAllocEx` → `WriteProcessMemory` → `CreateRemoteThread` (or the
+`Nt*` equivalents).
+
+**What the defender sees.**  A process allocating RWX memory in another
+process, writing into it, and starting a thread there — the classic injection
+trio.
+
+**Detector.**  `defense/sigma/umbra_memory_alloc_inject.yml` and
+`defense/sigma/umbra_api_sequence_inject.yml`.  Telemetry: Sysmon 8
+(CreateRemoteThread), Sysmon 10 (ProcessAccess), API call tracing.
+
+### What none of these rules catch
+
+A rule is only as good as the log it reads.  If your fleet does not ship API
+call tracing, the sleep mask and the AMSI/ETW bypass are invisible; the
+detective control then falls back to the behavioural proxy: a process that
+allocates memory, writes nothing to disk, and makes regular outbound
+connections.  That proxy is covered by `umbra_beacon_http_checkin.yml` and
+`umbra_dns_tunnel_txt.yml` — the network side of the beacon, which the implant
+cannot hide.
+
 ## 7. Reporting a vulnerability
 
 Open a private security advisory on the repository (or contact the maintainer
