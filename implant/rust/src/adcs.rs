@@ -325,3 +325,195 @@ pub fn adcs_status_task(_args: &Value) -> Result<(String, Vec<(&'static str, Val
     let out = "ADCS ESC1-ESC8 detection available.\\nUse adcs.scan with args.ldap_url (e.g. ldap://dc.corp.local:389).\\n".to_string();
     Ok((out, vec![("checks", upk::u(8))]))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_template(name: &str, eku: Vec<&str>, flags: Vec<&str>, enrollment: Vec<&str>) -> CertTemplate {
+        CertTemplate {
+            name: name.to_string(),
+            eku: eku.iter().map(|s| s.to_string()).collect(),
+            flags: flags.iter().map(|s| s.to_string()).collect(),
+            enrollment_rights: enrollment.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn check_esc1_detects_any_purpose_enrollment() {
+        let templates = vec![make_template(
+            "VulnerableTemplate",
+            vec!["1.3.6.1.4.1.311.10.1.21"], // Any Purpose
+            vec![],
+            vec!["Everyone"],
+        )];
+        let results = check_esc1(&templates);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].esc, "ESC1");
+        assert!(results[0].vulnerable);
+    }
+
+    #[test]
+    fn check_esc1_not_vulnerable_no_enrollment() {
+        let templates = vec![make_template(
+            "SafeTemplate",
+            vec!["1.3.6.1.4.1.311.10.1.21"], // Any Purpose
+            vec![],
+            vec!["Administrators"],
+        )];
+        let results = check_esc1(&templates);
+        assert_eq!(results.len(), 0);
+    }
+
+    #[test]
+    fn check_esc2_detects_client_auth_no_approval() {
+        let templates = vec![make_template(
+            "ClientAuthTemplate",
+            vec!["1.3.6.1.5.5.7.3.2"], // Client Auth
+            vec![],
+            vec!["Everyone"],
+        )];
+        let results = check_esc2(&templates);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].esc, "ESC2");
+    }
+
+    #[test]
+    fn check_esc2_not_vulnerable_with_approval() {
+        let templates = vec![make_template(
+            "ApprovedTemplate",
+            vec!["1.3.6.1.5.5.7.3.2"], // Client Auth
+            vec![],
+            vec!["Certificate Approval"],
+        )];
+        let results = check_esc2(&templates);
+        assert_eq!(results.len(), 0);
+    }
+
+    #[test]
+    fn check_esc3_detects_san_editable() {
+        let templates = vec![make_template(
+            "SANTemplate",
+            vec!["1.3.6.1.5.5.7.3.2"], // Client Auth
+            vec!["EDITF_ATTRIBUTESUBJECTALTNAME2"],
+            vec!["Everyone"],
+        )];
+        let results = check_esc3(&templates);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].esc, "ESC3");
+    }
+
+    #[test]
+    fn check_esc4_detects_any_purpose() {
+        let templates = vec![make_template(
+            "AnyPurposeTemplate",
+            vec!["1.3.6.1.4.1.311.10.1.21"], // Any Purpose
+            vec![],
+            vec!["Authenticated Users"],
+        )];
+        let results = check_esc4(&templates);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].esc, "ESC4");
+    }
+
+    #[test]
+    fn check_esc5_detects_enrollment_agent() {
+        let templates = vec![make_template(
+            "EnrollmentAgentTemplate",
+            vec![
+                "1.3.6.1.5.5.7.3.2",   // Client Auth
+                "1.3.6.1.4.1.311.20.2.1", // Enrollment Agent
+            ],
+            vec![],
+            vec![],
+        )];
+        let results = check_esc5(&templates);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].esc, "ESC5");
+    }
+
+    #[test]
+    fn check_esc6_detects_approval_required() {
+        let templates = vec![make_template(
+            "ApprovalTemplate",
+            vec![],
+            vec![],
+            vec!["Certificate Approval"],
+        )];
+        let results = check_esc6(&templates);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].esc, "ESC6");
+    }
+
+    #[test]
+    fn check_esc7_detects_san_edit_flag() {
+        let templates = vec![make_template(
+            "SANEditTemplate",
+            vec![],
+            vec!["EDITF_ATTRIBUTESUBJECTALTNAME2"],
+            vec!["Everyone"],
+        )];
+        let results = check_esc7(&templates);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].esc, "ESC7");
+    }
+
+    #[test]
+    fn check_esc8_detects_web_enrollment() {
+        let templates = vec![make_template(
+            "WebTemplate",
+            vec![],
+            vec!["EDITF_ENABLEWEBENROLLMENT"],
+            vec![],
+        )];
+        let results = check_esc8(&templates);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].esc, "ESC8");
+    }
+
+    #[test]
+    fn scan_adcs_multiple_vulnerabilities() {
+        let templates = vec![
+            make_template("T1", vec!["1.3.6.1.4.1.311.10.1.21"], vec![], vec!["Everyone"]), // ESC1, ESC4
+            make_template("T2", vec!["1.3.6.1.5.5.7.3.2"], vec![], vec![]),                 // ESC2
+        ];
+        let mut all = Vec::new();
+        all.extend(check_esc1(&templates));
+        all.extend(check_esc2(&templates));
+        all.extend(check_esc3(&templates));
+        all.extend(check_esc4(&templates));
+        all.extend(check_esc5(&templates));
+        all.extend(check_esc6(&templates));
+        all.extend(check_esc7(&templates));
+        all.extend(check_esc8(&templates));
+        // T1 matches ESC1 and ESC4, T2 matches ESC2
+        assert!(all.len() >= 3);
+    }
+
+    #[test]
+    fn parse_ldap_url_valid() {
+        let (host, port) = parse_ldap_url("ldap://dc.corp.local:389").unwrap();
+        assert_eq!(host, "dc.corp.local");
+        assert_eq!(port, 389);
+    }
+
+    #[test]
+    fn parse_ldap_url_ldaps() {
+        let (host, port) = parse_ldap_url("ldaps://dc.corp.local:636").unwrap();
+        assert_eq!(host, "dc.corp.local");
+        assert_eq!(port, 636);
+    }
+
+    #[test]
+    fn parse_ldap_url_invalid_scheme() {
+        let result = parse_ldap_url("http://dc.corp.local:389");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn adcs_status_task_returns_checks() {
+        let (out, extra) = adcs_status_task(&Value::Map(Default::default())).unwrap();
+        assert!(out.contains("ADCS"));
+        assert!(extra.iter().any(|(k, _)| k == "checks"));
+    }
+}

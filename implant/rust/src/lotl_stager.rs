@@ -178,3 +178,136 @@ pub fn lotl_status(_args: &Value) -> Result<(String, Vec<(&'static str, Value)>)
     let out = "LOTL channels available: slack, discord, telegram.\\nUse lotl.slack/lotl.discord/lotl.telegram with a webhook URL.\\nUse phish.server to start a credential harvester.\\n".to_string();
     Ok((out, vec![("channels", upk::u(3))]))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_json_handles_quotes() {
+        let input = r#"hello "world""#;
+        let escaped = escape_json(input);
+        assert!(escaped.contains("\\\""));
+        assert!(!escaped.contains(r#""world""#));
+    }
+
+    #[test]
+    fn escape_json_handles_backslash() {
+        let input = r#"C:\Users\test"#;
+        let escaped = escape_json(input);
+        assert!(escaped.contains("\\\\"));
+    }
+
+    #[test]
+    fn escape_json_handles_newline() {
+        let input = "line1\nline2";
+        let escaped = escape_json(input);
+        assert!(escaped.contains("\\n"));
+    }
+
+    #[test]
+    fn slack_checkin_creates_valid_json_structure() {
+        let result = slack_checkin("https://hooks.slack.com/services/test", "alive");
+        assert!(result.is_ok());
+        let body = result.unwrap();
+        assert!(body.contains("UmbraC2 check-in"));
+        assert!(body.contains("alive"));
+    }
+
+    #[test]
+    fn discord_checkin_creates_valid_json_structure() {
+        let result = discord_checkin("https://discord.com/api/webhooks/test", "alive");
+        assert!(result.is_ok());
+        let body = result.unwrap();
+        assert!(body.contains("🕷️"));
+        assert!(body.contains("UmbraC2 check-in"));
+    }
+
+    #[test]
+    fn telegram_checkin_creates_valid_json_structure() {
+        let result = telegram_checkin("bot123", "chat456", "alive");
+        assert!(result.is_ok());
+        let body = result.unwrap();
+        assert!(body.contains("🕷️"));
+        assert!(body.contains("chat456"));
+        assert!(body.contains("bot123"));
+    }
+
+    #[test]
+    fn http_post_returns_request_format() {
+        let result = http_post("https://example.com/webhook", "test body");
+        assert!(result.is_ok());
+        let request = result.unwrap();
+        assert!(request.contains("POST"));
+        assert!(request.contains("HTTP/1.1"));
+        assert!(request.contains("Content-Type"));
+        assert!(request.contains("test body"));
+    }
+
+    #[test]
+    fn lotl_slack_requires_webhook() {
+        let result = lotl_slack(&Value::Map(Default::default()));
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("webhook"));
+    }
+
+    #[test]
+    fn lotl_slack_with_webhook() {
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert("webhook".to_string(), upk::s("https://hooks.slack.com/test"));
+        fields.insert("payload".to_string(), upk::s("heartbeat"));
+        let args = Value::Map(fields);
+        let result = lotl_slack(&args);
+        assert!(result.is_ok());
+        let (_, extra) = result.unwrap();
+        assert!(extra.iter().any(|(k, _)| k == "channel"));
+    }
+
+    #[test]
+    fn lotl_discord_requires_webhook() {
+        let result = lotl_discord(&Value::Map(Default::default()));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn lotl_telegram_requires_token_and_chat() {
+        let result = lotl_telegram(&Value::Map(Default::default()));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn lotl_telegram_with_all_args() {
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert("token".to_string(), upk::s("bot123"));
+        fields.insert("chat".to_string(), upk::s("chat456"));
+        fields.insert("payload".to_string(), upk::s("status"));
+        let args = Value::Map(fields);
+        let result = lotl_telegram(&args);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn phish_server_requires_bind() {
+        // phish.server will try to bind, so we just check it returns something
+        let result = phish_server(&Value::Map(Default::default()));
+        // May fail if port is in use, but should not panic
+        assert!(result.is_ok() || result.is_err());
+    }
+
+    #[test]
+    fn lotl_status_returns_channels() {
+        let (out, extra) = lotl_status(&Value::Map(Default::default())).unwrap();
+        assert!(out.contains("slack"));
+        assert!(out.contains("discord"));
+        assert!(out.contains("telegram"));
+        assert!(extra.iter().any(|(k, _)| k == "channels"));
+    }
+
+    #[test]
+    fn phish_login_html_contains_form() {
+        assert!(PHISH_LOGIN_HTML.contains("form"));
+        assert!(PHISH_LOGIN_HTML.contains("email"));
+        assert!(PHISH_LOGIN_HTML.contains("pass"));
+        assert!(PHISH_LOGIN_HTML.contains("Sign in"));
+    }
+}

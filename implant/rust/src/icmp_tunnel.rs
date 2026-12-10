@@ -103,3 +103,78 @@ pub fn icmp_status_task(_args: &Value) -> Result<(String, Vec<(&'static str, Val
     let out = "ICMP tunnel available (Unix, requires root).\\nUse icmp.send to send data via ICMP echo.\\n".to_string();
     Ok((out, vec![]))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_icmp_echo_packet_structure() {
+        let payload = b"test";
+        let packet = build_icmp_echo(0x1337, 1, payload);
+        assert_eq!(packet[0], 0x08); // Echo Request type
+        assert_eq!(packet[1], 0x00); // Code 0
+        assert_eq!(&packet[4..6], &0x1337u16.to_be_bytes()); // Identifier
+        assert_eq!(&packet[6..8], &1u16.to_be_bytes()); // Sequence
+        assert_eq!(packet.len(), 8 + 4);
+    }
+
+    #[test]
+    fn build_icmp_echo_empty_payload() {
+        let packet = build_icmp_echo(0, 0, &[]);
+        assert_eq!(packet.len(), 8);
+        assert_eq!(packet[0], 0x08);
+        assert_eq!(packet[1], 0x00);
+    }
+
+    #[test]
+    fn compute_checksum_empty() {
+        let checksum = compute_checksum(&[]);
+        assert_eq!(checksum, 0xffff);
+    }
+
+    #[test]
+    fn compute_checksum_known_data() {
+        let data = vec![0x45, 0x00, 0x00, 0x3c, 0x1c, 0x46, 0x40, 0x00, 0x40, 0x06, 0x00, 0x00, 0xc0, 0xa8, 0x01, 0x01, 0xc0, 0xa8, 0x01, 0x02];
+        let checksum = compute_checksum(&data);
+        assert_ne!(checksum, 0);
+    }
+
+    #[test]
+    fn compute_checksum_single_byte() {
+        let checksum = compute_checksum(&[0x45]);
+        assert_ne!(checksum, 0);
+    }
+
+    #[test]
+    fn compute_checksum_odd_length() {
+        let data = vec![0x01, 0x02, 0x03];
+        let checksum = compute_checksum(&data);
+        assert_ne!(checksum, 0);
+    }
+
+    #[test]
+    fn send_icmp_invalid_address_errors() {
+        let result = send_icmp("invalid:address", b"test");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn icmp_send_task_returns_target_field() {
+        let result = icmp_send_task(&Value::Map(Default::default())).unwrap();
+        let (_, extra) = result;
+        assert!(extra.iter().any(|(k, _)| k == "target"));
+    }
+
+    #[test]
+    fn icmp_status_task_returns_ok() {
+        let result = icmp_status_task(&Value::Map(Default::default())).unwrap();
+        assert!(!result.0.is_empty());
+    }
+
+    #[test]
+    fn icmp_recv_task_returns_error_without_root() {
+        let result = icmp_recv_task(&Value::Map(Default::default()));
+        assert!(result.is_err());
+    }
+}

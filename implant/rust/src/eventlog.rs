@@ -155,3 +155,40 @@ pub fn eventlog_status_task(_args: &Value) -> Result<(String, Vec<(&'static str,
     let out = "Event log manipulation available (Windows).\\nUse eventlog.clear, eventlog.clear_all, eventlog.delete_by_id.\\n".to_string();
     Ok((out, vec![]))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eventlog_clear_all_returns_vector() {
+        let result = clear_all_logs();
+        assert!(result.is_ok());
+        let logs = result.unwrap();
+        assert!(!logs.is_empty());
+        assert!(logs.iter().any(|r| r.contains("Security")));
+        assert!(logs.iter().any(|r| r.contains("System")));
+        assert!(logs.iter().any(|r| r.contains("Application")));
+    }
+
+    #[test]
+    fn eventlog_delete_by_id_task_returns_fields() {
+        let result = eventlog_delete_by_id_task(&Value::Map(Default::default())).unwrap();
+        let (_, extra) = result;
+        assert!(extra.iter().any(|(k, _)| k == "log"));
+        assert!(extra.iter().any(|(k, _)| k == "event_id"));
+    }
+
+    #[test]
+    fn eventlog_clear_task_returns_log_field() {
+        let result = eventlog_clear_task(&Value::Map(Default::default())).unwrap();
+        let (_, extra) = result;
+        assert!(extra.iter().any(|(k, _)| k == "log"));
+    }
+
+    #[test]
+    fn eventlog_status_task_returns_ok() {
+        let result = eventlog_status_task(&Value::Map(Default::default())).unwrap();
+        assert!(!result.0.is_empty());
+    }
+}

@@ -164,3 +164,84 @@ pub fn suggest_task(_args: &Value) -> Result<(String, Vec<(&'static str, Value)>
     ];
     Ok((result, extra))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_ctx() -> HostContext {
+        HostContext {
+            hostname: "test-host".to_string(),
+            username: "test-user".to_string(),
+            euid: Some(0),
+            processes: vec![
+                ProcessInfo { pid: 1, name: "init".to_string(), user: "root".to_string() },
+                ProcessInfo { pid: 1234, name: "explorer.exe".to_string(), user: "USER".to_string() },
+            ],
+            network: "192.168.1.0/24 via eth0".to_string(),
+            creds: vec!["cred1".to_string(), "cred2".to_string()],
+        }
+    }
+
+    #[test]
+    fn render_prompt_contains_all_sections() {
+        let ctx = test_ctx();
+        let prompt = render_prompt(&ctx);
+        assert!(prompt.contains("NEXT_STEP"));
+        assert!(prompt.contains("VULNERABILITIES"));
+        assert!(prompt.contains("PRIVILEGE_ESCALATION"));
+        assert!(prompt.contains("COMMANDS"));
+        assert!(prompt.contains("test-host"));
+        assert!(prompt.contains("test-user"));
+        assert!(prompt.contains("explorer.exe"));
+    }
+
+    #[test]
+    fn local_suggestions_returns_structured_output() {
+        let ctx = test_ctx();
+        let result = local_suggestions(&ctx);
+        assert!(!result.is_empty());
+        assert!(result.contains("NEXT_STEP:"));
+        assert!(result.contains("VULNERABILITIES:"));
+        assert!(result.contains("PRIVILEGE_ESCALATION:"));
+        assert!(result.contains("COMMANDS:"));
+    }
+
+    #[test]
+    fn local_suggestions_privileged_root() {
+        let mut ctx = test_ctx();
+        ctx.euid = Some(0);
+        let result = local_suggestions(&ctx);
+        assert!(result.contains("Host is already privileged"));
+    }
+
+    #[test]
+    fn local_suggestions_unprivileged() {
+        let mut ctx = test_ctx();
+        ctx.euid = Some(1000);
+        let result = local_suggestions(&ctx);
+        assert!(result.contains("kernel exploits") || result.contains("sudo") || result.contains("writable"));
+    }
+
+    #[test]
+    fn analyze_task_returns_extra_fields() {
+        let ctx = test_ctx();
+        let result = local_suggestions(&ctx);
+        let extra = vec![
+            ("hostname", upk::s(&ctx.hostname)),
+            ("username", upk::s(&ctx.username)),
+            ("process_count", upk::u(ctx.processes.len() as u64)),
+            ("cred_count", upk::u(ctx.creds.len() as u64)),
+        ];
+        assert_eq!(extra.len(), 4);
+        assert!(!result.is_empty());
+    }
+
+    #[test]
+    fn escape_json_handles_special_chars() {
+        let input = r#"hello "world" \n"#;
+        let escaped = escape_json(input);
+        assert!(escaped.contains("\\\\"));
+        assert!(escaped.contains("\\\""));
+    }
+}

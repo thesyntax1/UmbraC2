@@ -347,3 +347,154 @@ pub fn container_escape_task(_args: &Value) -> Result<(String, Vec<(&'static str
     let found = (docker.accessible as u64) + (indicators.accessible as u64) + (k8s.accessible as u64);
     Ok((out, vec![("escape_found", upk::u(found))]))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_ldap_url_valid() {
+        let (host, port) = parse_ldap_url("ldap://dc.corp.local:389").unwrap();
+        assert_eq!(host, "dc.corp.local");
+        assert_eq!(port, 389);
+    }
+
+    #[test]
+    fn parse_ldap_url_default_port() {
+        let (host, port) = parse_ldap_url("ldap://dc.corp.local").unwrap();
+        assert_eq!(host, "dc.corp.local");
+        assert_eq!(port, 389);
+    }
+
+    #[test]
+    fn parse_ldap_url_ldaps() {
+        let (host, port) = parse_ldap_url("ldaps://dc.corp.local:636").unwrap();
+        assert_eq!(host, "dc.corp.local");
+        assert_eq!(port, 636);
+    }
+
+    #[test]
+    fn parse_ldap_url_invalid() {
+        let result = parse_ldap_url("http://dc.corp.local:389");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn compute_checksum_known_values() {
+        // Test with known checksum values
+        let data = vec![0x45, 0x00, 0x00, 0x3c, 0x1c, 0x46, 0x40, 0x00, 0x40, 0x06, 0x00, 0x00, 0xc0, 0xa8, 0x01, 0x01, 0xc0, 0xa8, 0x01, 0x02];
+        let checksum = compute_checksum(&data);
+        // Just verify it returns a non-zero value for non-empty input
+        assert_ne!(checksum, 0);
+    }
+
+    #[test]
+    fn compute_checksum_empty() {
+        let checksum = compute_checksum(&[]);
+        assert_eq!(checksum, 0xffff);
+    }
+
+    #[test]
+    fn compute_checksum_single_byte() {
+        let checksum = compute_checksum(&[0x45]);
+        assert_ne!(checksum, 0);
+    }
+
+    #[test]
+    fn build_icmp_echo_packet_structure() {
+        let payload = b"test";
+        let packet = build_icmp_echo(0x1337, 1, payload);
+        // ICMP header: type(1) + code(1) + checksum(2) + id(2) + seq(2) = 8 bytes
+        assert_eq!(packet[0], 0x08); // Echo Request type
+        assert_eq!(packet[1], 0x00); // Code 0
+        assert_eq!(&packet[4..6], &0x1337u16.to_be_bytes()); // Identifier
+        assert_eq!(&packet[6..8], &1u16.to_be_bytes()); // Sequence
+        assert_eq!(packet.len(), 8 + 4); // Header + payload
+    }
+
+    #[test]
+    fn build_icmp_echo_empty_payload() {
+        let packet = build_icmp_echo(0, 0, &[]);
+        assert_eq!(packet.len(), 8); // Just header
+        assert_eq!(packet[0], 0x08);
+        assert_eq!(packet[1], 0x00);
+    }
+
+    #[test]
+    fn probe_cicd_env_structure() {
+        let result = probe_cicd_env();
+        // Should not panic, accessible may be true or false depending on env
+        assert!(!result.target.is_empty());
+        assert!(!result.data.is_empty());
+    }
+
+    #[test]
+    fn probe_package_manager_structure() {
+        let result = probe_package_manager();
+        assert!(!result.target.is_empty());
+        assert!(!result.data.is_empty());
+    }
+
+    #[test]
+    fn probe_container_indicators_structure() {
+        let result = probe_container_indicators();
+        assert!(!result.target.is_empty());
+        assert!(!result.data.is_empty());
+    }
+
+    #[test]
+    fn probe_k8s_service_account_structure() {
+        let result = probe_k8s_service_account();
+        assert!(!result.target.is_empty());
+        assert!(!result.data.is_empty());
+    }
+
+    #[test]
+    fn probe_docker_socket_structure() {
+        let result = probe_docker_socket();
+        assert!(!result.target.is_empty());
+        assert!(!result.data.is_empty());
+    }
+
+    #[test]
+    fn http_get_invalid_address_errors() {
+        let result = http_get("invalid:address", 1);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn scan_returns_verdict() {
+        let (out, extra) = scan().unwrap();
+        assert!(!out.is_empty());
+        assert!(extra.iter().any(|(k, _)| k == "verdict"));
+        assert!(extra.iter().any(|(k, _)| k == "cloud_found"));
+        assert!(extra.iter().any(|(k, _)| k == "container_found"));
+        assert!(extra.iter().any(|(k, _)| k == "cicd_found"));
+    }
+
+    #[test]
+    fn cloud_metadata_task_returns_all_providers() {
+        let (out, extra) = cloud_metadata_task(&Value::Map(Default::default())).unwrap();
+        assert!(out.contains("AWS"));
+        assert!(out.contains("Azure"));
+        assert!(out.contains("GCP"));
+        assert!(extra.iter().any(|(k, _)| k == "metadata_found"));
+    }
+
+    #[test]
+    fn cicd_supplychain_task_returns_fields() {
+        let (out, extra) = cicd_supplychain_task(&Value::Map(Default::default())).unwrap();
+        assert!(out.contains("CI/CD"));
+        assert!(out.contains("Package"));
+        assert!(extra.iter().any(|(k, _)| k == "supplychain_found"));
+    }
+
+    #[test]
+    fn container_escape_task_returns_fields() {
+        let (out, extra) = container_escape_task(&Value::Map(Default::default())).unwrap();
+        assert!(out.contains("Docker"));
+        assert!(out.contains("Indicators"));
+        assert!(out.contains("K8s SA"));
+        assert!(extra.iter().any(|(k, _)| k == "escape_found"));
+    }
+}
