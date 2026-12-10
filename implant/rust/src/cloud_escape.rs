@@ -37,7 +37,7 @@ fn probe_aws_imds() -> ProbeResult {
         match http_get(t, 3) {
             Ok(body) => {
                 best.accessible = true;
-                best.data.push_str(&format!("[{t}] {body}\\n"));
+                best.data.push_str(&format!("[{t}] {body}\n"));
             }
             Err(_) => {}
         }
@@ -93,7 +93,7 @@ fn probe_cicd_env() -> ProbeResult {
         data: if found.is_empty() {
             "no CI/CD environment variables found".to_string()
         } else {
-            found.join("\\n")
+            found.join("\n")
         },
     }
 }
@@ -142,7 +142,7 @@ fn probe_package_manager() -> ProbeResult {
         data: if found.is_empty() {
             "no package manager config found".to_string()
         } else {
-            found.join("\\n")
+            found.join("\n")
         },
     }
 }
@@ -167,7 +167,7 @@ fn probe_docker_socket() -> ProbeResult {
         data: if found.is_empty() {
             "no docker socket found".to_string()
         } else {
-            found.join("\\n")
+            found.join("\n")
         },
     }
 }
@@ -198,7 +198,7 @@ fn probe_container_indicators() -> ProbeResult {
         data: if indicators.is_empty() {
             "no container indicators found".to_string()
         } else {
-            indicators.join("\\n")
+            indicators.join("\n")
         },
     }
 }
@@ -223,7 +223,7 @@ fn probe_k8s_service_account() -> ProbeResult {
         data: if found.is_empty() {
             "no k8s service account found".to_string()
         } else {
-            found.join("\\n")
+            found.join("\n")
         },
     }
 }
@@ -274,9 +274,9 @@ pub fn scan() -> Result<(String, Vec<(&'static str, Value)>), String> {
     let mut cicd_found = 0u64;
 
     for r in &results {
-        out.push_str(&format!("[{}] accessible={}\\n", r.target, r.accessible));
+        out.push_str(&format!("[{}] accessible={}\n", r.target, r.accessible));
         if !r.data.is_empty() {
-            out.push_str(&format!("  {}\\n", r.data));
+            out.push_str(&format!("  {}\n", r.data));
         }
         if r.accessible {
             if r.target.starts_with("aws") || r.target.starts_with("azure") || r.target.starts_with("gcp") {
@@ -305,7 +305,7 @@ pub fn scan() -> Result<(String, Vec<(&'static str, Value)>), String> {
         ("cicd_found", upk::u(cicd_found)),
         ("verdict", upk::s(verdict)),
     ];
-    Ok((format!("{verdict}\\n\\n{out}"), extra))
+    Ok((format!("{verdict}\n\n{out}"), extra))
 }
 
 /// Task entry point: `cloud.scan` — full cloud/container escape scan.
@@ -320,9 +320,9 @@ pub fn cloud_metadata_task(_args: &Value) -> Result<(String, Vec<(&'static str, 
     let azure = probe_azure_imds();
     let gcp = probe_gcp_metadata();
     let mut out = String::new();
-    out.push_str(&format!("AWS IMDS: accessible={}\\n{}\\n", aws.accessible, aws.data));
-    out.push_str(&format!("Azure IMDS: accessible={}\\n{}\\n", azure.accessible, azure.data));
-    out.push_str(&format!("GCP metadata: accessible={}\\n{}\\n", gcp.accessible, gcp.data));
+    out.push_str(&format!("AWS IMDS: accessible={}\n{}\n", aws.accessible, aws.data));
+    out.push_str(&format!("Azure IMDS: accessible={}\n{}\n", azure.accessible, azure.data));
+    out.push_str(&format!("GCP metadata: accessible={}\n{}\n", gcp.accessible, gcp.data));
     let found = (aws.accessible as u64) + (azure.accessible as u64) + (gcp.accessible as u64);
     Ok((out, vec![("metadata_found", upk::u(found))]))
 }
@@ -332,8 +332,8 @@ pub fn cicd_supplychain_task(_args: &Value) -> Result<(String, Vec<(&'static str
     let cicd = probe_cicd_env();
     let pkg = probe_package_manager();
     let mut out = String::new();
-    out.push_str(&format!("CI/CD env: accessible={}\\n{}\\n", cicd.accessible, cicd.data));
-    out.push_str(&format!("Package manager: accessible={}\\n{}\\n", pkg.accessible, pkg.data));
+    out.push_str(&format!("CI/CD env: accessible={}\n{}\n", cicd.accessible, cicd.data));
+    out.push_str(&format!("Package manager: accessible={}\n{}\n", pkg.accessible, pkg.data));
     let found = (cicd.accessible as u64) + (pkg.accessible as u64);
     Ok((out, vec![("supplychain_found", upk::u(found))]))
 }
@@ -344,9 +344,9 @@ pub fn container_escape_task(_args: &Value) -> Result<(String, Vec<(&'static str
     let indicators = probe_container_indicators();
     let k8s = probe_k8s_service_account();
     let mut out = String::new();
-    out.push_str(&format!("Docker: accessible={}\\n{}\\n", docker.accessible, docker.data));
-    out.push_str(&format!("Indicators: accessible={}\\n{}\\n", indicators.accessible, indicators.data));
-    out.push_str(&format!("K8s SA: accessible={}\\n{}\\n", k8s.accessible, k8s.data));
+    out.push_str(&format!("Docker: accessible={}\n{}\n", docker.accessible, docker.data));
+    out.push_str(&format!("Indicators: accessible={}\n{}\n", indicators.accessible, indicators.data));
+    out.push_str(&format!("K8s SA: accessible={}\n{}\n", k8s.accessible, k8s.data));
     let found = (docker.accessible as u64) + (indicators.accessible as u64) + (k8s.accessible as u64);
     Ok((out, vec![("escape_found", upk::u(found))]))
 }

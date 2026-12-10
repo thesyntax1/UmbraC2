@@ -9,7 +9,6 @@
 //! modül yerel kural tabanlı öneri üretir.
 
 use crate::upk::{self, Value};
-use std::collections::BTreeMap;
 
 /// The AI agent context: everything the beacon knows about this host.
 pub struct HostContext {
@@ -69,14 +68,14 @@ pub fn render_prompt(ctx: &HostContext) -> String {
     out.push_str("You are a post-exploitation assistant for an authorized red-team engagement.\n");
     out.push_str("The target host context is below. Suggest the next logical lateral movement step,\n");
     out.push_str("possible vulnerabilities, and privilege escalation paths. Be concise and actionable.\n\n");
-    out.push_str(&format!("Host: {}\\nUser: {}\\nPrivilege: {:?}\\n\\n", ctx.hostname, ctx.username, ctx.euid));
-    out.push_str("Top processes:\\n");
+    out.push_str(&format!("Host: {}\nUser: {}\nPrivilege: {:?}\n\n", ctx.hostname, ctx.username, ctx.euid));
+    out.push_str("Top processes:\n");
     for p in &ctx.processes {
-        out.push_str(&format!("  pid={} user={} name={}\\n", p.pid, p.user, p.name));
+        out.push_str(&format!("  pid={} user={} name={}\n", p.pid, p.user, p.name));
     }
-    out.push_str("\\nNetwork:\\n");
+    out.push_str("\nNetwork:\n");
     out.push_str(&ctx.network);
-    out.push_str("\\n\\nCached credentials:\\n");
+    out.push_str("\n\nCached credentials:\n");
     if ctx.creds.is_empty() {
         out.push_str("  (none)\n");
     } else {
@@ -84,7 +83,7 @@ pub fn render_prompt(ctx: &HostContext) -> String {
             out.push_str(&format!("  {c}\n"));
         }
     }
-    out.push_str("\\nRespond with: NEXT_STEP, VULNERABILITIES, PRIVILEGE_ESCALATION, COMMANDS.\n");
+    out.push_str("\nRespond with: NEXT_STEP, VULNERABILITIES, PRIVILEGE_ESCALATION, COMMANDS.\n");
     out
 }
 
@@ -124,9 +123,9 @@ fn local_suggestions(ctx: &HostContext) -> String {
 /// Ask a remote LLM endpoint via raw HTTP POST.
 fn ask_llm(endpoint: &str, ctx: &HostContext) -> Result<String, String> {
     let prompt = render_prompt(ctx);
+    let escaped = escape_json(&prompt);
     let body = format!(
-        "{{\\\"model\\\":\\\"umbra-agent\\\",\\\"messages\\\":[{{\\\"role\\\":\\\"user\\\",\\\"content\\\":\\\"{}\\\"}}]}}\\n",
-        prompt.replace('\\"', "\\\\\\\"").replace('\\n', "\\\\n")
+        "{{\"model\":\"umbra-agent\",\"messages\":[{{\"role\":\"user\",\"content\":\"{escaped}\"}}]}}\n",
     );
     let request = format!(
         "POST / HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -136,7 +135,7 @@ fn ask_llm(endpoint: &str, ctx: &HostContext) -> Result<String, String> {
     );
     // Raw TCP connect + send; the beacon's transport layer handles TLS when configured.
     // For now return the request as a placeholder the operator can send manually.
-    Ok(format!("LLM_REQUEST_READY\\n{endpoint}\\n{request}"))
+    Ok(format!("LLM_REQUEST_READY\n{endpoint}\n{request}"))
 }
 
 /// Escape a string for safe inclusion in a JSON string value.
@@ -248,5 +247,13 @@ mod tests {
         let escaped = escape_json(input);
         assert!(escaped.contains("\\\\"));
         assert!(escaped.contains("\\\""));
+    }
+
+    #[test]
+    fn escape_json_handles_newline() {
+        let input = "line1\nline2";
+        let escaped = escape_json(input);
+        assert!(escaped.contains("\\n"));
+        assert!(!escaped.contains("\n"));
     }
 }

@@ -6,8 +6,6 @@
 //!
 //! Not: ICMP raw soketler genellikle root/Administrator yetkisi gerektirir.
 
-use std::net::UdpSocket;
-use std::time::Duration;
 use crate::upk::{self, Value};
 
 /// ICMP echo request paketini oluşturur (payload ile).
@@ -49,19 +47,50 @@ fn compute_checksum(data: &[u8]) -> u16 {
 #[cfg(unix)]
 fn send_icmp(target: &str, payload: &[u8]) -> Result<String, String> {
     use std::net::SocketAddr;
+    use std::os::raw::c_int;
+    use std::ffi::c_void;
+
+    const AF_INET: c_int = 2;
+    const SOCK_RAW: c_int = 3;
+    const IPPROTO_ICMP: c_int = 1;
+
+    extern "C" {
+        fn socket(domain: c_int, type_: c_int, protocol: c_int) -> c_int;
+        fn sendto(sockfd: c_int, buf: *const c_void, len: usize, flags: c_int,
+                  dest_addr: *const c_void, addrlen: c_int) -> c_int;
+        fn close(fd: c_int) -> c_int;
+    }
 
     let addr: SocketAddr = target.parse().map_err(|e| format!("bad address {target}: {e}"))?;
-    let socket = match std::net::UdpSocket::bind("0.0.0.0:0") {
-        Ok(s) => s,
-        Err(e) => return Err(format!("could not create socket: {e}")),
-    };
-    socket.set_read_timeout(Some(Duration::from_secs(2))).ok();
-
-    // ICMP over raw socket needs IPPROTO_ICMP (1). On most Unix, UDP socket
-    // can't send ICMP directly; we try raw socket via socketcall.
-    // Fallback: return the packet that would be sent.
     let packet = build_icmp_echo(0x1337, 1, payload);
-    Ok(format!("ICMP echo to {target}: {} bytes prepared (raw ICMP requires root)", packet.len()))
+
+    // Try raw socket: AF_INET(2), SOCK_RAW(3), IPPROTO_ICMP(1).
+    // Requires CAP_NET_RAW / root on most Unix systems.
+    let fd = unsafe { socket(AF_INET, SOCK_RAW, IPPROTO_ICMP) };
+    if fd >= 0 {
+        let sent = match addr {
+            SocketAddr::V4(ref v4) => {
+                // Pack sockaddr_in (16 bytes): family(2) + port(2) + addr(4) + zero(8)
+                let ip = v4.ip().octets();
+                let port = v4.port().to_be_bytes();
+                let mut sockaddr = [0u8; 16];
+                sockaddr[0] = 2; // AF_INET
+                sockaddr[2..4].copy_from_slice(&port);
+                sockaddr[4..8].copy_from_slice(&ip);
+                unsafe {
+                    sendto(fd, packet.as_ptr() as *const c_void, packet.len(), 0,
+                           sockaddr.as_ptr() as *const c_void, 16)
+                }
+            }
+            SocketAddr::V6(_) => -1,
+        };
+        let _ = unsafe { close(fd) };
+        if sent >= 0 {
+            return Ok(format!("ICMP echo to {target}: {} bytes sent via raw socket", packet.len()));
+        }
+    }
+
+    Err("ICMP send requires raw socket (CAP_NET_RAW/root); packet built but not sent".to_string())
 }
 
 #[cfg(not(unix))]
@@ -98,7 +127,7 @@ pub fn icmp_recv_task(_args: &Value) -> Result<(String, Vec<(&'static str, Value
 
 /// Task entry point: `icmp.status` — report ICMP capability.
 pub fn icmp_status_task(_args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
-    let out = "ICMP tunnel available (Unix, requires root).\\nUse icmp.send to send data via ICMP echo.\\n".to_string();
+    let out = "ICMP tunnel available (Unix, requires root).\nUse icmp.send to send data via ICMP echo.\n".to_string();
     Ok((out, vec![]))
 }
 

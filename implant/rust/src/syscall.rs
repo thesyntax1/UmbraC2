@@ -10,7 +10,6 @@
 //! ntdll'nin .text bölümünde `syscall; ret` bölümünü arar ve numarayı
 //! oradan okur (halo's gate benzeri yaklaşım).
 
-use std::collections::BTreeMap;
 use crate::upk::{self, Value};
 
 /// A resolved syscall: number and the address of the `syscall; ret` gadget.
