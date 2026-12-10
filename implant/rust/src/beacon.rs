@@ -1214,7 +1214,7 @@ fn sleep_masked(secs: u64, mask: &Option<String>) {
 /// Before the nap: free or protect the pages.
 #[cfg(windows)]
 fn sleep_hide(mask: &SleepMask) {
-    use crate::sleep_ffi::*;
+    use self::sleep_ffi::*;
     match mask {
         SleepMask::Decommit | SleepMask::Echo => {
             let _ = unsafe { VirtualFree(core::ptr::null_mut(), 0, MEM_DECOMMIT) };
@@ -1228,7 +1228,7 @@ fn sleep_hide(mask: &SleepMask) {
 /// After the nap: remap or unprotect the pages.
 #[cfg(windows)]
 fn sleep_reveal(mask: &SleepMask) {
-    use crate::sleep_ffi::*;
+    use self::sleep_ffi::*;
     match mask {
         SleepMask::Decommit | SleepMask::Echo => {
             let _ = unsafe { VirtualAlloc(core::ptr::null_mut(), 0, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) };
