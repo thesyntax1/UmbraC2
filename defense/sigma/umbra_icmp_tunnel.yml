@@ -5,9 +5,10 @@ status: experimental
 level: medium
 description: >
   Detects ICMP-based covert channels used by the beacon for data
-  exfiltration or command-and-control.  The `icmp.send` and `icmp.recv`
-  tasks send ICMP echo requests with payloads, which can bypass firewalls
-  that only allow ICMP.
+  exfiltration or command-and-control.  The `icmp.send`, `icmp.recv`,
+  `icmp.status`, `icmp.heartbeat` and `icmp.session` tasks send ICMP echo
+  requests with payloads and manage covert tunnel sessions, which can
+  bypass firewalls that only allow ICMP.
 references:
   - implant/rust/src/icmp_tunnel.rs
   - defense/telemetry/telemetry-map.md (section 3)

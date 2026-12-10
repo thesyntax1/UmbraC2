@@ -20,7 +20,6 @@
 //! Not: ICMP raw soketler genellikle root/Administrator yetkisi gerektirir
 //! (CAP_NET_RAW on Linux, Administrator on Windows).
 
-use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Duration;
 use crate::upk::{self, Value};

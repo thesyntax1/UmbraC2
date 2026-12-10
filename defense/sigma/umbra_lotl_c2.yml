@@ -6,8 +6,9 @@ level: high
 description: >
   Detects beacon check-in through third-party webhook services (Slack,
   Discord, Telegram) used as a command-and-control channel.  The `lotl.slack`,
-  `lotl.discord` and `lotl.telegram` tasks POST beacon data to webhook URLs,
-  blending in with legitimate chat traffic.
+  `lotl.discord`, `lotl.telegram`, `lotl.beacon` and `lotl.rotate` tasks POST
+  beacon data to webhook URLs, with beacon session management and webhook
+  rotation for EDR evasion, blending in with legitimate chat traffic.
 references:
   - implant/rust/src/lotl_stager.rs
   - defense/telemetry/telemetry-map.md (section 3)

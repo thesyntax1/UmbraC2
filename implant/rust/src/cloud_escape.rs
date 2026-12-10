@@ -18,7 +18,7 @@
 //!      config dosyaları taranır; her birine risk skoru verilir.
 
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 use crate::upk::{self, Value};

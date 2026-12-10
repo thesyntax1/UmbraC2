@@ -5,9 +5,10 @@ status: experimental
 level: high
 description: >
   Detects cloud metadata service (IMDS/IMDSS) access and container escape
-  reconnaissance.  The `cloud.scan`, `cloud.metadata` and `container.escape`
-  tasks probe AWS/Azure metadata endpoints, the Docker socket, and
-  Kubernetes service account tokens.
+  reconnaissance.  The `cloud.scan`, `cloud.metadata`, `container.escape`
+  and `cicd.supplychain` tasks probe AWS/Azure/GCP metadata endpoints, the
+  Docker socket, Kubernetes service account tokens, and CI/CD environment
+  variables / package manager configs for supply chain attack surface.
 references:
   - implant/rust/src/cloud_escape.rs
   - defense/telemetry/telemetry-map.md (section 3)

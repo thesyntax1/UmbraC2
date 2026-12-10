@@ -5,9 +5,10 @@ status: experimental
 level: high
 description: >
   Detects Windows event log clearing or record deletion performed by the
-  beacon.  The `eventlog.clear`, `eventlog.clear_all` and
-  `eventlog.delete_by_id` tasks manipulate Security, System and Application
-  logs to hide the implant's traces.
+  beacon.  The `eventlog.clear`, `eventlog.clear_all`,
+  `eventlog.clear_by_source`, `eventlog.clear_before_time`,
+  `eventlog.delete_by_id` and `eventlog.delete_by_ids` tasks manipulate
+  Security, System and Application logs to hide the implant's traces.
 references:
   - implant/rust/src/eventlog.rs
   - defense/telemetry/telemetry-map.md (section 3)

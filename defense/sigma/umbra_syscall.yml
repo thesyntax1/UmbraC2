@@ -6,8 +6,9 @@ level: high
 description: >
   Detects direct syscall usage (halo's gate style) where the beacon calls
   ntdll functions via `syscall` instruction instead of the normal API
-  gateway.  The `syscall.resolve` and `syscall.list` tasks enumerate and
-  invoke syscall numbers directly, bypassing user-mode EDR hooks on ntdll.
+  gateway.  The `syscall.resolve`, `syscall.list`, `syscall.execute`,
+  `syscall.stub` and `syscall.cache` tasks enumerate, resolve and invoke
+  syscall numbers directly, bypassing user-mode EDR hooks on ntdll.
 references:
   - implant/rust/src/syscall.rs
   - defense/telemetry/telemetry-map.md (section 3)

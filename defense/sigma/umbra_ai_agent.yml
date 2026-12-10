@@ -5,8 +5,10 @@ status: experimental
 level: medium
 description: >
   Detects beacon communication with an LLM endpoint for AI-powered
-  post-exploitation suggestions.  The `ai.analyze` task sends host context
-  (sysinfo, process list, network, credentials) to a remote LLM API.
+  post-exploitation suggestions.  The `ai.analyze` and `ai.suggest` tasks
+  collect host context (sysinfo, process list, network, credentials) and
+  send it to a remote LLM API or generate local heuristic suggestions.  The
+  `ai.session` task reports multi-turn agent session state.
 references:
   - implant/rust/src/ai_agent.rs
   - defense/telemetry/telemetry-map.md (section 3)

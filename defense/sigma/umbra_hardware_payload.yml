@@ -6,8 +6,9 @@ level: medium
 description: >
   Detects the aftermath of a BadUSB / Rubber Ducky payload: PowerShell
   download-and-execute from a remote URL, or certutil-based binary retrieval.
-  The `hardware.ducky` and `hardware.generate` tasks produce DuckyScript that
-  downloads and runs the beacon.
+  The `hardware.ducky`, `hardware.wifipineapple`, `hardware.generate`,
+  `hardware.compile` and `hardware.obfuscate` tasks produce DuckyScript,
+  HID reports and obfuscated payloads that download and run the beacon.
 references:
   - implant/rust/src/hardware_payload.rs
   - defense/telemetry/telemetry-map.md (section 3)

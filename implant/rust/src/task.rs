@@ -42,19 +42,20 @@ pub fn capabilities() -> Vec<&'static str> {
         // AI Agent: post-exploitation suggestions.
         "ai.analyze", "ai.suggest",
         // Syscall: direct kernel syscalls for EDR bypass (Windows).
-        "syscall.resolve", "syscall.list",
-        // ADCS: certificate template vulnerability detection (ESC1-ESC8).
+        "syscall.resolve", "syscall.list", "syscall.execute", "syscall.stub", "syscall.cache",
+        // ADCS: certificate template vulnerability detection (ESC1-ESC11).
         "adcs.scan", "adcs.status",
         // EventLog: Windows event log manipulation.
-        "eventlog.clear", "eventlog.clear_all", "eventlog.delete_by_id", "eventlog.status",
+        "eventlog.clear", "eventlog.clear_all", "eventlog.clear_by_source", "eventlog.clear_before_time",
+        "eventlog.delete_by_id", "eventlog.delete_by_ids", "eventlog.list", "eventlog.stats", "eventlog.status",
         // ICMP Tunnel: ICMP-based data exfiltration.
-        "icmp.send", "icmp.recv", "icmp.status",
+        "icmp.send", "icmp.recv", "icmp.status", "icmp.heartbeat", "icmp.session",
         // Cloud & Container Escape: metadata SSRF, Docker/K8s vectors.
         "cloud.scan", "cloud.metadata", "container.escape", "cicd.supplychain",
         // LOTL / Phishing C2: third-party webhook channels and phishing server.
-        "lotl.slack", "lotl.discord", "lotl.telegram", "lotl.status", "phish.server",
+        "lotl.slack", "lotl.discord", "lotl.telegram", "lotl.status", "lotl.beacon", "lotl.rotate", "phish.server",
         // Hardware Payload: BadUSB, Rubber Ducky, Wi-Fi Pineapple.
-        "hardware.ducky", "hardware.wifipineapple", "hardware.generate",
+        "hardware.ducky", "hardware.wifipineapple", "hardware.generate", "hardware.compile", "hardware.obfuscate",
         // The reconnaissance of the profiles, the map of the domain and the
         // suggestions that follow from the findings.
         "recon.suggest", "domain.map",
@@ -940,18 +941,28 @@ pub fn run(ctx: &Context, kind: &str, args: &Value) -> Outcome {
         "ai.suggest" => attested_answer(ctx, crate::ai_agent::suggest_task(args)),
         "syscall.resolve" => attested_answer(ctx, crate::syscall::resolve_task(args)),
         "syscall.list" => attested_answer(ctx, crate::syscall::resolve_list_task(args)),
-        // ADCS: certificate template vulnerability detection (ESC1-ESC8).
+        "syscall.execute" => attested_answer(ctx, crate::syscall::syscall_execute_task(args)),
+        "syscall.stub" => attested_answer(ctx, crate::syscall::syscall_stub_task(args)),
+        "syscall.cache" => attested_answer(ctx, crate::syscall::syscall_cache_task(args)),
+        // ADCS: certificate template vulnerability detection (ESC1-ESC11).
         "adcs.scan" => attested_answer(ctx, crate::adcs::adcs_scan_task(args)),
         "adcs.status" => attested_answer(ctx, crate::adcs::adcs_status_task(args)),
         // EventLog: Windows event log manipulation.
         "eventlog.clear" => attested_answer(ctx, crate::eventlog::eventlog_clear_task(args)),
         "eventlog.clear_all" => attested_answer(ctx, crate::eventlog::eventlog_clear_all_task(args)),
+        "eventlog.clear_by_source" => attested_answer(ctx, crate::eventlog::eventlog_clear_by_source_task(args)),
+        "eventlog.clear_before_time" => attested_answer(ctx, crate::eventlog::eventlog_clear_before_time_task(args)),
         "eventlog.delete_by_id" => attested_answer(ctx, crate::eventlog::eventlog_delete_by_id_task(args)),
+        "eventlog.delete_by_ids" => attested_answer(ctx, crate::eventlog::eventlog_delete_by_ids_task(args)),
+        "eventlog.list" => attested_answer(ctx, crate::eventlog::eventlog_list_task(args)),
+        "eventlog.stats" => attested_answer(ctx, crate::eventlog::eventlog_stats_task(args)),
         "eventlog.status" => attested_answer(ctx, crate::eventlog::eventlog_status_task(args)),
         // ICMP Tunnel: ICMP-based data exfiltration.
         "icmp.send" => attested_answer(ctx, crate::icmp_tunnel::icmp_send_task(args)),
         "icmp.recv" => attested_answer(ctx, crate::icmp_tunnel::icmp_recv_task(args)),
         "icmp.status" => attested_answer(ctx, crate::icmp_tunnel::icmp_status_task(args)),
+        "icmp.heartbeat" => attested_answer(ctx, crate::icmp_tunnel::icmp_heartbeat(args)),
+        "icmp.session" => attested_answer(ctx, crate::icmp_tunnel::icmp_session_task(args)),
         // ---- Cloud & Container Escape ---------------------------------------
         "cloud.scan" => attested_answer(ctx, crate::cloud_escape::cloud_scan_task(args)),
         "cloud.metadata" => attested_answer(ctx, crate::cloud_escape::cloud_metadata_task(args)),
@@ -962,11 +973,15 @@ pub fn run(ctx: &Context, kind: &str, args: &Value) -> Outcome {
         "lotl.discord" => attested_answer(ctx, crate::lotl_stager::lotl_discord(args)),
         "lotl.telegram" => attested_answer(ctx, crate::lotl_stager::lotl_telegram(args)),
         "lotl.status" => attested_answer(ctx, crate::lotl_stager::lotl_status(args)),
+        "lotl.beacon" => attested_answer(ctx, crate::lotl_stager::lotl_beacon_task(args)),
+        "lotl.rotate" => attested_answer(ctx, crate::lotl_stager::lotl_rotate_task(args)),
         "phish.server" => attested_answer(ctx, crate::lotl_stager::phish_server(args)),
         // ---- Hardware Payload -----------------------------------------------
         "hardware.ducky" => attested_answer(ctx, crate::hardware_payload::hardware_ducky(args)),
         "hardware.wifipineapple" => attested_answer(ctx, crate::hardware_payload::hardware_wifipineapple(args)),
         "hardware.generate" => attested_answer(ctx, crate::hardware_payload::hardware_generate(args)),
+        "hardware.compile" => attested_answer(ctx, crate::hardware_payload::hardware_compile_task(args)),
+        "hardware.obfuscate" => attested_answer(ctx, crate::hardware_payload::hardware_obfuscate_task(args)),
         "forensics.report" => attested_answer(ctx, crate::forensics::surface(ctx, args)),
         "forensics.timeline" => attested_answer(ctx, crate::forensics::timeline(ctx, args)),
         "decommission" => attested_answer(ctx, crate::forensics::decommission(ctx, args)),

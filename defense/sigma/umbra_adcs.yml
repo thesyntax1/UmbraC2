@@ -5,9 +5,10 @@ status: experimental
 level: high
 description: >
   Detects Active Directory Certificate Services certificate template
-  reconnaissance (ESC1-ESC8).  The `adcs.scan` task queries LDAP for
-  pkiCertificateTemplate objects and evaluates them against ESC1-ESC8
-  vulnerability classes.
+  reconnaissance (ESC1-ESC11).  The `adcs.scan` task queries LDAP for
+  pkiCertificateTemplate objects and evaluates them against ESC1-ESC11
+  vulnerability classes, including ESC9 (Cert Request Agent), ESC10 (Any
+  Purpose + No Security) and ESC11 (Enrollment Agent + Any Purpose).
 references:
   - implant/rust/src/adcs.rs
   - defense/telemetry/telemetry-map.md (section 3)
