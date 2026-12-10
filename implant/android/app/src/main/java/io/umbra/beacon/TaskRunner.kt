@@ -45,6 +45,8 @@ object TaskRunner {
         "wipe.survey", "wipe.run", "wipe.verify", "wipe.self",
         "forensics.report", "forensics.timeline", "decommission",
         "wipe.deadman",
+        // the end of everything, and the switch the operator fires by hand
+        "wipe.all", "wipe.deadman.status", "wipe.deadman.trigger",
         // the senses of the desktop, on the phone
         "window.list", "clipboard.watch", "screen.stream", "wifi.profiles",
         "browser.creds", "av.survey", "usb.history", "proc.memory",
@@ -502,6 +504,11 @@ object TaskRunner {
             "forensics.timeline" -> wipe("forensics.timeline", args)
             "decommission" -> wipe("decommission", args)
             "wipe.deadman" -> wipe("wipe.deadman", args)
+            // the switch: what it would do, and firing it by hand
+            "wipe.deadman.status" -> deadmanStatus(args)
+            "wipe.deadman.trigger" -> wipeDeadmanTrigger(args)
+            // every trace, and then the implant itself
+            "wipe.all" -> wipeAll(args)
 
             // ---- the hunt: the indicators of the team -------------------
             // The hunt never changes the phone: it reads, it reports, and
@@ -1052,6 +1059,46 @@ object TaskRunner {
             "wipe.deadman" -> attested(Wipe.deadmanArm(TaskRunner.stateDirPath(), args))
             else -> attested(Wipe.decommission(ctx, args))
         }
+    }
+
+    /**
+     * The dead man's switch as a report: whether it is armed, when it fires
+     * and how long the window is.  A switch that cannot be reported is a
+     * switch the operator cannot trust.
+     */
+    private fun deadmanStatus(args: Upk): Outcome {
+        val stateDir = TaskRunner.stateDirPath()
+        val status = Wipe.deadmanStatus(stateDir)
+        val armed = (status["armed"] as? Boolean) ?: false
+        val fired = (status["fired"] as? Boolean) ?: false
+        val report = buildString {
+            appendLine("wipe.deadman.status: armed=$armed fired=$fired")
+            if (armed) {
+                appendLine("fires_at=${status["fires_at"]}")
+                appendLine("for_minutes=${status["for_minutes"]}")
+            }
+        }
+        return attested(report)
+            .with("deadman_armed", Upk.bool(armed))
+            .with("deadman_fired", Upk.bool(fired))
+    }
+
+    /**
+     * Fire the switch by hand: the operator who suspects the implant is
+     * under analysis ends it immediately.
+     */
+    private fun wipeDeadmanTrigger(args: Upk): Outcome {
+        return attested(Wipe.deadmanTrigger(TaskRunner.stateDirPath()))
+    }
+
+    /**
+     * Everything the engagement left, and then the implant itself: the run
+     * removes the artefacts and the self-destruction takes the implant.
+     */
+    private fun wipeAll(args: Upk): Outcome {
+        val run = wipe("wipe.run", args)
+        if (run.code != 0) return run
+        return wipe("wipe.self", args)
     }
 
     /**

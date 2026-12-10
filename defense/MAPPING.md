@@ -24,12 +24,12 @@ honest.
 | pipeline | what it is for | rules it applied to |
 |---|---|---|
 | `ecs_macos_esf` | Elastic Common Schema, macOS Endpoint Security Framework | 0 |
-| `ecs_windows` | Elastic Common Schema, Windows events from Winlogbeat/Sysmon | 6 |
-| `ecs_zeek_beats` | Elastic Common Schema, Zeek logs through Filebeat | 2 |
-| `splunk_cim` | Splunk Common Information Model | 4 |
+| `ecs_windows` | Elastic Common Schema, Windows events from Winlogbeat/Sysmon | 17 |
+| `ecs_zeek_beats` | Elastic Common Schema, Zeek logs through Filebeat | 5 |
+| `splunk_cim` | Splunk Common Information Model | 8 |
 | `splunk_windows` | Splunk, Windows events from the Splunk Universal Forwarder | 0 |
 | `umbra_android_ecs` | OURS: an EMM's Android export to ECS-adjacent names (pySigma has none) | 1 |
-| `umbra_linux_ecs` | OURS: Linux auditd/Sysmon-for-Linux to ECS (pySigma has none) | 2 |
+| `umbra_linux_ecs` | OURS: Linux auditd/Sysmon-for-Linux to ECS (pySigma has none) | 4 |
 
 The `umbra_*` pipelines are ours, in [`pipelines/`](pipelines/): they
 cover the two products pySigma does not (Linux auditd, an EMM's Android
@@ -37,6 +37,27 @@ export). They are YAML, not code, so a deployment can fork one for its
 own telemetry without touching the tools.
 
 ## Rule by rule
+
+### `umbra_adcs.yml`
+
+`ldap` / `windows` -- UmbraC2 ADCS ESC1-ESC8 Detection
+
+**`ecs_windows`**
+
+- renamed by the pipeline: `Filter` -> `winlog.event_data.Filter`, `Operation` -> `winlog.event_data.Operation`
+
+### `umbra_ai_agent.yml`
+
+`proxy` / `generic` -- UmbraC2 AI Agent — LLM Communication
+
+**`ecs_zeek_beats`**
+
+- **unmapped:** `url`
+- scoped by the pipeline: `event.dataset`
+
+**`splunk_cim`**
+
+- **unmapped:** `url`
 
 ### `umbra_android_install.yml`
 
@@ -47,6 +68,14 @@ own telemetry without touching the tools.
 - renamed by the pipeline: `ComponentName` -> `process.name`, `PackageName` -> `android.package.name`, `Permissions` -> `android.permissions`
 - scoped by the pipeline: `event.dataset`
 
+### `umbra_api_sequence_inject.yml`
+
+`process_access` / `windows` -- UmbraC2 API Call Sequence — Allocate, Write, Execute
+
+**`ecs_windows`**
+
+- renamed by the pipeline: `CallTrace` -> `winlog.event_data.CallTrace`, `Protection` -> `winlog.event_data.Protection`
+
 ### `umbra_beacon_http_checkin.yml`
 
 `http` / `zeek` -- UmbraC2 Beacon Check-In Over HTTP or WebSocket
@@ -56,6 +85,19 @@ own telemetry without touching the tools.
 - renamed by the pipeline: `method` -> `http.request.method`, `request_body_len` -> `http.request.body.bytes`, `uri` -> `url.original`
 - **unmapped:** `entity_body`
 - scoped by the pipeline: `event.dataset`
+
+### `umbra_cloud_escape.yml`
+
+`proxy` / `generic` -- UmbraC2 Cloud & Container Escape Scan
+
+**`ecs_zeek_beats`**
+
+- **unmapped:** `url`
+- scoped by the pipeline: `event.dataset`
+
+**`splunk_cim`**
+
+- **unmapped:** `url`
 
 ### `umbra_credential_access.yml`
 
@@ -73,6 +115,38 @@ own telemetry without touching the tools.
 
 - renamed by the pipeline: `qtype_name` -> `dns.question.type`, `query` -> `dns.question.name`
 - scoped by the pipeline: `event.dataset`
+
+### `umbra_evasion.yml`
+
+`process_access` / `windows` -- UmbraC2 Evasion — Sleep Masking and AMSI/ETW Blunting
+
+**`ecs_windows`**
+
+- renamed by the pipeline: `CallTrace` -> `winlog.event_data.CallTrace`, `ModuleImage` -> `winlog.event_data.ModuleImage`, `Protection` -> `winlog.event_data.Protection`
+
+### `umbra_eventlog.yml`
+
+`eventlog` / `windows` -- UmbraC2 Event Log Manipulation
+
+**`ecs_windows`**
+
+- renamed by the pipeline: `EventID` -> `event.code`, `Operation` -> `winlog.event_data.Operation`
+
+### `umbra_hardware_payload.yml`
+
+`process_create` / `windows` -- UmbraC2 Hardware Payload — BadUSB / DuckyScript
+
+**`ecs_windows`**
+
+- renamed by the pipeline: `CommandLine` -> `winlog.event_data.CommandLine`, `Image` -> `process.executable`
+
+### `umbra_icmp_tunnel.yml`
+
+`network` / `generic` -- UmbraC2 ICMP Tunnel — Covert Channel
+
+**No shipped pipeline covers `generic`.** Every field below is the deployment's, and the work is not a field rename: it is a pipeline that does not exist yet.
+
+**unmapped:** `IcmpType`, `PayloadSize`, `Protocol`
 
 ### `umbra_lateral_session.yml`
 
@@ -94,6 +168,48 @@ own telemetry without touching the tools.
 
 - renamed by the pipeline: `CommandLine` -> `process.command_line`, `Image` -> `process.executable`
 - scoped by the pipeline: `event.dataset`
+
+### `umbra_lotl_c2.yml`
+
+`proxy` / `generic` -- UmbraC2 LOTL C2 Channel — Third-Party Webhook
+
+**`ecs_zeek_beats`**
+
+- **unmapped:** `url`
+- scoped by the pipeline: `event.dataset`
+
+**`splunk_cim`**
+
+- **unmapped:** `url`
+
+### `umbra_memory_alloc_inject.yml`
+
+`process_access` / `windows` -- UmbraC2 Memory Allocation Followed by Injection
+
+**`ecs_windows`**
+
+- renamed by the pipeline: `CallTrace` -> `winlog.event_data.CallTrace`
+
+### `umbra_persistence_appcert.yml`
+
+`registry_set` / `windows` -- UmbraC2 Persistence — AppCert DLLs
+
+**`ecs_windows`**
+
+- renamed by the pipeline: `Details` -> `registry.data.strings`, `TargetObject` -> `registry.path`
+
+**`splunk_cim`**
+
+- renamed by the pipeline: `Details` -> `Registry.registry_value_data`, `TargetObject` -> `Registry.registry_key_name`
+
+### `umbra_persistence_pam.yml`
+
+`file_write` / `linux` -- UmbraC2 Persistence — PAM Module
+
+**`umbra_linux_ecs`**
+
+- renamed by the pipeline: `TargetFilename` -> `file.path`
+- left as-is (a field an analyst reads, not one the query needs): `Details`
 
 ### `umbra_persistence_run_key.yml`
 
@@ -119,6 +235,22 @@ own telemetry without touching the tools.
 
 - renamed by the pipeline: `CommandLine` -> `Processes.process`, `Image` -> `Processes.process_path`
 
+### `umbra_persistence_ssh_keys.yml`
+
+`file_create` / `linux` -- UmbraC2 Persistence — SSH authorized_keys
+
+**`umbra_linux_ecs`**
+
+- renamed by the pipeline: `TargetFilename` -> `file.path`
+
+### `umbra_persistence_startupitem.yml`
+
+`file_create` / `macos` -- UmbraC2 Persistence — macOS StartupItem
+
+**No shipped pipeline covers `macos`.** Every field below is the deployment's, and the work is not a field rename: it is a pipeline that does not exist yet.
+
+**unmapped:** `TargetFilename`
+
 ### `umbra_persistence_systemd_cron.yml`
 
 `file_event` / `linux` -- UmbraC2 Linux and macOS Persistence Unit
@@ -136,6 +268,30 @@ own telemetry without touching the tools.
 
 - renamed by the pipeline: `SourceImage` -> `process.executable`, `TargetImage` -> `winlog.event_data.TargetImage`
 
+### `umbra_process_suspend.yml`
+
+`process_access` / `windows` -- UmbraC2 Process Suspension
+
+**`ecs_windows`**
+
+- renamed by the pipeline: `CallTrace` -> `winlog.event_data.CallTrace`, `GrantedAccess` -> `winlog.event_data.GrantedAccess`
+
+### `umbra_process_token.yml`
+
+`process_access` / `windows` -- UmbraC2 Token Theft and Impersonation
+
+**`ecs_windows`**
+
+- renamed by the pipeline: `CallTrace` -> `winlog.event_data.CallTrace`
+
+### `umbra_sleep_masking.yml`
+
+`process_access` / `windows` -- UmbraC2 Sleep Masking (Ekko-class) Behaviour
+
+**`ecs_windows`**
+
+- renamed by the pipeline: `CallTrace` -> `winlog.event_data.CallTrace`, `Protection` -> `winlog.event_data.Protection`
+
 ### `umbra_staged_copy.yml`
 
 `file_event` / `windows` -- UmbraC2 Beacon Staged in User-Writable Path
@@ -148,14 +304,33 @@ own telemetry without touching the tools.
 
 - renamed by the pipeline: `Image` -> `Filesystem.process_path`, `TargetFilename` -> `Filesystem.file_path`
 
+### `umbra_syscall.yml`
+
+`process_access` / `windows` -- UmbraC2 Direct Syscall Usage — EDR Hook Bypass
+
+**`ecs_windows`**
+
+- renamed by the pipeline: `CallTrace` -> `winlog.event_data.CallTrace`, `SourceImage` -> `process.executable`
+
 ## Products with no pipeline at all
 
-None.
+These are not field-level gaps: pySigma ships no pipeline for
+the product, so *nothing* the rule names is translated. A
+deployment on one of these either writes a pipeline or writes
+the query by hand from the `rendered/` version.
+
+- `generic`
+- `macos`
 
 ## The unmapped fields, with what to do about each
 
 | field | what a deployment does about it |
 |---|---|
+| `IcmpType` | contribute a mapping to the pipeline (or rename in your index); no shipped pipeline knows this field |
+| `PayloadSize` | contribute a mapping to the pipeline (or rename in your index); no shipped pipeline knows this field |
+| `Protocol` | contribute a mapping to the pipeline (or rename in your index); no shipped pipeline knows this field |
+| `TargetFilename` | contribute a mapping to the pipeline (or rename in your index); no shipped pipeline knows this field |
 | `entity_body` | Zeek does not export request bodies by default; enable `HTTP::BODY` in local.zeek and map it to http.request.body.bytes |
+| `url` | contribute a mapping to the pipeline (or rename in your index); no shipped pipeline knows this field |
 
-1 field(s) need work before every rule in this pack can fire on a stock deployment.
+6 field(s) need work before every rule in this pack can fire on a stock deployment.

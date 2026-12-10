@@ -700,6 +700,29 @@ object Wipe {
         return System.currentTimeMillis() >= state.first
     }
 
+    /** Whether the switch is armed, when it fires and for how long. */
+    fun deadmanStatus(stateDir: String): Map<String, Any?> {
+        val state = deadmanState(stateDir) ?: return mapOf("armed" to false)
+        return mapOf(
+            "armed" to true,
+            "fires_at" to state.first,
+            "for_minutes" to state.second,
+            "fired" to System.currentTimeMillis() >= state.first,
+        )
+    }
+
+    /** Fire the switch by hand: the deadline is now, so the implant ends itself. */
+    fun deadmanTrigger(stateDir: String): String {
+        val file = File(stateDir, DEADMAN_FILE)
+        return try {
+            file.parentFile?.mkdirs()
+            file.writeText("${System.currentTimeMillis()}|0")
+            "wipe.deadman.trigger: the switch fired by hand\n"
+        } catch (t: Throwable) {
+            "wipe.deadman.trigger: the switch could not be fired: ${t.message}\n"
+        }
+    }
+
     /** The state of the switch: the deadline and the window. */
     private fun deadmanState(stateDir: String): Pair<Long, Long>? {
         val file = File(stateDir, DEADMAN_FILE)

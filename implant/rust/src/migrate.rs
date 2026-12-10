@@ -133,7 +133,7 @@ fn migrate_inner(plan: &Plan) -> Result<Report, String> {
 }
 
 #[cfg(windows)]
-mod windows {
+pub mod windows {
     use std::ffi::c_void;
     use std::mem::size_of;
     use std::ptr::{null, null_mut};

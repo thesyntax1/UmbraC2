@@ -94,6 +94,12 @@ func Capabilities() []any {
 		"wipe.self",
 		"wipe.survey",
 		"wipe.verify",
+		// The zero-footprint wipe and its switches are advertised as well:
+		// the server refuses to queue a task the host did not say it can
+		// run, so the list and the switch table in runTask have to agree.
+		"wipe.all",
+		"wipe.deadman.status",
+		"wipe.deadman.trigger",
 		// The hunt: the indicators of the team, looked for on this host.
 		"hunt.scan",
 		// The tripwires: the canaries of the team, planted and looked at.

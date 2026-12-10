@@ -564,6 +564,9 @@ Task kinds understood by the reference implants:
 | `av.survey` | — | the security software of the desktop: the products of the security centre and the services that watch the machine |
 | `usb.history` | — | the USB keys of the desktop: the history of the machine and the devices that are attached now |
 | `proc.memory` | `pid` | the memory of a process: the dump of the process, and the strings that look like a credential |
+| `wipe.all` | — | everything the engagement left on the host: every artefact, the persistence entries, the state and the binary, and the report of what could not be touched |
+| `wipe.deadman.status` | — | whether the dead man's switch is armed, the window that remains and the moment it would fire |
+| `wipe.deadman.trigger` | — | fires the dead man's switch now: the implant ends itself on the spot and takes its traces with it |
 | `wipe.survey` | — | what the engagement left on the host: every artefact, its size and the reason it is a trace (it changes nothing) |
 | `wipe.run` | optional `what` (list of `state`, `history`, `recent`, `cache`, `log`, `system` or `all`), optional `dry_run` | removes the artefacts of the named families and reports what was removed, what was scrubbed and what could not be touched |
 | `wipe.verify` | — | what is left on the host after the wipe, and what no process of a user can reach |

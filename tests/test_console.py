@@ -2142,9 +2142,9 @@ def test_the_reach_endpoint_measures_the_connected_fleet(connected, console):
     address, token = console
     status, report = _request(address, "/api/reach", token=token)
     assert status == 200
-    # 11 single rules plus the correlation: the Linux desktop rule is the
-    # twelfth single one and the only one that reaches the Linux fleet alone
-    assert report["counts"]["rules"] == 13
+    # Every single-event rule plus the two correlations; the Linux desktop
+    # rule is the only one that reaches the Linux fleet alone.
+    assert report["counts"]["rules"] == 31
     assert report["platforms"] == ["linux"]
 
 
@@ -2190,7 +2190,7 @@ def test_a_field_from_the_same_source_is_surveyed_not_promised():
 def test_the_evidence_report_reads_the_real_pack():
     from umbra_console import evidence
     report = evidence.report()
-    assert report["rules"] == 11
+    assert report["rules"] == 29
     assert report["fields"] >= 20
     # the promise is graded, never assumed: every field has one of four states
     assert set(report["counts"]) <= {"selected", "mapped", "surveyed", "never seen"}
@@ -2201,7 +2201,7 @@ def test_the_evidence_endpoint_grades_every_single_rule(connected, console):
     address, token = console
     status, report = _request(address, "/api/evidence", token=token)
     assert status == 200
-    assert report["rules"] == 11
+    assert report["rules"] == 29
     assert all(r["promised"] for r in report["rows"])
 
 
@@ -2336,8 +2336,8 @@ def test_a_correlation_takes_the_worst_of_its_members():
 def test_the_report_against_the_real_pack_says_how_many_can_fire():
     from umbra_console import willitfire
     report = willitfire.report([{"id": "h1", "os": "linux"}])
-    assert report["total"] == 13
-    assert sum(report["counts"].values()) == 13
+    assert report["total"] == 31
+    assert sum(report["counts"].values()) == 31
     # on a Linux-only fleet nothing in this pack can fire: the Windows rules
     # have no host, the Linux ones have no auditd, and the sensors are absent
     assert report["live"] == []

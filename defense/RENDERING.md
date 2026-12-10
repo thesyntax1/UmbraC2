@@ -4,7 +4,7 @@ Every Sigma rule in this pack, translated into the query languages a
 SOC runs, by [pySigma](https://github.com/SigmaHQ/pySigma) -- the
 reference implementation, not a hand-written approximation.
 
-**48 of 52 rule/target pairs have a rendered query.**
+**120 of 124 rule/target pairs have a rendered query.**
 The remainder are capability gaps in the target, listed below with the
 backend's own words for why.
 
@@ -29,17 +29,35 @@ number that goes stale silently.
 
 | rule | kind | eql | esql | lucene | splunk |
 |---|---|---|---|---|---|
+| `umbra_adcs` | single | yes | yes | yes | yes |
+| `umbra_ai_agent` | single | yes | yes | yes | yes |
 | `umbra_android_install` | single | yes | yes | yes | yes |
+| `umbra_api_sequence_inject` | single | yes | yes | yes | yes |
 | `umbra_beacon_http_checkin` | single | yes | yes | yes | yes |
+| `umbra_cloud_escape` | single | yes | yes | yes | yes |
 | `umbra_credential_access` | single | yes | yes | yes | yes |
 | `umbra_dns_tunnel_txt` | single | yes | yes | yes | yes |
+| `umbra_evasion` | single | yes | yes | yes | yes |
+| `umbra_eventlog` | single | yes | yes | yes | yes |
+| `umbra_hardware_payload` | single | yes | yes | yes | yes |
+| `umbra_icmp_tunnel` | single | yes | yes | yes | yes |
 | `umbra_lateral_session` | single | yes | yes | yes | yes |
 | `umbra_linux_desktop_capture` | single | yes | yes | yes | yes |
+| `umbra_lotl_c2` | single | yes | yes | yes | yes |
+| `umbra_memory_alloc_inject` | single | yes | yes | yes | yes |
+| `umbra_persistence_appcert` | single | yes | yes | yes | yes |
+| `umbra_persistence_pam` | single | yes | yes | yes | yes |
 | `umbra_persistence_run_key` | single | yes | yes | yes | yes |
 | `umbra_persistence_scheduled_task` | single | yes | yes | yes | yes |
+| `umbra_persistence_ssh_keys` | single | yes | yes | yes | yes |
+| `umbra_persistence_startupitem` | single | yes | yes | yes | yes |
 | `umbra_persistence_systemd_cron` | single | yes | yes | yes | yes |
 | `umbra_process_injection` | single | yes | yes | yes | yes |
+| `umbra_process_suspend` | single | yes | yes | yes | yes |
+| `umbra_process_token` | single | yes | yes | yes | yes |
+| `umbra_sleep_masking` | single | yes | yes | yes | yes |
 | `umbra_staged_copy` | single | yes | yes | yes | yes |
+| `umbra_syscall` | single | yes | yes | yes | yes |
 | `umbra_credential_then_lateral` | correlation | yes | — | — | yes |
 | `umbra_foothold_chain` | correlation | yes | — | — | yes |
 

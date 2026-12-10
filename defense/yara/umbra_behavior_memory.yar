@@ -78,9 +78,11 @@ rule UmbraC2_Behaviour_Remote_Thread
         $unmap = "NtUnmapViewOfSection" ascii wide
 
     condition:
-        // The three names of the classic injection, or the two of the
-        // section-remap variant.
-        ($alloc and $write and $thread)
+        // The trio alone also names the technique in the documentation of
+        // the framework, so the rule wants the section-remap context the
+        // migration actually uses: the unmap that turns the trio into a
+        // migration rather than a mention in a document.
+        ($alloc and $write and $thread and $unmap)
         or ($unmap and $write)
         or ($heap and $write)
 }

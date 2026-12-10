@@ -41,6 +41,12 @@ import glob
 import os
 import sys
 
+# A pipeline that rejects a field cannot map it; the field stays as the rule
+# named it, which is an honest "unmapped" result instead of a crash.  pySigma
+# raises this when a backend (Splunk CIM for a web-proxy log source, for
+# example) only knows a fixed field set and the rule names something else.
+from sigma.exceptions import SigmaTransformationError
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SIGMA_DIR = os.path.join(ROOT, "defense", "sigma")
 OUT = os.path.join(ROOT, "defense", "MAPPING.md")
@@ -185,7 +191,13 @@ def probe(target_field, rule, pipeline):
         title="probe", logsource=rule.logsource,
         detection=SigmaDetections({"selection": detection},
                                   condition=["selection"]))
-    pipeline.apply(probe_rule)
+    try:
+        pipeline.apply(probe_rule)
+    except SigmaTransformationError:
+        # The backend this pipeline targets does not know this field for the
+        # rule's logsource: it cannot map it, so it stays as the rule named it
+        # and is reported as unmapped -- the deployment's job.
+        return {target_field}
     out = set()
     # Only the probe's own detection counts.  An `add_condition` scopes the
     # rule by adding a *new* detection (event.dataset: ...); folding that into
@@ -239,8 +251,13 @@ def measure():
             # (logsource scoping such as event.dataset).  Measured by probing
             # the rule as a whole, which is the only way to see them.
             fresh = SigmaRule.from_dict(doc)
-            pipeline.apply(fresh)
-            added = field_names(fresh) - set().union(*renamed.values(), {None}) - left
+            try:
+                pipeline.apply(fresh)
+            except SigmaTransformationError:
+                # Same backend rejection as the probe: nothing was added.
+                added = set()
+            else:
+                added = field_names(fresh) - set().union(*renamed.values(), {None}) - left
             per_pipeline[name] = (renamed, left, added, why)
         results.append((os.path.basename(path), rule, per_pipeline))
     return results

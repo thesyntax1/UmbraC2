@@ -8,11 +8,11 @@ the number below can be argued with instead of trusted.
 
 | verdict | kinds | share | what it means |
 |---|---|---|---|
-| covered | 23 | 21% | a rule names the act and the source it reads is in the table |
-| partial | 28 | 26% | something of the act survives, not enough for an alert alone |
-| blind | 39 | 36% | nothing a stock host records, or nothing this pack reads |
-| out-of-scope | 18 | 17% | not an act on a target |
-| **total** | **108** | 100% | |
+| covered | 24 | 22% | a rule names the act and the source it reads is in the table |
+| partial | 29 | 26% | something of the act survives, not enough for an alert alone |
+| blind | 39 | 35% | nothing a stock host records, or nothing this pack reads |
+| out-of-scope | 19 | 17% | not an act on a target |
+| **total** | **111** | 100% | |
 
 The honest reading of the table: the pack covers the acts that touch the
 host's own boundaries -- persistence, credentials, injection, the way in and
@@ -120,6 +120,9 @@ reading files, and it would fire on every process on every host.
 | `av.survey` | blind | — | — | — | a read of the security products |
 | `usb.history` | blind | — | — | — | a registry read |
 | `proc.memory` | partial | UmbraC2_Behaviour_Credential_Access | memory capture | YARA (files or a capture) | a dump of another process is a read of its memory |
+| `wipe.all` | partial | umbra_persistence_* | Sysmon 12/14 | sigma: eql, esql, lucene, splunk | every artefact and then the implant itself are removed; what is gone leaves no log |
+| `wipe.deadman.status` | out of scope | — | — | — | a read of the switch file; nothing changes |
+| `wipe.deadman.trigger` | **covered** | umbra_persistence_* | Sysmon 11/13 | sigma: eql, esql, lucene, splunk | the switch is fired by writing its deadline file |
 | `wipe.survey` | out of scope | — | — | — | a read of what it would remove |
 | `wipe.run` | partial | umbra_persistence_* | Sysmon 12/14 | sigma: eql, esql, lucene, splunk | the deletions are visible; the file itself is gone |
 | `wipe.verify` | out of scope | — | — | — | a read that the wipe worked |

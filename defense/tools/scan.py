@@ -135,7 +135,9 @@ SELF_TEST_CAPTURES = {
         b"PROCESS_QUERY_INFORMATION\x00CredEnumerateW\x00"),
     "UmbraC2_Behaviour_Remote_Thread": (
         "implant/rust/src/migrate.rs",
-        b"VirtualAllocEx\x00WriteProcessMemory\x00CreateRemoteThread\x00"),
+        b"VirtualAllocEx\x00WriteProcessMemory\x00CreateRemoteThread\x00"
+        b"NtUnmapViewOfSection\x00"
+    ),
     "UmbraC2_Behaviour_Persistence_Writers": (
         "implant/rust/src/persist.rs",
         # The launchd label is built at run time (`io.umbra.{name}.plist`), so
