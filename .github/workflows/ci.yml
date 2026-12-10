@@ -44,6 +44,8 @@ jobs:
         run: python tools/check_consistency.py
       - name: static symbol check (go + rust, no toolchain needed)
         run: python tools/check_symbols.py
+      - name: go symbol check (go beacon references)
+        run: python tools/check_go_symbols.py
       - name: the verification matrix is current and complete
         run: |
           python tools/audit_matrix.py --check --strict
@@ -186,11 +188,9 @@ jobs:
         with:
           components: clippy, rustfmt
       # Advisory for the same reason as gofmt above.
-      - name: rustfmt (advisory)
-        continue-on-error: true
+      - name: rustfmt
         run: cargo fmt --all -- --check
-      - name: clippy (advisory)
-        continue-on-error: true
+      - name: clippy
         run: cargo clippy --all-targets ${{ matrix.features }}
       # A lock file is the difference between "the tests passed" and "the same
       # crates passed"; it is committed, and it is checked here rather than
