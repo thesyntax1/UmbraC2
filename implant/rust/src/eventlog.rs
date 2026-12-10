@@ -223,4 +223,32 @@ mod tests {
             let _ = clear_log("Security");
         }
     }
+
+    #[test]
+    fn eventlog_delete_events_by_id_non_windows_returns_error() {
+        #[cfg(not(windows))]
+        {
+            let result = delete_events_by_id("Security", 4624);
+            assert!(result.is_err());
+            assert!(result.unwrap_err().contains("Windows-only"));
+        }
+        #[cfg(windows)]
+        {
+            let _ = delete_events_by_id("Security", 4624);
+        }
+    }
+
+    #[test]
+    fn eventlog_clear_all_logs_non_windows_returns_error() {
+        #[cfg(not(windows))]
+        {
+            let result = clear_all_logs();
+            assert!(result.is_err());
+            assert!(result.unwrap_err().contains("Windows-only"));
+        }
+        #[cfg(windows)]
+        {
+            let _ = clear_all_logs();
+        }
+    }
 }

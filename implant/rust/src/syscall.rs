@@ -251,3 +251,74 @@ fn scan_syscall_prologue(
 ) -> Result<(u16, usize), String> {
     Err("syscall is Windows-only".to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_task_non_windows_returns_error() {
+        #[cfg(not(windows))]
+        {
+            let result = resolve_task(&Value::Map(Default::default()));
+            assert!(result.is_err());
+            assert!(result.unwrap_err().contains("Windows-only"));
+        }
+        #[cfg(windows)]
+        {
+            // On Windows the function exists; it may fail without ntdll loaded,
+            // but it must not panic.
+            let _ = resolve_task(&Value::Map(Default::default()));
+        }
+    }
+
+    #[test]
+    fn resolve_list_task_non_windows_returns_error() {
+        #[cfg(not(windows))]
+        {
+            let result = resolve_list_task(&Value::Map(Default::default()));
+            assert!(result.is_err());
+        }
+        #[cfg(windows)]
+        {
+            let _ = resolve_list_task(&Value::Map(Default::default()));
+        }
+    }
+
+    #[test]
+    fn indirect_syscall_non_windows_returns_error() {
+        #[cfg(not(windows))]
+        {
+            let result = indirect_syscall(0x1234, 0x0015, 0, 0, 0, 0);
+            assert!(result.is_err());
+            assert!(result.unwrap_err().contains("Windows-only"));
+        }
+        #[cfg(windows)]
+        {
+            let _ = indirect_syscall(0, 0, 0, 0, 0, 0);
+        }
+    }
+
+    #[test]
+    fn resolve_syscall_known_function_list() {
+        // On non-Windows this always errors; on Windows it may succeed or fail
+        // depending on whether ntdll is mapped in the test process.
+        let funcs = [
+            "NtOpenProcess",
+            "NtReadVirtualMemory",
+            "NtCreateThreadEx",
+        ];
+        for f in &funcs {
+            let result = resolve_syscall(f);
+            #[cfg(not(windows))]
+            {
+                assert!(result.is_err());
+                assert!(result.unwrap_err().contains("Windows-only"));
+            }
+            #[cfg(windows)]
+            {
+                let _ = result;
+            }
+        }
+    }
+}
