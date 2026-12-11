@@ -1,0 +1,10 @@
+e: file:///home/runner/work/UmbraC2/UmbraC2/implant/android/app/src/main/java/io/umbra/beacon/TaskRunner.kt:1100:13 Operator '!=' cannot be applied to 'Long' and 'Int'
+e: file:///home/runner/work/UmbraC2/UmbraC2/implant/android/app/src/main/java/io/umbra/beacon/Wipe.kt:710:51 Unresolved reference. None of the following candidates is applicable because of receiver type mismatch: 
+FAILURE: Build failed with an exception.
+* What went wrong:
+=== native libraries in the debug apk ===
+no apk was produced
+
+=== unit test tasks ===
+> Task :app:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :app:compileDebugShaders NO-SOURCE
