@@ -15,7 +15,7 @@ PYTHON    ?= python3
 GRADLE    ?= $(shell test -x implant/android/gradlew && echo ./gradlew || echo gradle)
 
 .DEFAULT_GOAL := help
-.PHONY: help doctor build server beacon operator test test-go test-rust test-py test-defense lint-rules check-vectors check-symbols check vectors \
+.PHONY: help doctor build server beacon operator test test-go test-rust test-py test-defense lint-rules check-vectors check-symbols check-go-symbols check vectors \
         fmt clean dev-mock console console-lan test-console secrets cross-linux cross-windows cross-macos android-apk android-check
 
 doctor: ## check which toolchains are available (nothing here is fatal)
@@ -86,7 +86,10 @@ check-vectors: ## verify every implementation agrees on the wire constants
 check-symbols: ## static cross-package check for Go and Rust (no toolchain needed)
 	@$(PYTHON) tools/check_symbols.py
 
-check: check-vectors check-symbols ## every static contract check
+check-go-symbols: ## static check for Go beacon references (no toolchain needed)
+	@$(PYTHON) tools/check_go_symbols.py
+
+check: check-vectors check-symbols check-go-symbols ## every static contract check
 
 vectors: ## regenerate contracts/vectors.json (the cross-language contract)
 	@$(PYTHON) tools/gen_vectors.py
