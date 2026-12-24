@@ -88,10 +88,12 @@ class Team:
         self.dropped = False
         self.lock = threading.Lock()
         self.connected_at = 0.0
+        self.session_ids = {}   # task_id -> session id, as events announce them
 
     def configure(self, address: str, token: str, operator: str) -> dict:
         with self.lock:
             self.close()
+            self.session_ids = {}
             self.address, self.token, self.operator = address, token, operator
             try:
                 from umbra_cli.client import OperatorClient
@@ -116,6 +118,38 @@ class Team:
             except Exception:                             # noqa: BLE001
                 pass
         self.client = None
+
+    def wait_session(self, task_id: str, timeout: float = 10.0) -> str:
+        """The id of the session a task opened, once its first chunk lands.
+
+        The beacon announces the id in the `meta` of the first streamed
+        chunk -- an event, not a task field -- so this waits on the
+        client's event queue the way the CLI's wait_for_session_id does,
+        and remembers the answer per task: a poll that arrives after the
+        chunk names the session at once.  Events for other tasks are
+        passed over (and consumed: while a pane waits, this queue has
+        exactly one reader, and nothing else in the console reads it).
+        """
+        deadline = time.time() + timeout
+        with self.lock:
+            known = self.session_ids.get(task_id, "")
+            client = self.client
+        if known:
+            return known
+        if client is None or not task_id:
+            return ""
+        while time.time() < deadline:
+            event = client.next_event(timeout=0.5)
+            if not event or event.get("kind") != "task.output":
+                continue
+            if event.get("task_id") != task_id:
+                continue
+            session = ((event.get("data") or {}).get("meta") or {}).get("session")
+            if session:
+                with self.lock:
+                    self.session_ids[task_id] = str(session)
+                return str(session)
+        return ""
 
     def state(self) -> dict:
         if self.client is None:
@@ -469,6 +503,18 @@ def api_get(path: str, query: dict) -> tuple:
         return 200, pack_mod.gates()
     if path == "/api/agents":
         return 200, TEAM.rpc("agents.list", {})
+    if path == "/api/session-id":
+        # The id of an open session travels only in task.output events
+        # (meta.session); task.get never carries it, so the browser
+        # cannot ask for it after the fact.  Wait on the event stream
+        # server-side, briefly, the way the CLI waits for it.
+        task_id = str((query.get("task") or [""])[0])
+        try:
+            wait = float((query.get("wait") or ["6"])[0])
+        except ValueError:
+            wait = 6.0
+        wait = max(0.0, min(wait, 30.0))
+        return 200, {"session": TEAM.wait_session(task_id, wait) if task_id else ""}
     if path == "/api/panels":
         if TEAM.client is None:
             return 200, {"connected": False, "panels": {}}

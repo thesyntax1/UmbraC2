@@ -2422,3 +2422,36 @@ def test_artifact_put_carries_bytes_from_the_browser(catalog):
     assert "data" not in listed and "eof" not in listed
     # and no form draws them
     assert catalog_mod.sent_fields(art) == ["name", "agent", "path"]
+
+
+def test_wait_session_reads_the_id_from_the_event_stream():
+    """session.open's id travels in task.output meta, never in task.get.
+
+    The beacon announces the session in the first streamed chunk's meta
+    -- an event, not a task field -- so the console waits on the client
+    event queue the way the CLI's wait_for_session_id does.  Other
+    tasks' events are passed over, the answer is cached per task (a
+    poll after the chunk is answered at once), and a quiet stream
+    answers empty instead of hanging the request.
+    """
+    from umbra_console.server import Team
+
+    class FakeClient:
+        def __init__(self, events):
+            self.events = list(events)
+
+        def next_event(self, timeout=0.5):
+            return self.events.pop(0) if self.events else None
+
+    team = Team()
+    team.client = FakeClient([
+        {"kind": "task.output", "task_id": "other",
+         "data": {"meta": {"session": "s-wrong"}}},
+        {"kind": "task.output", "task_id": "t-1",
+         "data": {"meta": {"session": "s-1"}, "output": ""}},
+    ])
+    assert team.wait_session("t-1", timeout=2) == "s-1"
+    assert team.wait_session("t-1", timeout=0.1) == "s-1"   # cached
+    assert team.wait_session("t-quiet", timeout=0.2) == ""
+    team.client = None
+    assert team.wait_session("t-2", timeout=0.1) == ""
