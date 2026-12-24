@@ -36,6 +36,11 @@ several transports, with the state of an engagement in one file.
 - the queue that can be trusted: limits, breakers, dead letters, the traces of
   a delivery, and a submit that is idempotent
   (`docs/OPERATIONS.md`, `docs/BACKUP-RECOVERY.md`);
+- the operator workspace both web interfaces open with: a Cobalt Strike-style
+  menu bar and toolbar, the sessions table in that tool's columns, one beacon
+  console tab per session with the protocol's task kinds printed in it, a
+  status bar naming the selected beacon, and CSV/JSON reporting exports on
+  the dashboard (`console/README.md`, `server/internal/dash`);
 - the team: presence that expires, the lease of a claim, the handover of an
   engagement, and the two-person rule on an approval
   (`docs/OPERATIONS.md` §5);

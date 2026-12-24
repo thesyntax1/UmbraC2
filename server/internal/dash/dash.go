@@ -6,9 +6,16 @@
 // console does, so there is only one truth.
 //
 // The dashboard is deliberately small: it shows what is there and it queues
-// a task.  Everything else (the pivots, the team chat, the extension
-// store) stays in the console, where the answers are reviewed before they
-// are given.
+// a task.  Its layout is the one Cobalt Strike operators already know --
+// sessions on top in that table's columns, a tabbed dock underneath with
+// the event log, the reach map and every panel behind a tab, one beacon
+// console tab per session (double-click a row), and a status bar that
+// names the selected beacon.  The menus (View, Payloads, Attacks,
+// Reporting, Advanced, Help) are doors into the same panels and the same
+// /api/task queue the task form uses; nothing there is a second
+// implementation.  Everything else (the full command catalogue, the team
+// chat, the extension store) stays in the console, where the answers are
+// reviewed before they are given.
 //
 // It never listens on a public address by accident: the address and the
 // token are configuration, the token is the same one the console uses, and

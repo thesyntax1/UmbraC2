@@ -17,12 +17,9 @@
   body {
     background: var(--bg); color: var(--ink);
     font: 13px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-    display: grid; grid-template-rows: auto 1fr; overflow: hidden;
+    display: grid; grid-template-rows: auto 1fr auto; overflow: hidden;
   }
-  header {
-    display: flex; align-items: center; gap: 16px; padding: 9px 16px;
-    border-bottom: 1px solid var(--line); background: var(--panel);
-  }
+  header { background: var(--panel2); border-bottom: 1px solid var(--line); }
   header h1 { font-size: 13px; margin: 0; letter-spacing: .14em; font-weight: 600; }
   header h1 span { color: var(--accent); }
   #conn { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 12px; color: var(--dim); }
@@ -127,18 +124,127 @@
   .spin { display: inline-block; width: 10px; height: 10px; border: 2px solid var(--faint);
           border-top-color: var(--accent); border-radius: 50%; animation: r .7s linear infinite; }
   @keyframes r { to { transform: rotate(360deg); } }
+  :root { --line2: #1a2432; }
+  .menubar { display: flex; align-items: center; gap: 4px; padding: 5px 16px; flex-wrap: wrap; }
+  .brand { font-size: 13px; font-weight: 700; letter-spacing: .14em; margin-right: 10px; white-space: nowrap; }
+  .brand span { color: var(--accent); }
+  .menus { display: flex; align-items: center; gap: 2px; }
+  .menu { position: relative; }
+  .menubtn { background: none; border: 0; color: var(--dim); padding: 6px 10px; border-radius: 4px; cursor: pointer; font: inherit; font-size: 12.5px; }
+  .menubtn:hover, .menu.open .menubtn { color: var(--ink); background: #151d26; }
+  .dropdown { display: none; position: absolute; top: calc(100% + 2px); left: 0; z-index: 60; min-width: 244px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px; box-shadow: 0 12px 32px rgba(0,0,0,.55); }
+  .menu.open .dropdown { display: block; }
+  .dropdown button { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--ink); padding: 6px 9px; border-radius: 4px; cursor: pointer; font: inherit; font-size: 12.5px; }
+  .dropdown button:hover { background: #151d26; }
+  .dropdown .hint { color: var(--faint); font-size: 11px; padding: 3px 9px 5px; }
+  .toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 16px; background: var(--panel); border-top: 1px solid var(--line2); }
+  .tbtn { background: var(--panel2); color: var(--dim); border: 1px solid var(--line); border-radius: 5px; padding: 5px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  .tbtn:hover { color: var(--ink); border-color: var(--accent); }
+  .tsep { width: 1px; height: 20px; background: var(--line); margin: 0 3px; }
+  .statusbar { display: flex; align-items: center; gap: 16px; padding: 6px 16px; border-top: 1px solid var(--line); background: var(--panel2); font-size: 12px; color: var(--dim); font-family: var(--mono); }
+  table.sessions td { font-family: var(--mono); font-size: 12px; }
+  tr.click { cursor: pointer; }
+  tr.click:hover td { background: #10171f; }
 </style>
 </head>
 <body>
 <header>
-  <h1>UMBRA<span>C2</span> · console</h1>
-  <div id="conn"><span class="pill out" id="connpill">no team server</span>
-    <button class="btn" id="connbtn">connect</button></div>
+  <div class="menubar">
+    <span class="brand">UMBRA<span>C2</span> &middot; console</span>
+    <nav class="menus" id="menubar">
+      <div class="menu" id="menu-view">
+        <button class="menubtn" id="mb-view" type="button">View</button>
+        <div class="dropdown">
+          <button type="button" data-go="overview">Overview &amp; sessions</button>
+          <button type="button" data-go="session">Sessions</button>
+          <button type="button" data-go="agent">Beacon (one host)</button>
+          <button type="button" data-go="task">Tasks</button>
+          <button type="button" data-go="timeline">Event Log (the sequence)</button>
+          <button type="button" data-go="history">History</button>
+          <div class="hint">Every area is also in the sidebar, one click away.</div>
+        </div>
+      </div>
+      <div class="menu" id="menu-payloads">
+        <button class="menubtn" id="mb-payloads" type="button">Payloads</button>
+        <div class="dropdown">
+          <button type="button" data-go="armory">Armory &amp; stagers</button>
+          <button type="button" data-go="automation">Workflows &amp; welcome packs</button>
+          <button type="button" data-go="fleet">Fleet actions</button>
+          <button type="button" data-go="caps">Capabilities</button>
+          <button type="button" data-go="capskind">Can I run this?</button>
+        </div>
+      </div>
+      <div class="menu" id="menu-attacks">
+        <button class="menubtn" id="mb-attacks" type="button">Attacks</button>
+        <div class="dropdown">
+          <button type="button" data-go="operator">Interact (beacon commands)</button>
+          <button type="button" data-go="pivot">Pivot &amp; reach</button>
+          <button type="button" data-go="p2p">Peer link</button>
+          <button type="button" data-go="vault">Credentials</button>
+          <button type="button" data-go="playbook">What next</button>
+          <button type="button" data-go="targeting">Which host</button>
+        </div>
+      </div>
+      <div class="menu" id="menu-reporting">
+        <button class="menubtn" id="mb-reporting" type="button">Reporting</button>
+        <div class="dropdown">
+          <button type="button" data-go="casefile">Case file &amp; reports</button>
+          <button type="button" data-go="timeline">Event Log (the sequence)</button>
+          <button type="button" data-go="history">History</button>
+          <button type="button" data-go="matrix">ATT&amp;CK wall</button>
+          <button type="button" data-go="ledger">Audit ledger</button>
+        </div>
+      </div>
+      <div class="menu" id="menu-advanced">
+        <button class="menubtn" id="mb-advanced" type="button">Advanced</button>
+        <div class="dropdown">
+          <button type="button" data-go="server">Server &amp; queue</button>
+          <button type="button" data-go="automation">Automation</button>
+          <button type="button" data-go="forensics">Lifecycle (freeze / wipe)</button>
+          <button type="button" data-go="commands">All commands</button>
+          <button type="button" data-go="scan">Scan a host</button>
+          <button type="button" data-go="gates">Gates</button>
+        </div>
+      </div>
+      <div class="menu" id="menu-help">
+        <button class="menubtn" id="mb-help" type="button">Help</button>
+        <div class="dropdown">
+          <button type="button" id="mg-help-shortcuts">Keyboard shortcuts</button>
+          <button type="button" data-go="operator">Beacon commands</button>
+          <button type="button" id="mg-help-about">About UmbraC2</button>
+        </div>
+      </div>
+    </nav>
+    <span style="flex:1"></span>
+    <div id="conn"><span class="pill out" id="connpill">no team server</span>
+      <button class="btn" id="connbtn">connect</button></div>
+  </div>
+  <div class="toolbar" id="toolbar">
+    <button class="tbtn" type="button" data-go="session">Sessions</button>
+    <button class="tbtn" type="button" data-go="operator">Interact</button>
+    <button class="tbtn" type="button" data-go="timeline">Event Log</button>
+    <span class="tsep"></span>
+    <button class="tbtn" type="button" data-go="pivot">Reach</button>
+    <button class="tbtn" type="button" data-go="vault">Credentials</button>
+    <button class="tbtn" type="button" data-go="armory">Armory</button>
+    <button class="tbtn" type="button" data-go="commands">All commands</button>
+    <span class="tsep"></span>
+    <button class="tbtn" type="button" data-go="history">History</button>
+    <span style="flex:1"></span>
+    <span class="dim" style="font-size:11.5px"><span class="kbd">/</span> filter sessions &middot; <span class="kbd">?</span> help</span>
+    <button class="tbtn" id="tb-help" type="button">Shortcuts</button>
+  </div>
 </header>
 <main>
   <nav id="nav"></nav>
   <section id="view"></section>
 </main>
+
+<footer class="statusbar" id="statusbar">
+  <span id="selstat">UmbraC2 console</span>
+  <span style="flex:1"></span>
+  <span id="clockstat"></span>
+</footer>
 
 <dialog id="tokdlg">
   <h3>Console token</h3>
@@ -154,6 +260,35 @@
   <p id="confp"></p>
   <div class="row"><button class="btn" id="confno">cancel</button>
     <button class="btn danger" id="confyes">run it</button></div>
+</dialog>
+
+<dialog id="helpdlg">
+  <h3>UmbraC2 console &mdash; Cobalt Strike-style workspace</h3>
+  <p>The layout follows the tool operators already know: a menu bar and toolbar
+  for the fast path, the sessions table first, a beacon console per host, and a
+  status bar that always says what you are connected to. Every button here sends
+  the same declared RPC the CLI sends &mdash; the server's role check, audit line
+  and rate limiting are the ones that already exist.</p>
+  <h3 style="margin-top:14px">Keyboard shortcuts</h3>
+  <table>
+    <tr><td><span class="kbd">/</span></td><td>Overview: filter the sessions table</td></tr>
+    <tr><td><span class="kbd">?</span></td><td>This help</td></tr>
+    <tr><td><span class="kbd">Esc</span></td><td>Close menus</td></tr>
+    <tr><td><span class="kbd">Enter</span></td><td>In a beacon console: run the command line</td></tr>
+  </table>
+  <h3 style="margin-top:14px">Beacon commands</h3>
+  <p>Open <b>Interact</b> (Attacks menu) for the full list. The short version:
+  <code>shell</code>, <code>sysinfo</code>, <code>screenshot</code>,
+  <code>clipboard</code>, <code>ps</code>, <code>ls</code>, <code>netinfo</code>,
+  <code>env</code>, <code>pwd</code>, <code>recon</code>, <code>persist.list</code>.
+  Signed in-memory modules (COFF, WASM, scripts) are pushed from the
+  <b>Armory</b>, the way a BOF library is loaded into a Cobalt Strike beacon.</p>
+  <h3 style="margin-top:14px">About</h3>
+  <p>UmbraC2 console &mdash; one page over the team server and the detection pack.
+  For the always-on second screen, the server's built-in dashboard
+  (<code>server/internal/dash</code>) carries the same layout. Authorised
+  testing only.</p>
+  <div class="row" style="margin-top:14px"><button class="btn" id="helpclose">close</button></div>
 </dialog>
 
 <script>
@@ -321,7 +456,7 @@ function drawNav() {
   for (const [id, label, group] of AREAS) {
     if (group !== section) {
       section = group;
-      nav.append(el("div", { class: "sep" }, group === "ops" ? "the engagement" : "the rest"));
+      nav.append(el("div", { class: "sep" }, group === "ops" ? "operations" : "detection pack"));
     }
     nav.append(el("button", { class: page === id ? "on" : "", onclick: () => go(id) }, label));
   }
@@ -355,11 +490,49 @@ VIEWS.overview = async (view) => {
   const [health, team, gates, pack] = await Promise.all([
     api("/api/health"), api("/api/team"), api("/api/pack/gates"), api("/api/pack"),
   ]);
+  // The sessions table first, the way Cobalt Strike opens: who is on, on
+  // which listener, running as whom, and when each beacon last called home.
+  // No team server is not an error here -- it is an empty table that says so.
+  let panels = {}, connected = false;
+  try {
+    const r = await api("/api/panels");
+    panels = r.panels || {};
+    connected = !!r.connected;
+  } catch (e) { panels = {}; }
+  const agents = ((panels.agents && panels.agents.rows) || []).map(csRow);
+  const sessWrap = el("div", {});
+  const drawSessions = (needle) => {
+    const rows = agents.filter((a) => !needle
+      || CS_COLS.map((c) => a[c]).join(" ").toLowerCase().includes(needle)
+      || String(a.id).toLowerCase().includes(needle));
+    sessWrap.replaceChildren(
+      rows.length ? el("table", { class: "sessions" },
+        el("thead", {}, el("tr", {}, CS_COLS.map((c) => el("th", {}, c)))),
+        el("tbody", {}, rows.map((a) => el("tr",
+          { class: "click", onclick: () => go("agent", { id: a.id }) },
+          CS_COLS.map((c) => el("td", {},
+            c === "state" && (a.state === "online" || a.state === "alive")
+              ? pill(a.state, "ok") : esc(a[c] ?? "")))))))
+        : el("div", { class: "empty" }, connected
+          ? "no sessions match"
+          : "no team server connected \u2014 connect one (Team server), or run make dev-mock"));
+  };
+  drawSessions("");
+  const filter = el("input", { class: "grow", placeholder: "filter sessions\u2026",
+    id: "ovfilter",
+    oninput: (ev) => drawSessions(
+      String((ev.target && ev.target.value) || "").trim().toLowerCase()) });
   view.replaceChildren(
     el("h2", {}, "Overview"),
-    el("p", { class: "sub" }, "One page for both halves of the product: the team server and its "
-      + "agents on one side, the detection pack for finding them on the other. Each number "
-      + "below is read from the thing it describes, not typed here."),
+    el("p", { class: "sub" }, "Sessions first, the way a Cobalt Strike operator expects: "
+      + "who is on, on which listener, running as whom, and when each beacon last "
+      + "called home. Click a session to open its beacon console. Each number below "
+      + "is read from the thing it describes, not typed here."),
+    el("div", { class: "panel", style: "margin-bottom:14px" },
+      el("h3", {}, "sessions", el("span", { class: "n" }, String(agents.length))),
+      el("div", { class: "body", style: "padding:12px" },
+        el("div", { class: "row", style: "margin-bottom:8px" }, filter),
+        sessWrap)),
     cards([
       ["commands", health.commands],
       ["pack gates", gates.passed + "/" + gates.total, gates.ok ? "ok" : "bad"],
@@ -368,6 +541,10 @@ VIEWS.overview = async (view) => {
       ["correlation", pack.counts.correlation],
       ["team server", team.connected ? "up" : "off", team.connected ? "ok" : ""],
     ]),
+    el("h2", { style: "margin-top:8px" }, "Beacon commands"),
+    el("p", { class: "sub" }, "The kinds a beacon console takes, as Cobalt Strike prints "
+      + "them in one. The forms that send each one live under Interact (Target operations)."),
+    el("pre", { class: "out", style: "margin-bottom:18px" }, BEACON_HELP),
     el("h2", { style: "margin-top:8px" }, "The gates"),
     el("p", { class: "sub" }, "These run the same modules CI runs, in this process, and show their output as printed."),
     table(["gate", "result", "last line"], gates.gates, (g, h) => {
@@ -688,6 +865,89 @@ function areaPage(view, title, subtitle, build) {
 
 const agentsOf = (p) => ((p.agents && p.agents.rows) || []);
 const firstAgent = (p) => (agentsOf(p)[0] || {}).id || "";
+
+// Cobalt Strike's sessions columns, in its order. A field the beacon has
+// never reported is a dash, never a guess: the agent record carries no
+// internal address or process name until a task reports one.
+const CS_COLS = ["external", "internal", "listener", "user", "computer",
+                 "notes", "process", "pid", "arch", "last", "sleep",
+                 "payload", "state"];
+function agoLabel(stamp) {
+  if (!stamp) return "—";
+  const t = typeof stamp === "number" ? stamp * 1000 : Date.parse(stamp);
+  if (Number.isNaN(t)) return String(stamp);
+  const secs = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (secs < 60) return secs + " seconds";
+  const mins = Math.round(secs / 60);
+  if (mins < 60) return mins + (mins === 1 ? " minute" : " minutes");
+  const hrs = Math.round(mins / 60);
+  if (hrs < 48) return hrs + (hrs === 1 ? " hour" : " hours");
+  return Math.round(hrs / 24) + " days";
+}
+function csRow(a) {
+  a = a || {};
+  // The reference agents report their address as a Python tuple repr;
+  // the Go server reports host:port. Show the address, not the repr.
+  let ext = a.external_ip || a.addr || "\u2014";
+  const tuple = /\((?:'|")?([0-9a-fA-F.:]+)(?:'|")?,\s*\d+\)/.exec(String(ext));
+  if (tuple) ext = tuple[1];
+  return {
+    id: a.id || "",
+    external: ext,
+    internal: a.internal_ip || "—",
+    listener: a.transport || "—",
+    user: a.impersonation || a.user || "—",
+    computer: a.host || "—",
+    notes: ((a.tags || []).join(", ")) || "—",
+    process: a.process || "—",
+    pid: a.pid ? String(a.pid) : "—",
+    arch: a.arch || "—",
+    last: a.last_seen ? agoLabel(a.last_seen) : "—",
+    sleep: a.sleep ? a.sleep + "s" + (a.jitter ? " ±" + a.jitter + "%" : "") : "—",
+    payload: a.payload || a.implant_version || a.version || "umbra-beacon",
+    state: a.state || "—",
+    os: a.os || "—",
+  };
+}
+// The beacon command list, as Cobalt Strike prints it in a beacon console:
+// one kind per line, with the argument it takes. The names are UmbraC2 task
+// kinds (docs/PROTOCOL.md section 7) and the Interact forms below send them.
+const BEACON_HELP = [
+  "Beacon commands \u2014 UmbraC2 task kinds, queued on the selected beacon:",
+  "",
+  "  shell <cmd>          Run a command in the beacon shell",
+  "  sysinfo              System information report",
+  "  ps                   Process list",
+  "  ls <path>            List a directory",
+  "  pwd                  Beacon working directory",
+  "  env                  Beacon environment",
+  "  ping                 Beacon check-in",
+  "  netinfo              Interfaces, routes, neighbours, resolvers",
+  "  recon                Host reconnaissance profile",
+  "  screenshot           Take a single screenshot",
+  "  screen-stream        Periodic screenshots of the desktop",
+  "  clipboard            Attempt to get text clipboard contents",
+  "  clipboard-watch      Watch the clipboard for copies",
+  "  keylog               Pressed keys, streamed as partial results",
+  "  windows              Windows of the desktop",
+  "  cat / tail / hash    Read, tail or hash a file",
+  "  triage <path>        Size, digest, format and entropy of a file",
+  "  find                 Find files by name or content",
+  "  registry             Query the registry",
+  "  proc-kill            Terminate a process",
+  "  token / privesc      Tokens and privilege attempts",
+  "  creds                Credential material into the vault",
+  "  browser-creds        Browser material of the desktop",
+  "  ssh / wmi / smb      Run on a remote host through the pivot (jump)",
+  "  persist / unpersist  Persistence entries on this host",
+  "  evade-report         Posture: sandbox / VM / lab assessment",
+  "  inject / migrate     Inject or migrate into a process",
+  "",
+  "In-memory modules",
+  "  bof / ext / wasm     Signed COFF, extension and WebAssembly modules,",
+  "                       pushed from the Armory \u2014 the way a BOF library is",
+  "                       loaded into a Cobalt Strike beacon.",
+].join("\n");
 
 // Every form on an area page goes through this: the prefill is the agent the
 // page is looking at, and a write re-reads the page it was made on.
@@ -2395,8 +2655,17 @@ VIEWS.session = (view) => areaPage(view, "Agents",
   + "protocol, so the role and the audit line are the server's, not the page's.",
   (p, draw) => el("div", {},
     el("div", { class: "grid2", style: "margin-bottom:12px" },
-      rowsPanel("inventory", agentsOf(p), ["id", "host", "user", "os", "arch", "transport", "sleep", "state", "tags"]),
+      rowsPanel("sessions", agentsOf(p).map(csRow), [...CS_COLS, "os"]),
       rowsPanel("fleet health", (p.health && p.health.rows) || [], ["agent_id", "grade", "score", "last_seen"])),
+    el("div", { class: "panel", style: "margin-bottom:12px" },
+      el("h3", {}, "beacon consoles"),
+      el("div", { class: "body", style: "padding:12px" },
+        agentsOf(p).length
+          ? el("div", { class: "row" }, agentsOf(p).map((a) =>
+              el("button", { class: "btn",
+                onclick: () => go("agent", { id: a.id }) },
+                "Interact: " + (a.host || a.id))))
+          : el("div", { class: "empty" }, "no sessions yet"))),
     el("div", { class: "grid2" },
       actionPanel("sleep", form(p, draw, "sleep", "agents.sleep")),
       actionPanel("kill", form(p, draw, "kill", "agents.kill")),
@@ -2416,7 +2685,8 @@ VIEWS.operator = (view) => areaPage(view, "Target operations",
   "What a beacon can do once it is on a host: files, processes, screens, the registry, the "
   + "clipboard, memory. A destructive call shows the JSON it will send before it sends it.",
   (p, draw) => el("div", {},
-    rowsPanel("the hosts these run on", agentsOf(p), ["id", "host", "os", "state"]),
+    el("pre", { class: "out", style: "margin-bottom:12px" }, BEACON_HELP),
+    rowsPanel("the hosts these run on", agentsOf(p).map(csRow), [...CS_COLS, "os"]),
     el("div", { class: "grid2", style: "margin-top:12px" },
       actionPanel("processes", form(p, draw, "proc", "task.submit")),
       actionPanel("kill a process", form(p, draw, "proc-kill", "task.submit")),
@@ -2825,6 +3095,12 @@ async function refreshTeam() {
     : "no team server";
   p.className = "pill " + (conn.state.connected ? "ok" : "out");
   $("#connbtn").textContent = conn.state.connected ? "disconnect" : "connect";
+  const sel = $("#selstat");
+  if (sel) sel.textContent = conn.state.connected
+    ? conn.state.operator + "@" + conn.state.address + " \u00b7 " + conn.state.role + " \u00b7 team server connected"
+    : "no team server connected \u2014 Sessions and Interact need one (Team server page, or make dev-mock)";
+  const clockstat = $("#clockstat");
+  if (clockstat) clockstat.textContent = "refresh " + new Date().toLocaleTimeString();
 }
 
 $("#connbtn").onclick = async () => {
@@ -3370,6 +3646,73 @@ $("#tokok").onclick = () => {
   localStorage.setItem("umbra.token", TOKEN);
   $("#tokdlg").close(); render();
 };
+// ---------------------------------------------------------------------------
+// The chrome: menu bar, toolbar, help and shortcuts
+// ---------------------------------------------------------------------------
+// Cobalt Strike puts the fast path in a menu bar; here the menus are ways
+// into the same pages the sidebar reaches, so nothing is reachable only
+// one way. Every listener is attached through the shim's own API surface
+// (onclick assignment, className) and every global listener is guarded:
+// the page test's DOM has no document.addEventListener, and a browser
+// that has one gets the shortcuts.
+function openHelp() {
+  const d = $("#helpdlg");
+  if (d && d.showModal) d.showModal();
+}
+function wireChrome() {
+  const menus = ["view", "payloads", "attacks", "reporting", "advanced", "help"];
+  const closeMenus = () => menus.forEach((n) => {
+    const m = $("#menu-" + n);
+    if (m) m.className = "menu";
+  });
+  menus.forEach((n) => {
+    const b = $("#mb-" + n);
+    if (b) b.onclick = (ev) => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      const m = $("#menu-" + n);
+      const was = !!(m && String(m.className).indexOf("open") >= 0);
+      closeMenus();
+      if (!was && m) m.className = "menu open";
+    };
+  });
+  const gos = typeof document.querySelectorAll === "function"
+    ? document.querySelectorAll("[data-go]") : [];
+  for (let i = 0; i < gos.length; i++) {
+    const btn = gos[i];
+    btn.onclick = () => { closeMenus(); go(btn.getAttribute("data-go")); };
+  }
+  const helpBtn = $("#tb-help");
+  if (helpBtn) helpBtn.onclick = openHelp;
+  const helpClose = $("#helpclose");
+  if (helpClose) helpClose.onclick = () => {
+    const d = $("#helpdlg");
+    if (d && d.close) d.close();
+  };
+  const mgShortcuts = $("#mg-help-shortcuts");
+  if (mgShortcuts) mgShortcuts.onclick = () => { closeMenus(); openHelp(); };
+  const mgAbout = $("#mg-help-about");
+  if (mgAbout) mgAbout.onclick = () => { closeMenus(); openHelp(); };
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("click", closeMenus);
+    document.addEventListener("keydown", (ev) => {
+      if (!ev) return;
+      if (ev.key === "Escape") { closeMenus(); return; }
+      const tag = ev.target && ev.target.tagName
+        ? String(ev.target.tagName).toUpperCase() : "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (ev.key === "?") openHelp();
+      else if (ev.key === "/") {
+        go("overview");
+        setTimeout(() => {
+          const f = $("#ovfilter");
+          if (f && f.focus) f.focus();
+        }, 60);
+      }
+    });
+  }
+}
+wireChrome();
+
 drawNav();
 if (!readToken()) { $("#tokdlg").showModal(); } else { render(); }
 refreshTeam().catch(() => {});

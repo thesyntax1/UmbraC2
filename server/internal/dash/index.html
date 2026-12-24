@@ -6,46 +6,94 @@
 <title>Umbra C2</title>
 <style>
   :root {
-    --bg: #0e1116; --panel: #161b22; --line: #26303d; --ink: #d7e0ea;
-    --dim: #7d8a9a; --ok: #4ec9a5; --warn: #d9a441; --bad: #e06c75; --acc: #6aa9ff;
+    --bg: #0c1117; --panel: #131a23; --panel2: #0f151d; --line: #243142;
+    --line2: #1a2432; --ink: #dbe4ee; --dim: #8a99ac; --faint: #5b6a7a;
+    --ok: #4ec98a; --warn: #e0b45c; --bad: #e0685c; --acc: #5ea8e6;
+    --brand: #39c2d7; --sel: #17354a; --beacon: #e05aa0;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
+  html, body { height: 100%; }
   body {
     margin: 0; background: var(--bg); color: var(--ink);
-    font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: grid; grid-template-rows: auto 1fr auto; height: 100vh; overflow: hidden;
   }
-  header {
-    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-    padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel);
+  body.compact { font-size: 12px; }
+  body.compact td, body.compact th { padding: 3px 8px; }
+  header { background: var(--panel2); border-bottom: 1px solid var(--line); }
+  .menubar { display: flex; align-items: center; gap: 4px; padding: 4px 12px; flex-wrap: wrap; }
+  .brand { font-size: 13px; font-weight: 700; letter-spacing: .14em; margin-right: 10px; }
+  .brand span { color: var(--brand); }
+  .menus { display: flex; align-items: center; gap: 2px; }
+  .menu { position: relative; }
+  .menubtn, .tbtn, .dtab { font: inherit; cursor: pointer; }
+  .menubtn {
+    background: none; border: 0; color: var(--dim); padding: 6px 10px;
+    border-radius: 4px; font-size: 12.5px;
   }
-  header h1 { font-size: 14px; margin: 0 12px 0 0; letter-spacing: .08em; }
-  header input, header select, header button {
+  .menubtn:hover, .menu.open .menubtn { color: var(--ink); background: #1a2432; }
+  .dropdown {
+    display: none; position: absolute; top: calc(100% + 2px); left: 0; z-index: 60;
+    min-width: 248px; background: #141c26; border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px; box-shadow: 0 12px 32px rgba(0,0,0,.55);
+  }
+  .menu.open .dropdown { display: block; }
+  .dropdown button {
+    display: block; width: 100%; text-align: left; background: none; border: 0;
+    color: var(--ink); padding: 6px 9px; border-radius: 4px; font: inherit; font-size: 12.5px;
+    cursor: pointer;
+  }
+  .dropdown button:hover { background: #1d2a3a; }
+  .dropdown .hint { color: var(--faint); font-size: 11px; padding: 3px 9px 5px; }
+  .dropdown hr { border: 0; border-top: 1px solid var(--line2); margin: 4px 2px; }
+  .toolbar {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    padding: 6px 12px; border-top: 1px solid var(--line2); background: var(--panel);
+  }
+  .tbtn {
+    background: var(--panel2); color: var(--dim); border: 1px solid var(--line);
+    border-radius: 5px; padding: 5px 10px; font-size: 12px;
+  }
+  .tbtn:hover { color: var(--ink); border-color: var(--acc); }
+  .tbtn.primary { color: var(--brand); border-color: #24505c; background: #0f2429; }
+  .tsep { width: 1px; height: 20px; background: var(--line); margin: 0 3px; }
+  header input, header select, header button.act {
     background: #0b0f14; color: var(--ink); border: 1px solid var(--line);
-    border-radius: 4px; padding: 5px 8px; font: inherit;
+    border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 12.5px;
   }
-  header button { cursor: pointer; }
-  header button:hover { border-color: var(--acc); }
-  main { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 14px; padding: 14px; }
-  section { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+  header button.act { cursor: pointer; }
+  header button.act:hover { border-color: var(--acc); }
+  .kbd { font: 11px var(--mono); border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; color: var(--dim); }
+  main { display: flex; flex-direction: column; min-height: 0; padding: 10px 12px; gap: 10px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
   section > h2 {
-    margin: 0; padding: 8px 12px; font-size: 12px; letter-spacing: .08em;
+    margin: 0; padding: 8px 12px; font-size: 11px; letter-spacing: .1em;
     color: var(--dim); border-bottom: 1px solid var(--line); text-transform: uppercase;
+    display: flex; align-items: center; gap: 10px;
   }
+  section > h2 .n { margin-left: auto; font: 11px var(--mono); color: var(--faint); letter-spacing: 0; }
+  #sessions { flex: 0 0 auto; }
+  #sessions .scroll { max-height: 34vh; }
   .scroll { max-height: 72vh; overflow: auto; }
+  .dockpane .scroll { max-height: none; }
   table { width: 100%; border-collapse: collapse; }
-  th, td { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-  th { color: var(--dim); font-weight: 500; position: sticky; top: 0; background: var(--panel); }
+  th, td { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--line2); white-space: nowrap; font-size: 12.5px; }
+  th { color: var(--dim); font-weight: 500; position: sticky; top: 0; background: var(--panel); z-index: 1; }
+  table.sessions td { font-family: var(--mono); font-size: 12px; }
   tr.click { cursor: pointer; }
   tr.click:hover td { background: #1b2230; }
+  tr.sel td { background: var(--sel); }
   .on { color: var(--ok); } .off { color: var(--bad); } .dim { color: var(--dim); }
-  .feed { padding: 6px 10px; font-size: 12px; }
+  .feed { padding: 6px 10px; font-size: 12px; font-family: var(--mono); }
   .feed div { padding: 2px 0; border-bottom: 1px dotted #1d2530; word-break: break-all; }
   .feed .k { color: var(--acc); } .feed .t { color: var(--dim); }
-  form { display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-bottom: 1px solid var(--line); }
-  form input, form select { flex: 1 1 120px; min-width: 0; }
-  form button { flex: 0 0 auto; cursor: pointer; }
-  .note { padding: 8px 12px; color: var(--dim); }
-  code { color: var(--warn); }
+  form { display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-bottom: 1px solid var(--line2); align-items: center; }
+  form input, form select { flex: 1 1 120px; min-width: 0; background: var(--panel2); color: var(--ink); border: 1px solid var(--line); border-radius: 4px; padding: 5px 8px; font: inherit; font-size: 12.5px; }
+  form button { flex: 0 0 auto; cursor: pointer; background: var(--panel2); color: var(--ink); border: 1px solid var(--line); border-radius: 4px; padding: 5px 10px; font: inherit; }
+  form button:hover { border-color: var(--acc); }
+  .note { padding: 8px 12px; color: var(--dim); font-size: 12px; }
+  code { color: var(--warn); font-family: var(--mono); }
   section.wide { grid-column: 1 / -1; }
   #reach { padding: 10px 12px; }
   #reach svg { width: 100%; height: 260px; }
@@ -54,38 +102,188 @@
   #reach .node.off { fill: #14181f; stroke: #1d2530; }
   #reach .edge { stroke: var(--acc); stroke-width: 1.5; opacity: .8; }
   #reach .edge.idle { stroke: var(--line); }
-  #reach .label { fill: var(--dim); font: 11px ui-monospace, monospace; }
-  #reach .name { fill: var(--ink); font: 11px ui-monospace, monospace; }
-  #reach .summary { color: var(--dim); padding: 4px 0 0; }
+  #reach .label { fill: var(--dim); font: 11px var(--mono); }
+  #reach .name { fill: var(--ink); font: 11px var(--mono); }
+  #reach .summary { color: var(--dim); padding: 4px 0 0; font-size: 12px; }
   .badge {
-    font: 10px/1.4 ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase;
+    font: 10px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase;
     color: var(--dim); border: 1px solid var(--line); border-radius: 9px; padding: 1px 7px;
     cursor: help;
   }
+  .hide { display: none !important; }
+  /* the dock: Cobalt Strike's bottom tab strip */
+  #dock { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  #dockbar {
+    display: flex; align-items: flex-end; gap: 2px; padding: 6px 10px 0;
+    background: var(--panel2); border-bottom: 1px solid var(--line); overflow-x: auto;
+  }
+  .dtab {
+    background: none; border: 1px solid transparent; border-bottom: 0; color: var(--dim);
+    padding: 6px 12px; border-radius: 6px 6px 0 0; font-size: 12.5px; white-space: nowrap;
+  }
+  .dtab:hover { color: var(--ink); }
+  .dtab.on { color: var(--ink); background: var(--panel); border-color: var(--line); box-shadow: inset 0 2px 0 var(--brand); }
+  .dtab.beacon.on { box-shadow: inset 0 2px 0 var(--beacon); }
+  #dockbody { flex: 1 1 auto; overflow: auto; min-height: 0; background: var(--panel); }
+  .dockpane { display: none; padding: 10px; }
+  .dockpane.on { display: block; }
+  .pane-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; align-items: start; }
+  .beaconpane { padding: 12px; }
+  .beaconhead { font: 12.5px var(--mono); color: var(--ink); padding: 2px 2px 8px; border-bottom: 1px solid var(--line2); margin-bottom: 10px; }
+  .beaconhead .dim { color: var(--dim); }
+  .beaconhelp {
+    font: 11.5px/1.55 var(--mono); color: var(--dim); background: var(--panel2);
+    border: 1px solid var(--line2); border-radius: 6px; padding: 10px 12px;
+    max-height: 30vh; overflow: auto; white-space: pre-wrap; margin: 0 0 10px;
+  }
+  .beaconhelp b { color: var(--ink); font-weight: 600; }
+  .cmdgrid { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
+  .quickbtn {
+    background: var(--panel2); color: var(--dim); border: 1px solid var(--line);
+    border-radius: 4px; padding: 4px 9px; font: 12px var(--mono); cursor: pointer;
+  }
+  .quickbtn:hover { color: var(--brand); border-color: var(--brand); }
+  .beaconform { display: flex; gap: 8px; margin-bottom: 10px; }
+  .beaconform input {
+    flex: 1; background: var(--panel2); color: var(--ink); border: 1px solid var(--line);
+    border-radius: 4px; padding: 7px 10px; font: 12.5px var(--mono); min-width: 0;
+  }
+  .beaconform button {
+    background: #0f2429; color: var(--brand); border: 1px solid #24505c;
+    border-radius: 4px; padding: 7px 14px; font: inherit; cursor: pointer;
+  }
+  .beaconout {
+    font: 11.5px/1.55 var(--mono); color: var(--ink); background: var(--panel2);
+    border: 1px solid var(--line2); border-radius: 6px; padding: 10px 12px;
+    min-height: 90px; max-height: 34vh; overflow: auto; white-space: pre-wrap; word-break: break-word; margin: 0;
+  }
+  .statusbar {
+    display: flex; align-items: center; gap: 16px; padding: 6px 12px;
+    border-top: 1px solid var(--line); background: var(--panel2);
+    font-size: 12px; color: var(--dim); font-family: var(--mono);
+  }
+  dialog { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 22px; width: min(620px, 94vw); max-height: 86vh; overflow: auto; }
+  dialog::backdrop { background: rgba(0,0,0,.65); }
+  dialog h3 { margin: 0 0 8px; font-size: 14px; }
+  dialog p, dialog li { color: var(--dim); font-size: 12.5px; }
+  dialog table { margin: 10px 0; }
+  dialog td { white-space: normal; }
+  pre.out { font: 11.5px var(--mono); white-space: pre-wrap; }
 </style>
 </head>
 <body>
 <header>
-  <h1>UMBRA C2</h1>
-  <span class="badge" title="This is the server's built-in dashboard (server/internal/dash), served by umbra-server on dashboard_listen. It is not the console in console/ — that one has every command and the detection pack, and it runs with `make console`.">dashboard</span>
-  <input id="token" type="password" placeholder="operator token" size="26">
-  <button id="connect">connect</button>
-  <span id="state" class="dim">not connected</span>
-  <span style="flex:1"></span>
-  <span id="stats" class="dim"></span>
+  <div class="menubar">
+    <span class="brand">UMBRA<span>C2</span></span>
+    <nav class="menus" id="menubar">
+      <div class="menu" id="menu-umbra">
+        <button class="menubtn" id="mb-umbra" type="button">UmbraC2</button>
+        <div class="dropdown">
+          <button type="button" data-act="focus-token">Connect with an operator token &hellip;</button>
+          <button type="button" data-act="refresh">Refresh everything</button>
+          <hr>
+          <button type="button" data-act="export-sessions">Export sessions (CSV)</button>
+          <button type="button" data-act="export-tasks">Export tasks (CSV)</button>
+          <button type="button" data-act="export-events">Export event log (JSON)</button>
+          <button type="button" data-act="print-report">Print / save report</button>
+          <hr>
+          <button type="button" data-act="help-about">About UmbraC2</button>
+        </div>
+      </div>
+      <div class="menu" id="menu-view">
+        <button class="menubtn" id="mb-view" type="button">View</button>
+        <div class="dropdown">
+          <button type="button" data-act="view-events">Event Log</button>
+          <button type="button" data-act="view-tasks">Tasks</button>
+          <button type="button" data-act="view-reach">Reach map</button>
+          <button type="button" data-act="view-ops">Operations panels</button>
+          <button type="button" data-act="view-team">Team &amp; ATT&amp;CK wall</button>
+          <button type="button" data-act="view-work">Workflows, queue &amp; alerts</button>
+          <button type="button" data-act="view-rpc">RPC console</button>
+          <hr>
+          <button type="button" data-act="toggle-online">Online sessions only</button>
+          <button type="button" data-act="toggle-density">Compact density</button>
+        </div>
+      </div>
+      <div class="menu" id="menu-payloads">
+        <button class="menubtn" id="mb-payloads" type="button">Payloads</button>
+        <div class="dropdown">
+          <button type="button" data-act="open-interact">Interact with selected session</button>
+          <button type="button" data-act="payloads-ping">Queue a beacon check-in (ping)</button>
+          <button type="button" data-act="view-work">Workflows &amp; welcome packs</button>
+          <div class="hint">Stagers are built by the console (Armory); this dashboard queues work on sessions that already called home.</div>
+        </div>
+      </div>
+      <div class="menu" id="menu-attacks">
+        <button class="menubtn" id="mb-attacks" type="button">Attacks</button>
+        <div class="dropdown">
+          <button type="button" data-act="attack-screenshot">Screenshot</button>
+          <button type="button" data-act="attack-clipboard">Clipboard</button>
+          <button type="button" data-act="attack-sysinfo">System information</button>
+          <button type="button" data-act="attack-shell">Shell: whoami</button>
+          <button type="button" data-act="attack-ps">Process list</button>
+          <button type="button" data-act="attack-persist">Persistence check</button>
+          <div class="hint">Runs on the selected session. Double-click a session row to open its beacon console.</div>
+        </div>
+      </div>
+      <div class="menu" id="menu-reporting">
+        <button class="menubtn" id="mb-reporting" type="button">Reporting</button>
+        <div class="dropdown">
+          <button type="button" data-act="export-sessions">Sessions (CSV)</button>
+          <button type="button" data-act="export-tasks">Tasks (CSV)</button>
+          <button type="button" data-act="export-events">Event log (JSON)</button>
+          <button type="button" data-act="view-reach">Reach map</button>
+          <button type="button" data-act="print-report">Print / save as PDF</button>
+        </div>
+      </div>
+      <div class="menu" id="menu-advanced">
+        <button class="menubtn" id="mb-advanced" type="button">Advanced</button>
+        <div class="dropdown">
+          <button type="button" data-act="adv-rpc">RPC console</button>
+          <button type="button" data-act="adv-alerts">Alert rules</button>
+          <button type="button" data-act="adv-dig">Search the box</button>
+          <button type="button" data-act="adv-verify">Verify evidence store</button>
+          <button type="button" data-act="toggle-density">Compact density</button>
+        </div>
+      </div>
+      <div class="menu" id="menu-help">
+        <button class="menubtn" id="mb-help" type="button">Help</button>
+        <div class="dropdown">
+          <button type="button" data-act="help-shortcuts">Keyboard shortcuts</button>
+          <button type="button" data-act="help-commands">Beacon commands</button>
+          <button type="button" data-act="help-about">About UmbraC2</button>
+        </div>
+      </div>
+      <span class="badge" title="This is the server's built-in dashboard (server/internal/dash), served by umbra-server on dashboard_listen. It is not the console in console/ — that one has every command and the detection pack, and it runs with make console.">dashboard</span>
+    </nav>
+    <span style="flex:1"></span>
+    <input id="token" type="password" placeholder="operator token" size="24">
+    <button class="act" id="connect" type="button">connect</button>
+    <span id="state" class="dim">not connected</span>
+  </div>
+  <div class="toolbar" id="toolbar">
+    <button class="tbtn primary" id="tb-interact" type="button">Interact</button>
+    <button class="tbtn" id="tb-refresh" type="button">Refresh</button>
+    <span class="tsep"></span>
+    <button class="tbtn" id="tb-shell" type="button">Shell</button>
+    <button class="tbtn" id="tb-screenshot" type="button">Screenshot</button>
+    <button class="tbtn" id="tb-clipboard" type="button">Clipboard</button>
+    <button class="tbtn" id="tb-sysinfo" type="button">Sysinfo</button>
+    <span class="tsep"></span>
+    <button class="tbtn" id="tb-eventlog" type="button">Event Log</button>
+    <button class="tbtn" id="tb-reach" type="button">Reach</button>
+    <button class="tbtn" id="tb-export" type="button">Export sessions</button>
+    <span style="flex:1"></span>
+    <input id="sessfilter" type="search" placeholder="filter sessions  ( / )" size="24" autocomplete="off">
+  </div>
 </header>
 
 <main>
-  <section>
-    <h2>agents</h2>
+<section>
+    <h2>sessions <span class="n" id="sesscount"></span></h2>
     <div class="scroll">
-      <table id="agents">
-        <thead><tr>
-          <th>id</th><th>host</th><th>os</th><th>user</th><th>transport</th>
-          <th>sleep</th><th>state</th><th>tags</th><th>persistence</th>
-          <th>posture</th>
-          <th>last seen</th>
-        </tr></thead>
+      <table id="agents" class="sessions">
+        <thead><tr><th>external</th><th>internal</th><th>listener</th><th>user</th><th>computer</th><th>notes</th><th>process</th><th>pid</th><th>arch</th><th>last</th><th>sleep</th><th>payload</th><th>os</th><th>state</th></tr></thead>
         <tbody></tbody>
       </table>
     </div>
@@ -109,8 +307,30 @@
     </form>
     <div class="note" id="taskNote">The task is queued on the server and the beacon runs it on its next check-in.</div>
   </section>
-
-  <section>
+<section id="dock">
+    <div id="dockbar">
+      <button class="dtab on" id="tab-events" type="button" data-pane="events">Event Log</button>
+      <button class="dtab" id="tab-tasks" type="button" data-pane="tasks">Tasks</button>
+      <button class="dtab" id="tab-reach" type="button" data-pane="reach">Reach</button>
+      <button class="dtab" id="tab-ops" type="button" data-pane="ops">Operations</button>
+      <button class="dtab" id="tab-team" type="button" data-pane="team">Team</button>
+      <button class="dtab" id="tab-work" type="button" data-pane="work">Automation</button>
+      <button class="dtab" id="tab-rpc" type="button" data-pane="rpc">RPC Console</button>
+      <span id="beacontabs" style="display:contents"></span>
+    </div>
+    <div id="dockbody">
+  <div class="dockpane on" id="pane-events">
+<section>
+    <h2>events</h2>
+    <div class="scroll feed" id="feed"></div>
+  </section>
+<section class="wide">
+    <h2>live output</h2>
+    <div class="scroll feed" id="output"></div>
+  </section>
+  </div>
+  <div class="dockpane" id="pane-tasks">
+<section>
     <h2>tasks</h2>
     <div class="scroll">
       <table id="tasks">
@@ -119,159 +339,13 @@
       </table>
     </div>
   </section>
-
-  <section>
-    <h2>events</h2>
-    <div class="scroll feed" id="feed"></div>
-  </section>
-
-  <section class="wide">
+  </div>
+  <div class="dockpane" id="pane-reach">
+<section class="wide">
     <h2>reach</h2>
     <div id="reach"></div>
   </section>
-
-  <section>
-    <h2>persistence</h2>
-    <div class="scroll">
-      <table id="persistence">
-        <thead><tr><th>agent</th><th>host</th><th>user</th><th>technique</th><th>path</th><th>state</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-  </section>
-
-  <section>
-    <h2>vault</h2>
-    <div class="scroll">
-      <table id="credentials">
-        <thead><tr><th>agent</th><th>kind</th><th>account</th><th>target</th><th>source</th><th>confidence</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-    <div class="note">The values are not here: the vault shows the shape of the material, and the value is fetched on purpose.</div>
-  </section>
-
-  <section>
-    <h2>team</h2>
-    <div class="scroll">
-      <table id="operators">
-        <thead><tr><th>operator</th><th>role</th><th>focus</th><th>idle</th><th>state</th></tr></thead>
-        <tbody></tbody>
-      </table>
-      <table id="otp">
-        <thead><tr><th>operator</th><th>second factor</th><th>age</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-    <div class="note">The second factor is the phone of the operator: the code of the moment is asked for before the server answers the handshake, so the token alone is not enough any more.</div>
-  </section>
-
-  <section>
-    <h2>tripwires</h2>
-    <div class="scroll">
-      <table id="canaries">
-        <thead><tr><th>id</th><th>host</th><th>label</th><th>state</th><th>last look</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-    <div class="note">The tripwires are small files with a secret in them, planted where nothing of the engagement belongs; a file that was touched says so.</div>
-  </section>
-
-  <section>
-    <h2>baseline</h2>
-    <div class="scroll">
-      <table id="baseline">
-        <thead><tr><th>id</th><th>host</th><th>path</th><th>state</th><th>changes</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-    <div class="note">The baseline is the paths the team watches on the hosts: the size, the digest and the time of the last change of each of them, and the drift of them.</div>
-  </section>
-
-  <section>
-    <h2>approvals</h2>
-    <div class="scroll">
-      <table id="approvals">
-        <thead><tr><th>request</th><th>kind</th><th>agent</th><th>state</th><th>requested by</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-    <div class="note">The two-person rule is the queue of the operations that wait for a second pair of eyes; the operator who asked cannot decide.</div>
-  </section>
-
-  <section>
-    <h2>the wall</h2>
-    <div class="note" id="attackHead">The ATT&amp;CK techniques the team has used are counted against the catalogue; a door nobody tried is a zero.</div>
-    <div class="scroll">
-      <table id="attack">
-        <thead><tr><th>technique</th><th>name</th><th>tactic</th><th>tasks</th><th>hosts</th><th>last</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-    <div class="note" id="attackUnmapped"></div>
-  </section>
-
-  <section>
-    <h2>the wires</h2>
-    <div class="scroll">
-      <table id="hooks">
-        <thead><tr><th>wire</th><th>url</th><th>kinds</th><th>last post</th><th>when</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-    <div class="note">The wires carry the events to the places the team chose — a chat room, a pager, a ticket queue. The posts are signed with the word of each wire, and the wire tells and never asks.</div>
-  </section>
-
-  <section>
-    <h2>the box</h2>
-    <form id="digForm" class="row">
-      <input id="digNeedle" placeholder="the needle" autocomplete="off" />
-      <select id="digScope">
-        <option value="all">everything</option>
-        <option value="tasks">the tasks</option>
-        <option value="notes">the notes</option>
-        <option value="creds">the creds</option>
-      </select>
-      <button type="submit">dig</button>
-    </form>
-    <pre id="digOut"></pre>
-    <div class="note">One needle through the records: the tasks, the notes and the credentials. Small letters match any casing; a capital means what it says.</div>
-  </section>
-
-  <section>
-    <h2>the rhythm</h2>
-    <div class="scroll">
-      <table id="rhythm">
-        <thead><tr><th>host</th><th>shape</th><th>mean pause</th><th>cv</th><th>beats</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-    <div class="note">The rhythm is the shape of the check-ins of the beacons; a beacon that calls home like a metronome is a beacon a watcher can set a clock by, so the clocks come first.</div>
-  </section>
-
-  <section>
-    <h2>the silences</h2>
-    <div class="scroll">
-      <table id="silences">
-        <thead><tr><th>watch</th><th>host</th><th>pause</th><th>quiet for</th><th>spoke</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-    <div class="note">The news of nothing: a host quiet past its promise becomes an event, and the wires can carry it to the pager of the team.</div>
-  </section>
-
-  <section>
-    <h2>the welcome packs</h2>
-    <div class="scroll">
-      <table id="onboards">
-        <thead><tr><th>play</th><th>name</th><th>fires</th><th>last to</th><th>stages</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-    <div class="note">The first five minutes of a new host, written down once: a pack fires the moment the host first calls home, through the same queue as typed work.</div>
-  </section>
-
-  <section>
+<section>
     <h2>the doors</h2>
     <div class="scroll">
       <table id="pivotmap">
@@ -281,8 +355,89 @@
     </div>
     <div class="note" id="pivotnote">The tree of the doors: every hop of the way home is a branch, and the door hangs on the last hop.</div>
   </section>
-
-  <section>
+  </div>
+  <div class="dockpane" id="pane-ops">
+<div class="pane-grid">
+<section>
+    <h2>persistence</h2>
+    <div class="scroll">
+      <table id="persistence">
+        <thead><tr><th>agent</th><th>host</th><th>user</th><th>technique</th><th>path</th><th>state</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+<section>
+    <h2>vault</h2>
+    <div class="scroll">
+      <table id="credentials">
+        <thead><tr><th>agent</th><th>kind</th><th>account</th><th>target</th><th>source</th><th>confidence</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="note">The values are not here: the vault shows the shape of the material, and the value is fetched on purpose.</div>
+  </section>
+<section>
+    <h2>tripwires</h2>
+    <div class="scroll">
+      <table id="canaries">
+        <thead><tr><th>id</th><th>host</th><th>label</th><th>state</th><th>last look</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="note">The tripwires are small files with a secret in them, planted where nothing of the engagement belongs; a file that was touched says so.</div>
+  </section>
+<section>
+    <h2>baseline</h2>
+    <div class="scroll">
+      <table id="baseline">
+        <thead><tr><th>id</th><th>host</th><th>path</th><th>state</th><th>changes</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="note">The baseline is the paths the team watches on the hosts: the size, the digest and the time of the last change of each of them, and the drift of them.</div>
+  </section>
+<section>
+    <h2>approvals</h2>
+    <div class="scroll">
+      <table id="approvals">
+        <thead><tr><th>request</th><th>kind</th><th>agent</th><th>state</th><th>requested by</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="note">The two-person rule is the queue of the operations that wait for a second pair of eyes; the operator who asked cannot decide.</div>
+  </section>
+<section>
+    <h2>the rhythm</h2>
+    <div class="scroll">
+      <table id="rhythm">
+        <thead><tr><th>host</th><th>shape</th><th>mean pause</th><th>cv</th><th>beats</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="note">The rhythm is the shape of the check-ins of the beacons; a beacon that calls home like a metronome is a beacon a watcher can set a clock by, so the clocks come first.</div>
+  </section>
+<section>
+    <h2>the silences</h2>
+    <div class="scroll">
+      <table id="silences">
+        <thead><tr><th>watch</th><th>host</th><th>pause</th><th>quiet for</th><th>spoke</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="note">The news of nothing: a host quiet past its promise becomes an event, and the wires can carry it to the pager of the team.</div>
+  </section>
+<section>
+    <h2>the welcome packs</h2>
+    <div class="scroll">
+      <table id="onboards">
+        <thead><tr><th>play</th><th>name</th><th>fires</th><th>last to</th><th>stages</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="note">The first five minutes of a new host, written down once: a pack fires the moment the host first calls home, through the same queue as typed work.</div>
+  </section>
+<section>
     <h2>the word of the evidence</h2>
     <form id="verifyForm">
       <input id="verifyName" placeholder="blob name (empty = all)">
@@ -297,8 +452,7 @@
     </div>
     <div class="note">The store asked again: the digest of a blob is its name on the disk, so a swapped blob is a blob that no longer answers to its name.</div>
   </section>
-
-  <section>
+<section>
     <h2>the reused keys</h2>
     <div class="scroll">
       <table id="reuse">
@@ -308,8 +462,65 @@
     </div>
     <div class="note">The same secret on two hosts is somebody reusing a key. The groups are named by the first twelve hexits of the digest, so the proof never becomes a second leak.</div>
   </section>
-
-  <section>
+<section>
+    <h2>the box</h2>
+    <form id="digForm" class="row">
+      <input id="digNeedle" placeholder="the needle" autocomplete="off" />
+      <select id="digScope">
+        <option value="all">everything</option>
+        <option value="tasks">the tasks</option>
+        <option value="notes">the notes</option>
+        <option value="creds">the creds</option>
+      </select>
+      <button type="submit">dig</button>
+    </form>
+    <pre id="digOut"></pre>
+    <div class="note">One needle through the records: the tasks, the notes and the credentials. Small letters match any casing; a capital means what it says.</div>
+  </section>
+</div>
+  </div>
+  <div class="dockpane" id="pane-team">
+<div class="pane-grid">
+<section>
+    <h2>team</h2>
+    <div class="scroll">
+      <table id="operators">
+        <thead><tr><th>operator</th><th>role</th><th>focus</th><th>idle</th><th>state</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <table id="otp">
+        <thead><tr><th>operator</th><th>second factor</th><th>age</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="note">The second factor is the phone of the operator: the code of the moment is asked for before the server answers the handshake, so the token alone is not enough any more.</div>
+  </section>
+<section>
+    <h2>the wall</h2>
+    <div class="note" id="attackHead">The ATT&amp;CK techniques the team has used are counted against the catalogue; a door nobody tried is a zero.</div>
+    <div class="scroll">
+      <table id="attack">
+        <thead><tr><th>technique</th><th>name</th><th>tactic</th><th>tasks</th><th>hosts</th><th>last</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="note" id="attackUnmapped"></div>
+  </section>
+<section>
+    <h2>the wires</h2>
+    <div class="scroll">
+      <table id="hooks">
+        <thead><tr><th>wire</th><th>url</th><th>kinds</th><th>last post</th><th>when</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="note">The wires carry the events to the places the team chose — a chat room, a pager, a ticket queue. The posts are signed with the word of each wire, and the wire tells and never asks.</div>
+  </section>
+</div>
+  </div>
+  <div class="dockpane" id="pane-work">
+<div class="pane-grid">
+<section>
     <h2>workflows</h2>
     <div class="scroll">
       <table id="workflows">
@@ -319,8 +530,7 @@
     </div>
     <div class="note" id="workflowNote">A workflow is a named sequence of steps; the run happens on the server.</div>
   </section>
-
-  <section>
+<section>
     <h2>queue</h2>
     <div class="scroll">
       <table id="queue">
@@ -330,8 +540,7 @@
     </div>
     <div class="note" id="queueNote">the dead letter queue: the work that failed too often</div>
   </section>
-
-  <section>
+<section>
     <h2>alert rules</h2>
     <div class="scroll">
       <table id="alerts">
@@ -345,13 +554,10 @@
     </form>
     <div class="note">The rules are kept by the server; the ones in the configuration file are what it starts with.</div>
   </section>
-
-  <section class="wide">
-    <h2>live output</h2>
-    <div class="scroll feed" id="output"></div>
-  </section>
-
-  <section class="wide">
+</div>
+  </div>
+  <div class="dockpane" id="pane-rpc">
+<section class="wide">
     <h2>command</h2>
     <form id="rpcForm">
       <input id="rpcCmd" placeholder="task.list" size="18">
@@ -361,7 +567,44 @@
     <div class="note">Every command the console may run is reachable here, with the role of the dashboard. The role table of the server decides what it may do.</div>
     <pre id="rpcOut" class="dim"></pre>
   </section>
+  </div>
+    </div>
+  </section>
 </main>
+
+<footer class="statusbar">
+  <span id="selstat">No session selected &mdash; click a row, then Interact (or double-click to open its beacon console).</span>
+  <span style="flex:1"></span>
+  <span id="clockstat"></span>
+  <span id="stats" class="dim"></span>
+</footer>
+
+<dialog id="helpdlg">
+  <h3>UmbraC2 dashboard &mdash; Cobalt Strike-style workspace</h3>
+  <p>The layout follows the tool operators already know: sessions on top, a tabbed
+  console dock underneath, and a status bar that always says which beacon you are
+  looking at. Every command here is a real UmbraC2 task kind queued through the
+  same server, role checks and audit line as the CLI &mdash; nothing is faked.</p>
+  <h3 style="margin-top:14px">Keyboard shortcuts</h3>
+  <table>
+    <tr><td><span class="kbd">/</span></td><td>Filter the sessions table</td></tr>
+    <tr><td><span class="kbd">?</span></td><td>This help</td></tr>
+    <tr><td><span class="kbd">Esc</span></td><td>Close menus</td></tr>
+    <tr><td><span class="kbd">Enter</span></td><td>In a beacon console: run the command line</td></tr>
+  </table>
+  <h3 style="margin-top:14px">Beacon commands</h3>
+  <p>Open a session (<b>Interact</b>, or double-click its row) for the full list.
+  Quick reference: <code>shell</code>, <code>sysinfo</code>, <code>screenshot</code>,
+  <code>clipboard</code>, <code>ps</code>, <code>ls</code>, <code>netinfo</code>,
+  <code>env</code>, <code>pwd</code>, <code>recon</code>, <code>persist.list</code>,
+  <code>evade.report</code>. Signed in-memory modules (COFF / WASM / script) are
+  pushed from the console&rsquo;s Armory, exactly like BOFs are loaded into a beacon.</p>
+  <h3 style="margin-top:14px">About</h3>
+  <p>UmbraC2 dashboard &mdash; the server&rsquo;s built-in page
+  (<code>server/internal/dash</code>). For every CLI command and the detection
+  pack, run <code>make console</code>. Authorised testing only.</p>
+  <div style="margin-top:14px"><button class="tbtn" id="helpclose" type="button">close</button></div>
+</dialog>
 
 <script>
 (function () {
@@ -442,43 +685,27 @@
 
   function refreshAgents() {
     return api("/api/agents").then(function (data) {
-      var body = document.querySelector("#agents tbody");
-      if (!body) { return data.agents || []; }
-      body.textContent = "";
+      currentAgents = data.agents || [];
       var picker = document.getElementById("agent");
-      var chosen = picker.value;
-      picker.textContent = "";
-      (data.agents || []).forEach(function (a) {
-        var row = el("tr", null, "click");
-        [a.id, a.host, a.os, a.user, a.transport,
-         a.sleep ? a.sleep + "s" : "-", a.state, (a.tags || []).join(","),
-         persistence(a), posture(a), when(a.last_seen)]
-          .forEach(function (value, index) {
-            var cell = el("td", value);
-            if (index === 6) { cell.className = a.state === "online" ? "on" : "off"; }
-            // The persistence column: the techniques on the host, in red
-            // when one of them is broken.
-            if (index === 8) { cell.className = persistenceBroken(a) ? "off" : "dim"; }
-            // The posture column: a host that looks like an analyst's
-            // sandbox is worth a second look.
-            if (index === 9) { cell.className = postureSandbox(a) ? "off" : "dim"; }
-            if (index === 10) { cell.className = "dim"; }
-            row.appendChild(cell);
-          });
-        row.addEventListener("click", function () { picker.value = a.id; });
-        body.appendChild(row);
-        var option = el("option", a.id);
-        option.value = a.id;
-        picker.appendChild(option);
-      });
-      if (chosen) { picker.value = chosen; }
-      return data.agents || [];
+      var chosen = picker ? picker.value : "";
+      if (picker) {
+        picker.textContent = "";
+        currentAgents.forEach(function (a) {
+          var option = el("option", a.id);
+          option.value = a.id;
+          picker.appendChild(option);
+        });
+        if (chosen) picker.value = chosen;
+      }
+      renderAgentRows(visibleAgents());
+      return currentAgents;
     });
   }
 
   function refreshTasks() {
     return api("/api/tasks?limit=50").then(function (data) {
       var body = document.querySelector("#tasks tbody");
+      lastTasks = data.tasks || [];
       body.textContent = "";
       (data.tasks || []).forEach(function (t) {
         var row = el("tr");
@@ -501,6 +728,13 @@
       document.getElementById("stats").textContent =
         "agents " + (s.agents || 0) + " · tasks " + (s.tasks || 0) +
         " · operators " + (s.operators || 0) + " · up " + (s.uptime_s || 0) + "s";
+      var clock = document.getElementById("clockstat");
+      if (clock) {
+        var d = new Date();
+        clock.textContent = "last refresh " +
+          ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2) +
+          ":" + ("0" + d.getSeconds()).slice(-2);
+      }
     });
   }
 
@@ -535,6 +769,7 @@
   function refreshEvents() {
     return api("/api/events?after=" + seq + "&limit=200").then(function (data) {
       var events = data.events || [];
+      lastEvents = events;
       // The server sends the oldest of the window first; the feed is
       // newest-first, so they go in backwards and land in order.
       for (var i = events.length - 1; i >= 0; i--) {
@@ -1390,6 +1625,606 @@
       document.getElementById("taskNote").textContent = "refused: " + err.message;
     });
   });
+
+
+  // -------------------------------------------------------------------
+  // The Cobalt Strike-style workspace: sessions on top, a tabbed dock
+  // underneath, and one beacon console per session.
+  //
+  // Everything below is presentation over the endpoints the panels above
+  // already use. A beacon tab queues real task kinds through /api/task --
+  // the same payload the task form sends -- so the caps check, the role
+  // and the audit line stay the server's, and the command list below is
+  // the protocol's own task-kind table, not a menu invented for the page.
+  // -------------------------------------------------------------------
+
+  var currentAgents = [];
+  var selectedAgent = null;
+  var lastTasks = [];
+  var lastEvents = [];
+  var onlineOnly = false;
+  var compactDensity = false;
+  var beaconPanes = {};
+  var beaconOuts = {};
+  var beaconTabIds = [];
+
+  // kind, example arg, one-line description. The names are UmbraC2 task
+  // kinds (docs/PROTOCOL.md section 7); where Cobalt Strike has a BOF
+  // with the same job (screenshot, clipboard, reg, getsystem, jump,
+  // remote-exec) the kind here does that job under this name.
+  var BEACON_CMDS = [
+    ["shell", "cmd", "Run a command in the beacon shell"],
+    ["sysinfo", "", "System information report"],
+    ["ps", "", "Process list"],
+    ["ls", "path", "List a directory (default .)"],
+    ["pwd", "", "Beacon working directory"],
+    ["env", "", "Beacon environment"],
+    ["ping", "", "Beacon check-in"],
+    ["netinfo", "", "Interfaces, routes, neighbours, resolvers"],
+    ["recon", "", "Host reconnaissance profile"],
+    ["screenshot", "", "Take a single screenshot"],
+    ["screen.stream", "", "Periodic screenshots of the desktop"],
+    ["clipboard", "", "Attempt to get text clipboard contents"],
+    ["clipboard.watch", "", "Watch the clipboard for copies"],
+    ["keylog", "", "Pressed keys, streamed as partial results"],
+    ["window.list", "", "Windows of the desktop"],
+    ["cat", "path", "Read a text file"],
+    ["tail", "path", "Last lines of a file"],
+    ["hash", "path", "SHA-256 of a file"],
+    ["triage", "path", "Size, digest, format and entropy of a file"],
+    ["find", "name", "Find files by name"],
+    ["download", "path", "Download a file (chunked, hash-verified)"],
+    ["registry", "key", "Query the registry (reg)"],
+    ["proc.kill", "pid", "Terminate a process"],
+    ["token", "", "List / impersonate / become a token (JSON args)"],
+    ["privesc", "", "Privilege attempts, e.g. getsystem (JSON args)"],
+    ["creds", "", "Credential material into the vault"],
+    ["browser.creds", "", "Browser material of the desktop"],
+    ["ssh.exec", "target cmd", "Run on a remote host over SSH (jump / ssh)"],
+    ["wmi.exec", "target cmd", "Run on a remote host over WMI (remote-exec)"],
+    ["smb.exec", "target cmd", "Run on a remote host over SMB"],
+    ["winrm.exec", "target cmd", "Run on a remote host over WinRM"],
+    ["persist", "", "Install persistence (JSON args)"],
+    ["persist.list", "", "Persistence entries on this host"],
+    ["persist.health", "", "Covered, degraded or broken \u2014 one verdict"],
+    ["unpersist", "", "Remove persistence entries"],
+    ["evade.report", "", "Posture: sandbox / VM / lab assessment"],
+    ["inject", "", "Inject or migrate into a pid (JSON args)"],
+    ["sleep", "", "Set beacon sleep and jitter (JSON args)"],
+    ["exit", "", "End the beacon (asks first)"],
+    ["bof", "", "Signed COFF module \u2014 push from the console Armory"],
+    ["ext", "", "Signed extension module \u2014 push from the Armory"],
+    ["wasm", "", "Signed WebAssembly module \u2014 push from the Armory"]
+  ];
+  var HELP_KINDS = BEACON_CMDS.slice(0, -3);
+
+  var QUICK_CMDS = ["sysinfo", "ps", "screenshot", "clipboard", "netinfo",
+                    "env", "pwd", "recon", "ls", "persist.list",
+                    "evade.report", "ping"];
+  var DESTRUCTIVE = { "exit": 1, "wipe.all": 1, "wipe.run": 1, "decommission": 1 };
+
+  function elb(tag, text, cls, onclick) {
+    var n = el(tag, text, cls);
+    if (onclick) n.addEventListener("click", onclick);
+    return n;
+  }
+
+  function agoLabel(stamp) {
+    if (!stamp) { return "-"; }
+    var t = typeof stamp === "number" ? stamp * 1000 : Date.parse(stamp);
+    if (isNaN(t)) { return String(stamp); }
+    var secs = Math.max(0, Math.round((Date.now() - t) / 1000));
+    if (secs < 60) { return secs + " seconds"; }
+    var mins = Math.round(secs / 60);
+    if (mins < 60) { return mins + (mins === 1 ? " minute" : " minutes"); }
+    var hrs = Math.round(mins / 60);
+    if (hrs < 48) { return hrs + (hrs === 1 ? " hour" : " hours"); }
+    return Math.round(hrs / 24) + " days";
+  }
+
+  // The sessions columns, Cobalt Strike's order. A field the beacon has
+  // never reported is a dash, never a guess: the agent record carries no
+  // internal address or process name until a task reports one.
+  function agentCells(a) {
+    // The reference agents report their address as a Python tuple repr;
+    // the Go server reports host:port. Show the address, not the repr.
+    var ext = a.external_ip || a.addr || "-";
+    var tuple = /\((?:'|")?([0-9a-fA-F.:]+)(?:'|")?,\s*\d+\)/.exec(String(ext));
+    if (tuple) { ext = tuple[1]; }
+    var sleepTxt = a.sleep ? a.sleep + "s" : "-";
+    if (a.sleep && a.jitter) { sleepTxt += " \u00b1" + a.jitter + "%"; }
+    return [
+      ext,
+      a.internal_ip || "-",
+      a.transport || "-",
+      a.impersonation || a.user || "-",
+      a.host || "-",
+      (a.tags || []).join(", ") || "-",
+      a.process || "-",
+      a.pid ? String(a.pid) : "-",
+      a.arch || "-",
+      a.last_seen ? agoLabel(a.last_seen) : "-",
+      sleepTxt,
+      a.payload || a.implant_version || a.version || "umbra-beacon",
+      a.os || "-",
+      a.state || "-"
+    ];
+  }
+
+  function statusLine(a) {
+    return "[" + (a.host || a.id) + "] - " + (a.arch || "-") + " | " +
+      (a.impersonation || a.user || "-") + " | " + (a.pid || "-") + " - " +
+      (a.arch || "-") + " - " + (a.transport || "-") +
+      " (sleep " + (a.sleep ? a.sleep + "s" : "-") + ")";
+  }
+
+  function visibleAgents() {
+    var needle = "";
+    var box = document.getElementById("sessfilter");
+    if (box && box.value) { needle = String(box.value).toLowerCase(); }
+    return currentAgents.filter(function (a) {
+      if (onlineOnly && a.state !== "online" && a.state !== "alive") { return false; }
+      if (!needle) { return true; }
+      return agentCells(a).join(" ").toLowerCase().indexOf(needle) >= 0;
+    });
+  }
+
+  function renderAgentRows(list) {
+    var body = document.querySelector("#agents tbody");
+    if (!body) { return; }
+    body.textContent = "";
+    var count = document.getElementById("sesscount");
+    if (count) { count.textContent = String(list.length); }
+    list.forEach(function (a) {
+      var row = el("tr", null,
+        "click" + (selectedAgent && selectedAgent.id === a.id ? " sel" : ""));
+      agentCells(a).forEach(function (value, index) {
+        var cell = el("td", value);
+        if (index === 13) {
+          cell.className = (a.state === "online" || a.state === "alive") ? "on" : "off";
+        }
+        if (index === 9 && a.last_seen) { cell.setAttribute("title", when(a.last_seen)); }
+        row.appendChild(cell);
+      });
+      row.addEventListener("click", function () { selectAgent(a, false); });
+      row.addEventListener("dblclick", function () { selectAgent(a, true); });
+      body.appendChild(row);
+    });
+    if (!list.length) {
+      var empty = el("tr");
+      empty.appendChild(el("td",
+        "no sessions \u2014 connect a team server and wait for a beacon to call home"));
+      body.appendChild(empty);
+    }
+  }
+
+  function selectAgent(a, openTab) {
+    selectedAgent = a;
+    var picker = document.getElementById("agent");
+    if (picker) { picker.value = a.id; }
+    var st = document.getElementById("selstat");
+    if (st) {
+      st.textContent = statusLine(a) + "  \u00b7  " + (a.state || "-") +
+        "  \u00b7  double-click to interact";
+    }
+    renderAgentRows(visibleAgents());
+    if (openTab) { openBeaconTab(a); }
+  }
+
+  function pickAgent() {
+    if (selectedAgent) { return selectedAgent; }
+    var picker = document.getElementById("agent");
+    var id = picker && picker.value ? picker.value : "";
+    for (var i = 0; i < currentAgents.length; i++) {
+      if (currentAgents[i].id === id) { return currentAgents[i]; }
+    }
+    return currentAgents[0] || null;
+  }
+
+  function noAgent() {
+    var st = document.getElementById("state");
+    if (st) { st.textContent = "select a session first"; st.className = "off"; }
+  }
+
+  var PANE_NAMES = ["events", "tasks", "reach", "ops", "team", "work", "rpc"];
+
+  function clearDock() {
+    PANE_NAMES.forEach(function (p) {
+      var pane = document.getElementById("pane-" + p);
+      if (pane) { pane.className = "dockpane"; }
+      var tab = document.getElementById("tab-" + p);
+      if (tab) { tab.className = "dtab"; }
+    });
+    beaconTabIds.forEach(function (id) {
+      var t = document.getElementById("btab-" + id);
+      if (t) { t.className = "dtab beacon"; }
+      var pn = beaconPanes[id];
+      if (pn) { pn.className = "dockpane beaconpane"; }
+    });
+  }
+
+  function activatePane(name) {
+    clearDock();
+    var pane = document.getElementById("pane-" + name);
+    if (pane) { pane.className = "dockpane on"; }
+    var tab = document.getElementById("tab-" + name);
+    if (tab) { tab.className = "dtab on"; }
+  }
+
+  function activateBeacon(id) {
+    clearDock();
+    var pane = beaconPanes[id];
+    if (pane) { pane.className = "dockpane beaconpane on"; }
+    var tab = document.getElementById("btab-" + id);
+    if (tab) { tab.className = "dtab beacon on"; }
+  }
+
+  function beaconHelpText() {
+    var lines = [
+      "CONSOLE  \u00b7  type a kind and its argument, e.g.  shell whoami   |   screenshot   |   ls .   |   help   |   clear",
+      "Any kind also takes JSON arguments:  privesc {\"mode\":\"token\"}",
+      ""
+    ];
+    HELP_KINDS.forEach(function (c) {
+      var name = c[0];
+      while (name.length < 18) { name += " "; }
+      lines.push("  " + name + " " + c[2]);
+    });
+    lines.push("");
+    lines.push("In-memory modules");
+    lines.push("  These commands run as a signed module inside the beacon thread, the way a");
+    lines.push("  Beacon Object File does in Cobalt Strike. Push them from the console Armory");
+    lines.push("  (make console):");
+    BEACON_CMDS.slice(-3).forEach(function (c) {
+      var name = c[0];
+      while (name.length < 18) { name += " "; }
+      lines.push("  " + name + " " + c[2]);
+    });
+    return lines.join("\n");
+  }
+
+  function defaultArgs(kind) {
+    if (kind === "shell") { return { cmd: "whoami" }; }
+    if (kind === "ls") { return { path: "." }; }
+    if (kind === "screen.stream") { return { frames: 5, fps: 2 }; }
+    if (kind === "keylog") { return { seconds: 10 }; }
+    if (kind === "creds") { return { mode: "vault" }; }
+    if (kind === "privesc") { return { mode: "token" }; }
+    if (kind === "token") { return { mode: "list" }; }
+    return argsFor(kind, "");
+  }
+
+  function argsFor(kind, rest) {
+    rest = String(rest || "").trim();
+    if (rest && rest.charAt(0) === "{") {
+      try { return JSON.parse(rest); } catch (e) { /* fall through */ }
+    }
+    if (kind === "shell") { return { cmd: rest || "whoami" }; }
+    if (kind === "ls") { return { path: rest || "." }; }
+    if (kind === "cat" || kind === "tail" || kind === "hash" ||
+        kind === "download" || kind === "triage") { return { path: rest }; }
+    if (kind === "find") { return { path: ".", name: rest }; }
+    if (kind === "scan" || kind === "resolve") { return { host: rest }; }
+    if (kind === "registry") { return { hive: "HKCU", key: rest }; }
+    if (kind === "proc.kill") {
+      return /^\d+$/.test(rest) ? { pid: parseInt(rest, 10) } : { name: rest };
+    }
+    if (kind === "ssh.exec" || kind === "wmi.exec" || kind === "smb.exec" ||
+        kind === "winrm.exec") {
+      var sp = rest.indexOf(" ");
+      return sp > 0
+        ? { target: rest.slice(0, sp), command: rest.slice(sp + 1) }
+        : { target: rest, command: "whoami" };
+    }
+    return {};
+  }
+
+  function appendBeaconOut(a, text) {
+    var out = beaconOuts[a.id];
+    if (!out) { return; }
+    out.textContent = String(out.textContent || "") + text;
+    if (typeof out.scrollTop !== "undefined") { out.scrollTop = out.scrollHeight; }
+  }
+
+  function confirmRun(kind) {
+    try {
+      if (typeof window !== "undefined" && typeof window.confirm === "function") {
+        return window.confirm("Queue " + kind + " on the selected beacon?");
+      }
+    } catch (e) { /* a browser without confirm still queues */ }
+    return true;
+  }
+
+  function queueBeacon(a, kind, args) {
+    appendBeaconOut(a, "[queued] " + kind + " " + JSON.stringify(args || {}) + "\n");
+    return api("/api/task", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: a.id, kind: kind, args: args || {} })
+    }).then(function (res) {
+      appendBeaconOut(a, "[task " + (res.task_id || "?") + "] queued \u2014 the beacon runs it on its next check-in\n");
+      var note = document.getElementById("taskNote");
+      if (note) { note.textContent = "queued " + res.task_id + " (" + kind + " on " + a.id + ")"; }
+    }).catch(function (err) {
+      appendBeaconOut(a, "refused: " + err.message + "\n");
+    });
+  }
+
+  function runBeaconLine(a, input) {
+    var line = String(input.value || "").trim();
+    if (!line) { return; }
+    appendBeaconOut(a, "beacon> " + line + "\n");
+    input.value = "";
+    if (line === "help" || line === "?") {
+      appendBeaconOut(a, beaconHelpText() + "\n");
+      return;
+    }
+    if (line === "clear") {
+      var out = beaconOuts[a.id];
+      if (out) { out.textContent = ""; }
+      return;
+    }
+    var sp = line.indexOf(" ");
+    var kind = sp < 0 ? line : line.slice(0, sp);
+    var rest = sp < 0 ? "" : line.slice(sp + 1).trim();
+    if (DESTRUCTIVE[kind] && !confirmRun(kind)) {
+      appendBeaconOut(a, "cancelled: " + kind + "\n");
+      return;
+    }
+    queueBeacon(a, kind, argsFor(kind, rest));
+  }
+
+  function openBeaconTab(a) {
+    if (!beaconPanes[a.id]) {
+      var pane = el("div", null, "dockpane beaconpane");
+      pane.setAttribute("id", "pane-beacon-" + a.id);
+      pane.appendChild(el("div", statusLine(a), "beaconhead"));
+      pane.appendChild(el("pre", beaconHelpText(), "beaconhelp"));
+      var grid = el("div", null, "cmdgrid");
+      QUICK_CMDS.forEach(function (k) {
+        grid.appendChild(elb("button", k, "quickbtn", function () {
+          queueBeacon(a, k, defaultArgs(k));
+        }));
+      });
+      pane.appendChild(grid);
+      var form = el("div", null, "beaconform");
+      var input = document.createElement("input");
+      input.setAttribute("placeholder", "shell whoami   |   screenshot   |   ls .   |   help   |   clear");
+      input.setAttribute("autocomplete", "off");
+      form.appendChild(input);
+      form.appendChild(elb("button", "run", "", function () {
+        runBeaconLine(a, input);
+      }));
+      pane.appendChild(form);
+      var out = el("pre", "beacon> ready. Results land here and in Live Output.\n", "beaconout");
+      pane.appendChild(out);
+      input.addEventListener("keydown", function (ev) {
+        if (ev && ev.key === "Enter") { runBeaconLine(a, input); }
+      });
+      var host = document.getElementById("dockbody");
+      if (host) { host.appendChild(pane); }
+      beaconPanes[a.id] = pane;
+      beaconOuts[a.id] = out;
+      beaconTabIds.push(a.id);
+      var tab = elb("button", "Beacon " + (a.host || a.id) + "@" + (a.pid || "?"),
+        "dtab beacon", function () { activateBeacon(a.id); });
+      tab.setAttribute("id", "btab-" + a.id);
+      var tabs = document.getElementById("beacontabs");
+      if (tabs) { tabs.appendChild(tab); }
+    }
+    activateBeacon(a.id);
+  }
+
+  function attackKind(kind, args) {
+    var a = pickAgent();
+    if (!a) { noAgent(); return; }
+    selectAgent(a, true);
+    queueBeacon(a, kind, args);
+  }
+
+  function interactSelected() {
+    var a = pickAgent();
+    if (!a) { noAgent(); return; }
+    selectAgent(a, true);
+  }
+
+  function focusId(id) {
+    var n = document.getElementById(id);
+    if (n && n.focus) { n.focus(); }
+  }
+
+  function openHelp() {
+    var dlg = document.getElementById("helpdlg");
+    if (dlg && dlg.showModal) { dlg.showModal(); }
+  }
+
+  function downloadText(name, text, mime) {
+    if (typeof Blob === "undefined" || typeof URL === "undefined" ||
+        !URL.createObjectURL) {
+      var st = document.getElementById("state");
+      if (st) { st.textContent = "export is not available in this browser"; }
+      return;
+    }
+    var url = URL.createObjectURL(new Blob([text], { type: mime }));
+    var a = document.createElement("a");
+    a.setAttribute("href", url);
+    a.setAttribute("download", name);
+    if (document.body) { document.body.appendChild(a); }
+    if (a.click) { a.click(); }
+    if (URL.revokeObjectURL) { URL.revokeObjectURL(url); }
+  }
+
+  function csvEscape(v) {
+    var s2 = String(v === null || v === undefined ? "" : v);
+    return /[",\n]/.test(s2) ? '"' + s2.replace(/"/g, '""') + '"' : s2;
+  }
+
+  function exportSessions() {
+    var lines = ["id,external,internal,listener,user,computer,notes,process,pid,arch,last_seen,sleep,payload,os,state"];
+    currentAgents.forEach(function (a) {
+      var c = agentCells(a);
+      var row = [a.id, c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8],
+                 when(a.last_seen), c[10], c[11], c[12], c[13]];
+      lines.push(row.map(csvEscape).join(","));
+    });
+    downloadText("umbra-sessions.csv", lines.join("\n") + "\n", "text/csv");
+  }
+
+  function exportTasks() {
+    var lines = ["id,agent,kind,state,created"];
+    (lastTasks || []).forEach(function (t) {
+      lines.push([t.id, t.agent_id, t.kind, t.state,
+                  when(t.completed || t.created)].map(csvEscape).join(","));
+    });
+    downloadText("umbra-tasks.csv", lines.join("\n") + "\n", "text/csv");
+  }
+
+  function exportEvents() {
+    downloadText("umbra-events.json",
+      JSON.stringify(lastEvents || [], null, 2) + "\n", "application/json");
+  }
+
+  var MENU_NAMES = ["umbra", "view", "payloads", "attacks", "reporting", "advanced", "help"];
+
+  function closeMenus() {
+    MENU_NAMES.forEach(function (n) {
+      var m = document.getElementById("menu-" + n);
+      if (m) { m.className = "menu"; }
+    });
+  }
+
+  function toggleMenu(name, ev) {
+    if (ev && ev.stopPropagation) { ev.stopPropagation(); }
+    var m = document.getElementById("menu-" + name);
+    var wasOpen = !!(m && String(m.className).indexOf("open") >= 0);
+    closeMenus();
+    if (!wasOpen && m) { m.className = "menu open"; }
+  }
+
+  function menuAction(act) {
+    closeMenus();
+    if (act === "focus-token") { focusId("token"); }
+    else if (act === "refresh") { tick(); }
+    else if (act === "export-sessions") { exportSessions(); }
+    else if (act === "export-tasks") { exportTasks(); }
+    else if (act === "export-events") { exportEvents(); }
+    else if (act === "print-report") {
+      if (typeof window !== "undefined" && typeof window.print === "function") {
+        window.print();
+      }
+    }
+    else if (act === "help-about" || act === "help-shortcuts") { openHelp(); }
+    else if (act === "help-commands") {
+      var a = pickAgent();
+      if (a) { selectAgent(a, true); } else { noAgent(); }
+    }
+    else if (act === "view-events") { activatePane("events"); }
+    else if (act === "view-tasks") { activatePane("tasks"); }
+    else if (act === "view-reach") { activatePane("reach"); }
+    else if (act === "view-ops") { activatePane("ops"); }
+    else if (act === "view-team") { activatePane("team"); }
+    else if (act === "view-work") { activatePane("work"); }
+    else if (act === "view-rpc" || act === "adv-rpc") { activatePane("rpc"); }
+    else if (act === "toggle-online") {
+      onlineOnly = !onlineOnly;
+      renderAgentRows(visibleAgents());
+    }
+    else if (act === "toggle-density") {
+      compactDensity = !compactDensity;
+      if (document.body) { document.body.className = compactDensity ? "compact" : ""; }
+    }
+    else if (act === "open-interact") { interactSelected(); }
+    else if (act === "payloads-ping") { attackKind("ping", {}); }
+    else if (act === "attack-screenshot") { attackKind("screenshot", {}); }
+    else if (act === "attack-clipboard") { attackKind("clipboard", {}); }
+    else if (act === "attack-sysinfo") { attackKind("sysinfo", {}); }
+    else if (act === "attack-shell") { attackKind("shell", { cmd: "whoami" }); }
+    else if (act === "attack-ps") { attackKind("ps", {}); }
+    else if (act === "attack-persist") { attackKind("persist.list", {}); }
+    else if (act === "adv-alerts") { activatePane("work"); focusId("alertJson"); }
+    else if (act === "adv-dig") { activatePane("ops"); focusId("digNeedle"); }
+    else if (act === "adv-verify") { activatePane("ops"); focusId("verifyName"); }
+  }
+
+  function wireWorkspace() {
+    MENU_NAMES.forEach(function (n) {
+      var b = document.getElementById("mb-" + n);
+      if (b) {
+        b.addEventListener("click", function (ev) { toggleMenu(n, ev); });
+      }
+    });
+    var acts = typeof document.querySelectorAll === "function"
+      ? document.querySelectorAll("[data-act]") : [];
+    for (var i = 0; i < acts.length; i++) {
+      (function (btn) {
+        btn.addEventListener("click", function () {
+          menuAction(btn.getAttribute("data-act"));
+        });
+      })(acts[i]);
+    }
+    PANE_NAMES.forEach(function (p) {
+      var tab = document.getElementById("tab-" + p);
+      if (tab) {
+        tab.addEventListener("click", function () { activatePane(p); });
+      }
+    });
+    var toolbar = {
+      "tb-interact": interactSelected,
+      "tb-refresh": function () { tick(); },
+      "tb-shell": function () { attackKind("shell", { cmd: "whoami" }); },
+      "tb-screenshot": function () { attackKind("screenshot", {}); },
+      "tb-clipboard": function () { attackKind("clipboard", {}); },
+      "tb-sysinfo": function () { attackKind("sysinfo", {}); },
+      "tb-eventlog": function () { activatePane("events"); },
+      "tb-reach": function () { activatePane("reach"); },
+      "tb-export": exportSessions
+    };
+    Object.keys(toolbar).forEach(function (id) {
+      var b = document.getElementById(id);
+      if (b) { b.addEventListener("click", toolbar[id]); }
+    });
+    var filter = document.getElementById("sessfilter");
+    if (filter) {
+      filter.addEventListener("input", function () {
+        renderAgentRows(visibleAgents());
+      });
+    }
+    var picker = document.getElementById("agent");
+    if (picker) {
+      picker.addEventListener("change", function () {
+        var a = pickAgent();
+        if (a) { selectAgent(a, false); }
+      });
+    }
+    var helpClose = document.getElementById("helpclose");
+    if (helpClose) {
+      helpClose.addEventListener("click", function () {
+        var dlg = document.getElementById("helpdlg");
+        if (dlg && dlg.close) { dlg.close(); }
+      });
+    }
+    if (typeof document.addEventListener === "function") {
+      document.addEventListener("click", function () { closeMenus(); });
+      document.addEventListener("keydown", function (ev) {
+        if (!ev) { return; }
+        if (ev.key === "Escape") { closeMenus(); return; }
+        var tag = ev.target && ev.target.tagName
+          ? String(ev.target.tagName).toUpperCase() : "";
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") { return; }
+        if (ev.key === "/") {
+          var f = document.getElementById("sessfilter");
+          if (f && f.focus) {
+            if (ev.preventDefault) { ev.preventDefault(); }
+            f.focus();
+          }
+        } else if (ev.key === "?") {
+          openHelp();
+        }
+      });
+    }
+  }
+
+  wireWorkspace();
 
   // The page starts with one full pass (it has nothing on screen yet) and
   // then hands over to the stream.  `startStream` returns false when the

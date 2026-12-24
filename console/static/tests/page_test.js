@@ -405,6 +405,28 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
     if (!detail.includes("run")) errors.push("commands: no run button");
   } catch (e) { errors.push("commands interaction: " + e.message); }
 
+  // The sessions table on Overview is the Cobalt Strike door: click a row and
+  // its beacon console (One host) opens. The fixture's agent is h1/lab, so
+  // the opened page has to be about that host, not a bare title.
+  try {
+    sandbox.go("overview"); await proc(120);
+    let view = byId["#view"];
+    let overviewText = JSON.stringify(view, (k, v) => (k === "listeners" ? undefined : v));
+    if (!overviewText.includes("lab")) errors.push("overview: the sessions table did not render the fixture agent");
+    if (!overviewText.includes("Beacon commands")) errors.push("overview: the beacon command list is missing");
+    let opened = false;
+    walk(view, (n) => {
+      if (!opened && n.tagName === "tr" && (n.listeners.click || []).length) {
+        opened = true;
+        n.listeners.click.forEach((f) => f({ preventDefault() {}, target: n }));
+      }
+    });
+    if (!opened) errors.push("overview: no clickable session row");
+    await proc(150);
+    const after = JSON.stringify(byId["#view"], (k, v) => (k === "listeners" ? undefined : v));
+    if (opened && !after.includes("One host")) errors.push("overview: clicking a session did not open its beacon console");
+  } catch (e) { errors.push("overview interaction: " + e.message); }
+
   // The area pages are only an interface if their forms send.  This renders
   // the area pages, fills the first input of every form, presses its run
   // button and reads the request that left the page: the rpc has to be one

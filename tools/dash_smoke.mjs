@@ -194,6 +194,52 @@ check(
 const note = document.getElementById("state");
 check(note !== null, "the page has no state line");
 
+// 6. The Cobalt Strike-style workspace: a session row opens a beacon tab,
+//    the tab's command line queues a real task kind, and the Attacks menu
+//    queues on the selected session. Double-click is how the desktop tool
+//    does it; the menu and toolbar are the same door for a keyboard user.
+const sessRow = document.querySelector("#agents tbody tr.click");
+check(sessRow !== null, "the sessions table has no clickable row");
+if (sessRow) {
+  sessRow.dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true }));
+  await new Promise((done) => setTimeout(done, 120));
+  const pane = document.getElementById("pane-beacon-agent-ok");
+  check(pane !== null, "double-clicking a session opened no beacon tab");
+  check(
+    document.getElementById("btab-agent-ok") !== null,
+    "the beacon tab button is missing from the dock");
+  if (pane) {
+    check(pane.textContent.includes("screenshot"),
+      "the beacon tab does not list its commands");
+    const input = pane.querySelector(".beaconform input");
+    check(input !== null, "the beacon tab has no command line");
+    if (input) {
+      input.value = "shell whoami";
+      input.dispatchEvent(new window.KeyboardEvent("keydown",
+        { key: "Enter", bubbles: true }));
+      await new Promise((done) => setTimeout(done, 150));
+      check(calls.includes("/api/task"),
+        "typing a beacon command queued no task");
+    }
+  }
+  const attacks = document.getElementById("mb-attacks");
+  check(attacks !== null, "the Attacks menu button is missing");
+  if (attacks) {
+    attacks.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    await new Promise((done) => setTimeout(done, 80));
+    check(
+      document.getElementById("menu-attacks").className.includes("open"),
+      "the Attacks menu did not open");
+    const clip = document.querySelector("[data-act='attack-clipboard']");
+    check(clip !== null, "the Attacks menu has no clipboard action");
+    const before = calls.filter((p) => p === "/api/task").length;
+    if (clip) clip.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    await new Promise((done) => setTimeout(done, 150));
+    check(calls.filter((p) => p === "/api/task").length > before,
+      "the Attacks menu queued nothing on the selected session");
+  }
+}
+
 window.close();
 
 if (failures.length) {

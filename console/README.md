@@ -20,7 +20,7 @@ with the token in the fragment, which browsers do not send to the server.
 
 | page | reads | from |
 |---|---|---|
-| Overview | command count, pack counts, the seven gates | the process itself |
+| Overview | the sessions table (Cobalt Strike's columns), command count, pack counts, the seven gates | the process itself + `GET /api/panels` |
 | Engagement | agents, tasks, events, persistence, vault, tripwires, baselines, approvals, silences, welcome packs, workflows, alerts, cases, dossiers, notes, hooks, transports, pivots, queue and fleet health -- the reach as a picture | `GET /api/panels`, twenty reads at once |
 | Team server | who is connected, with what role | the operator protocol |
 | Commands | 180 entries, 155 runnable, with one form each | the CLI's argparse tree |
@@ -59,6 +59,48 @@ menu: it is a walk of `umbra_cli.cli.build_parser()`, so every command, every
 flag, every allowed value and every default comes from the declaration the
 command line parses with. A command added to the CLI appears here; a flag
 added there is in the form; nothing is typed twice.
+
+## The Cobalt Strike-style workspace
+
+Both web interfaces now open the way Cobalt Strike does, because that is the
+layout red-team operators already have in their hands:
+
+- **a menu bar** -- UmbraC2, View, Payloads, Attacks, Reporting, Advanced,
+  Help -- over the same pages the sidebar reaches, so nothing is reachable
+  only one way. The toolbar under it carries the fast path: Sessions,
+  Interact, Event Log, Reach, Credentials, Armory, All commands, History.
+- **sessions first**, in Cobalt Strike's columns and order: external, internal,
+  listener, user, computer, notes, process, pid, arch, last, sleep, payload,
+  state. A field the beacon has never reported is a dash, never a guess -- the
+  agent record carries no internal address or process name until a task
+  reports one, and the page says `—` rather than inventing one.
+- **one beacon console per session**. Clicking a row in the console's Overview
+  or Sessions page opens that host's console; double-clicking one in the
+  server dashboard opens a dock tab for it, titled like Cobalt Strike's
+  (`Beacon DESKTOP-…@1228`), with the status line
+  `[HOST] - x64 | user | pid - x64 - transport (sleep 4s)`, the command list
+  printed in the tab, quick buttons, and a command line. Typing
+  `shell whoami`, `screenshot` or `privesc {"mode":"token"}` queues the real
+  task kind through the same `/api/task` payload the forms use.
+- **a status bar** that always says which team server (and operator) you are
+  connected to, or that none is -- the state a green dot used to hide.
+
+The command list in a beacon tab is the protocol's own task-kind table
+(`docs/PROTOCOL.md` §7), not a Cobalt Strike menu copied onto the page. Where
+the two tools do the same job, the names line up: `screenshot`, `clipboard`,
+`registry`, `privesc` for the `getsystem` job, `token` for impersonation,
+`ssh.exec`/`wmi.exec`/`smb.exec`/`winrm.exec` for `jump` and `remote-exec`,
+and the signed COFF/WASM/script modules (`bof`/`ext`/`wasm`) for BOFs --
+pushed from the Armory here, because a module that arrives by hand is a
+module whose manifest nobody checked. `dllload` has no text-line equivalent
+for the same reason: `inject` takes a PE's bytes, and bytes do not belong in
+a command line.
+
+Keyboard: `/` filters the sessions table, `?` opens help, `Esc` closes the
+menus, `Enter` in a beacon console runs the line. Reporting is under the
+Reporting menu (case file, sequence, history, ATT&CK wall, audit ledger) and,
+on the dashboard, one-click CSV/JSON exports of the sessions, tasks and
+events already on screen.
 
 ## How a command becomes a button
 
@@ -467,7 +509,7 @@ thing:
 |---|---|---|
 | where | `console/`, `make console` | `server/internal/dash/`, built into `umbra-server` |
 | port | 8787 (its own process) | whatever `dashboard_listen` says, often 8080 |
-| commands | 180 entries, 155 runnable, generated from the CLI | one free-text box and a few buttons |
+| commands | 180 entries, 155 runnable, generated from the CLI | the sessions table, a menubar and one beacon tab per session over the same panels, plus one RPC box |
 | detection pack | all of it | none |
 | token | any operator token, role carried per token | any operator token (fixed; it used to be the first one only) |
 
