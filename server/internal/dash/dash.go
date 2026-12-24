@@ -13,9 +13,12 @@
 // names the selected beacon.  The menus (View, Payloads, Attacks,
 // Reporting, Advanced, Help) are doors into the same panels and the same
 // /api/task queue the task form uses; nothing there is a second
-// implementation.  Everything else (the full command catalogue, the team
-// chat, the extension store) stays in the console, where the answers are
-// reviewed before they are given.
+// implementation.  The beacon console carries the session tools (files,
+// screen, registry, the senses, a live shell) and the dock's loot pane
+// reads the artifact store, all through the same queue and RPCs.
+// Everything else (the full command catalogue, the team chat, the
+// extension store) stays in the console, where the answers are reviewed
+// before they are given.
 //
 // It never listens on a public address by accident: the address and the
 // token are configuration, the token is the same one the console uses, and
@@ -714,6 +717,45 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(b.String()))
 }
 
+// jsonArgs turns the browser's byte shape back into bytes.
+//
+// JSON has no binary type, so a caller that means to send bytes -- an
+// artifact.put body, an upload task's data, a session's input -- writes
+// the object {"base64": "...", "bytes": n}.  Only that exact two-key
+// shape with a string `base64` converts, and only when the text really
+// is base64; any other map is walked and left a map.  This is the
+// dashboard's bridge only: the operator websocket already delivers
+// real byte values, and its args never pass through here.
+func jsonArgs(args map[string]any) map[string]any {
+	for k, v := range args {
+		args[k] = jsonValue(v)
+	}
+	return args
+}
+
+func jsonValue(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		if len(t) == 2 {
+			if b64, ok := t["base64"].(string); ok {
+				if _, marked := t["bytes"]; marked {
+					if raw, err := base64.StdEncoding.DecodeString(b64); err == nil {
+						return raw
+					}
+				}
+			}
+		}
+		return jsonArgs(t)
+	case []any:
+		for i, elem := range t {
+			t[i] = jsonValue(elem)
+		}
+		return t
+	default:
+		return v
+	}
+}
+
 // handleRPC runs one operator command from the dashboard.
 //
 // The dashboard is a console that happens to be a web page: every command
@@ -760,7 +802,7 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 	if role == "" {
 		role = "viewer"
 	}
-	data, err := s.cfg.Dispatch(role, strings.TrimSpace(body.Cmd), body.Args)
+	data, err := s.cfg.Dispatch(role, strings.TrimSpace(body.Cmd), jsonArgs(body.Args))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -799,7 +841,7 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	if body.Args == nil {
 		body.Args = map[string]any{}
 	}
-	task, err := s.hub.SubmitTask(body.ID, body.Kind, body.Args)
+	task, err := s.hub.SubmitTask(body.ID, body.Kind, jsonArgs(body.Args))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
