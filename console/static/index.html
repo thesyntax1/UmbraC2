@@ -2741,7 +2741,7 @@ VIEWS.task = (view) => areaPage(view, "Tasks",
       (q.breakers_open ? el("div", { class: "note bad" },
         q.breakers_open + " breaker(s) open for " + (q.breaker_cooldown_s || 0) + "s") : null),
       el("div", { class: "grid2", style: "margin-bottom:12px" },
-        rowsPanel("tasks", (p.tasks && p.tasks.rows) || [], ["id", "agent_id", "kind", "state", "created"]),
+        tasksPanel((p.tasks && p.tasks.rows) || [], draw),
         rowsPanel("events", (p.events && p.events.rows) || [], ["seq", "kind", "agent_id", "task_id"])),
       el("div", { class: "grid2" },
         actionPanel("submit", form(p, draw, "task", "task.submit")),
@@ -3940,6 +3940,77 @@ function stAiPane(agentId) {
         el("span", { class: "sub" },
           "with an endpoint set, the host picture (credentials masked iff checked) is posted to it from the beacon; blank stays local")),
       status, out));
+}
+
+// The tasks table with its hands on the rows.  The forms below it can
+// do everything these buttons do, but finding a task, copying its id
+// and typing it into the right form is the slow way round when the
+// task is already on screen: result reads the output into the box
+// under the table, and cancel / retry / claim / release act on the
+// spot (cancel behind the confirm box -- it is the destructive one).
+// Labels deliberately avoid the page test's verb list: these are
+// per-row acts on fixture rows, not form submits.
+
+function tasksPanel(rows, draw) {
+  rows = rows || [];
+  const status = el("span", { class: "sub" },
+    "result reads the output below; cancel, retry, claim and release act in place");
+  const out = el("pre", { class: "out", style: "display:none;max-height:300px;overflow:auto;margin-top:8px" });
+  async function act(command, rpc, taskId, label, show) {
+    status.textContent = label + " " + taskId + "…";
+    try {
+      const r = await api("/api/command", { body: { command, rpc, args: { task_id: taskId } } });
+      if (r && r.ok === false) { status.textContent = label + " " + taskId + ": " + (r.error || "refused"); return; }
+      status.textContent = label + " " + taskId + ": done";
+      if (show) show(r);
+      else if (draw) draw();
+    } catch (e) { status.textContent = label + " " + taskId + ": " + e.message; }
+  }
+  function showResult(taskId) {
+    return (r) => {
+      const d = (r && r.data) || {};
+      out.style.display = "block";
+      out.textContent = "task " + taskId + " · " + (d.state || "?") + "\n" + (stOutText(d) || d.err || "(empty)");
+    };
+  }
+  function rowActions(t) {
+    const state = String(t.state || "").toLowerCase();
+    const id = t.id;
+    const cell = el("td", {});
+    cell.appendChild(el("button", { class: "btn", onclick: () => act("result", "task.get", id, "result", showResult(id)) }, "result"));
+    if (["pending", "queued", "running", "delivered", "claimed"].includes(state)) {
+      cell.appendChild(el("button", { class: "btn", onclick: () => confirmBox("cancel task " + id,
+        "Cancel task " + id + " (" + (t.kind || "?") + ")? If it is already running this asks the server to stop it; the beacon may still finish it.",
+        () => act("cancel", "task.cancel", id, "cancel")) }, "cancel"));
+    }
+    if (["failed", "dead", "error"].includes(state)) {
+      cell.appendChild(el("button", { class: "btn", onclick: () => act("retry", "task.retry", id, "retry") }, "retry"));
+    }
+    if (["pending", "queued"].includes(state)) {
+      cell.appendChild(el("button", { class: "btn", onclick: () => act("claim", "task.claim", id, "claim") }, "claim"));
+    }
+    if (["claimed", "running", "delivered"].includes(state)) {
+      cell.appendChild(el("button", { class: "btn", onclick: () => act("release", "task.release", id, "release") }, "release"));
+    }
+    return cell;
+  }
+  const cols = ["id", "agent_id", "kind", "state", "created"];
+  return el("div", { class: "panel" },
+    el("h3", {}, "tasks", el("span", { class: "n" }, String(rows.length))),
+    el("div", { class: "body" },
+      rows.length ? el("table", {},
+        el("thead", {}, el("tr", {}, [...cols, ""].map((c) => el("th", {}, c)))),
+        el("tbody", {}, rows.slice(0, 60).map((t) => el("tr", {},
+          el("td", { class: "mono" }, esc(t.id ?? "—")),
+          el("td", {}, t.agent_id
+            ? el("a", { href: "#", class: "mono", onclick: (e) => { e.preventDefault(); go("agent", { agent: t.agent_id }); } }, esc(t.agent_id))
+            : esc("—")),
+          el("td", {}, esc(t.kind ?? "—")),
+          el("td", {}, pill(t.state || "?", String(t.state).toLowerCase() === "alive" || t.state === "a" ? "ok" : "out")),
+          el("td", {}, esc(t.created ?? "—")),
+          rowActions(t))))) : el("div", { class: "empty" }, "nothing yet"),
+      el("div", { class: "row", style: "margin-top:8px" }, status),
+      out));
 }
 
 // Loot: what the team server's artifact store holds.  Every send rides the

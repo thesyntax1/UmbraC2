@@ -194,6 +194,9 @@ const CANNED_OUT = {
   dir: b64("- 2026-01-01 123 notes.txt\nd 2026-01-01 4096 documents\n"),
   screenshot: PNG_1X1,
   triage: b64("path: /tmp/payload.bin\nsize: 12345\nsha256: deadbeefcafe\nmagic: PE\nentropy: 5.10\nstrings: 42\n"),
+  "persist.list": b64("runkey HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run mock-persistence\n"),
+  "ai.suggest": b64("1. check persistence on this host\n"),
+  "wmi.exec": b64("wmi on dc1.corp.local: whoami\n"),
 };
 
 const submissions = []; // {id, kind, args}
@@ -375,6 +378,42 @@ async function main() {
   await settle();
   check("triage queues a triage task", !!lastSubmission("triage"));
   check("triage report renders", paneText().indexOf("sha256") >= 0);
+
+  // Persistence + suggestions + remote execution sections.
+  const persistBtn = findButton(pane, "persistence list");
+  check("persistence tool button exists", !!persistBtn);
+  if (persistBtn) persistBtn.dispatch("click");
+  await settle();
+  check("persistence list queues persist.list", !!lastSubmission("persist.list"));
+  check("persistence report renders", paneText().indexOf("mock-persistence") >= 0);
+
+  const suggestBtn = findButton(pane, "suggest locally");
+  check("suggestions tool button exists", !!suggestBtn);
+  if (suggestBtn) suggestBtn.dispatch("click");
+  await settle();
+  check("suggest locally queues ai.suggest", !!lastSubmission("ai.suggest"),
+    "kinds seen: " + submissions.map((s) => s.kind).join(","));
+
+  const protoSel = findAll(pane, (e) => e.tagName === "SELECT"
+    && e.children.some((c) => c.value === "wmi"))[0] || null;
+  check("remote execution protocol picker exists", !!protoSel);
+  const targetIn = findAll(pane, (e) => e.tagName === "INPUT"
+    && e.getAttribute("placeholder") === "target host")[0] || null;
+  const cmdIn = findAll(pane, (e) => e.tagName === "INPUT"
+    && e.getAttribute("placeholder") === "command (ldap: query)")[0] || null;
+  check("remote execution inputs exist", !!targetIn && !!cmdIn);
+  if (protoSel) protoSel.value = "wmi";
+  if (targetIn) targetIn.value = "dc1.corp.local";
+  if (cmdIn) cmdIn.value = "whoami";
+  const remoteBtn = findButton(pane, "run remotely");
+  check("run remotely button exists", !!remoteBtn);
+  if (remoteBtn) remoteBtn.dispatch("click"); // confirmAct: no window.confirm -> acts
+  await settle();
+  const wmi = lastSubmission("wmi.exec");
+  check("run remotely queues wmi.exec with target+command",
+    !!wmi && wmi.args.target === "dc1.corp.local" && wmi.args.command === "whoami",
+    wmi ? JSON.stringify(wmi.args) : "kinds seen: " + submissions.map((s) => s.kind).join(","));
+  check("remote result renders", paneText().indexOf("wmi on dc1.corp.local") >= 0);
 
   // Loot: the View menu entry lists the store.
   lootBtn.dispatch("click");
