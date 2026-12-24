@@ -169,6 +169,7 @@
         <div class="dropdown">
           <button type="button" data-go="armory">Armory &amp; stagers</button>
           <button type="button" data-go="listeners">Listeners &amp; redirectors</button>
+          <button type="button" data-go="loot">Loot &amp; artifacts</button>
           <button type="button" data-go="automation">Workflows &amp; welcome packs</button>
           <button type="button" data-go="fleet">Fleet actions</button>
           <button type="button" data-go="caps">Capabilities</button>
@@ -412,6 +413,7 @@ const AREAS = [
   ["p2p", "Peer link", "ops"],
   ["listeners", "Listeners", "ops"],
   ["vault", "Credentials", "ops"],
+  ["loot", "Loot", "ops"],
   ["team", "Team", "ops"],
   ["approval", "Approvals", "ops"],
   ["casefile", "Case file", "ops"],
@@ -3295,6 +3297,305 @@ const stBase = (p) => {
   return parts.length ? parts[parts.length - 1] : p;
 };
 
+// Screen, registry and loot.
+//
+// The screenshot task hands back raw BMP (24bpp, BI_RGB); browsers will
+// not reliably paint BMP, so the frame is decoded here to pixels and
+// re-encoded as PNG data for the <img>.  The pixel step is pure and
+// separate from the canvas step so it can be tested headlessly.
+
+function stBmpPixels(bytes) {
+  if (!bytes || bytes.length < 54 || bytes[0] !== 0x42 || bytes[1] !== 0x4d) return null;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const off = dv.getUint32(10, true);
+  const w = dv.getInt32(18, true), hRaw = dv.getInt32(22, true);
+  const bpp = dv.getUint16(28, true), comp = dv.getUint32(30, true);
+  if (comp !== 0 || (bpp !== 24 && bpp !== 32) || w <= 0 || hRaw === 0) return null;
+  const h = Math.abs(hRaw);
+  if (w > 8192 || h > 8192) return null;
+  const topDown = hRaw < 0;
+  const rowSize = Math.floor((bpp * w + 31) / 32) * 4;
+  if (off + rowSize * h > bytes.length) return null;
+  const out = new Uint8ClampedArray(w * h * 4);
+  const bb = bpp / 8;
+  for (let y = 0; y < h; y++) {
+    let p = off + (topDown ? y : (h - 1 - y)) * rowSize;
+    for (let x = 0; x < w; x++) {
+      const di = (y * w + x) * 4;
+      out[di] = bytes[p + 2]; out[di + 1] = bytes[p + 1]; out[di + 2] = bytes[p];
+      out[di + 3] = bpp === 32 ? bytes[p + 3] : 255;
+      p += bb;
+    }
+  }
+  return { w, h, data: out };
+}
+
+function stBmpToPngUrl(bytes) {
+  const px = stBmpPixels(bytes);
+  if (!px) return null;
+  try {
+    const cv = document.createElement("canvas");
+    cv.width = px.w; cv.height = px.h;
+    const ctx = cv.getContext("2d");
+    if (!ctx) return null;
+    const img = ctx.createImageData(px.w, px.h);
+    img.data.set(px.data);
+    ctx.putImageData(img, 0, 0);
+    return cv.toDataURL("image/png");
+  } catch (e) { return null; }
+}
+
+function stB64(bytes) {
+  let s = "";
+  const CH = 0x8000;
+  for (let i = 0; i < bytes.length; i += CH)
+    s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+  return btoa(s);
+}
+
+function stB64Bytes(b64) {
+  try {
+    const bin = atob(String(b64 || "").replace(/\s+/g, ""));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  } catch (e) { return null; }
+}
+
+function stImageUrl(bytes) {
+  if (!bytes || !bytes.length) return null;
+  if (bytes[0] === 0x42 && bytes[1] === 0x4d) return stBmpToPngUrl(bytes);
+  if (bytes[0] === 0x89 && bytes[1] === 0x50) return "data:image/png;base64," + stB64(bytes);
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return "data:image/jpeg;base64," + stB64(bytes);
+  if (bytes[0] === 0x47 && bytes[1] === 0x49) return "data:image/gif;base64," + stB64(bytes);
+  return null;
+}
+
+function stScreenPane(agentId) {
+  const body = el("div", {});
+  const img = el("img", { style: "max-width:100%;display:block;background:#000", alt: "beacon screen" });
+  img.style.display = "none";
+  const status = el("span", { class: "sub" }, "idle — grab a frame or go live");
+  const iv = el("select", {},
+    el("option", { value: "1000" }, "every 1s"),
+    el("option", { value: "2000" }, "every 2s"),
+    el("option", { value: "5000" }, "every 5s"));
+  iv.value = "2000";
+  const st = { live: false, frames: 0, fails: 0, timer: null };
+  const liveBtn = el("button", { class: "btn primary", onclick: () => {
+    if (st.live) { stop(); return; }
+    st.live = true; st.fails = 0; liveBtn.textContent = "■ stop";
+    status.textContent = "going live…";
+    loop();
+  } }, "▶ live");
+  function stop(why) {
+    st.live = false;
+    if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+    liveBtn.textContent = "▶ live";
+    status.textContent = (why || "stopped") + " · " + st.frames + " frames";
+  }
+  async function grab() {
+    try {
+      const r = await stTask(agentId, "screenshot", {});
+      if (!r.bytes || !r.bytes.length) throw new Error(r.text || "empty frame");
+      const url = stImageUrl(r.bytes);
+      if (!url) throw new Error("frame is " + stHuman(r.bytes.length)
+        + " but not PNG/JPEG/GIF or BMP 24/32 — pull it with Files → download instead");
+      img.src = url; img.style.display = "block";
+      st.frames++; st.fails = 0;
+      status.textContent = "frame " + st.frames + " · " + stHuman(r.bytes.length)
+        + " · " + new Date().toLocaleTimeString() + " · task " + r.tid;
+      return true;
+    } catch (e) {
+      st.fails++;
+      status.textContent = "error: " + e.message + (st.fails > 1 ? " (" + st.fails + " in a row)" : "");
+      return false;
+    }
+  }
+  async function loop() {
+    if (!st.live) return;
+    const ok = await grab();
+    if (!st.live) return;
+    if (!ok && st.fails >= 3) { stop("stopped after 3 failures"); return; }
+    st.timer = setTimeout(loop, Number(iv.value) || 2000);
+  }
+  return panel("screen",
+    el("div", { class: "body" },
+      el("div", { class: "row", style: "margin-bottom:8px" },
+        el("button", { class: "btn", onclick: () => { grab(); } }, "grab one frame"),
+        liveBtn, iv, status),
+      img,
+      el("div", { class: "sub", style: "margin-top:6px" },
+        "One screenshot task per frame; the cadence is bounded by the beacon's sleep. "
+        + "BMP frames are decoded to PNG in the browser.")));
+}
+
+function stRegistryPane(agentId) {
+  const body = el("div", {});
+  const hive = el("select", {},
+    ["HKLM", "HKCU", "HKCR", "HKU"].map((h) => el("option", { value: h }, h)));
+  const keyIn = el("input", { placeholder: "key path, e.g. SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run" });
+  const valIn = el("input", { placeholder: "value name (blank = whole key)" });
+  const out = el("pre", { class: "out", style: "display:none;max-height:300px;overflow:auto" });
+  const presets = [
+    ["HKLM", "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run"],
+    ["HKCU", "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run"],
+    ["HKLM", "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon"],
+    ["HKLM", "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer"],
+  ];
+  const read = async () => {
+    const key = keyIn.value.trim();
+    out.style.display = "block";
+    if (!key) { out.textContent = "name a key first"; return; }
+    out.textContent = "reading…";
+    try {
+      const args = { hive: hive.value, key };
+      const v = valIn.value.trim();
+      if (v) args.value = v;
+      const r = await stTask(agentId, "registry", args);
+      out.textContent = hive.value + "\\" + key + (v ? " :: " + v : "")
+        + " · task " + r.tid + "\n" + (r.text || "(empty)");
+    } catch (e) { out.textContent = "error: " + e.message; }
+  };
+  return panel("registry reader",
+    el("div", { class: "body" },
+      el("div", { class: "row", style: "margin-bottom:6px" },
+        presets.map(([h, k]) => el("button", { class: "btn", style: "padding:2px 8px",
+          onclick: () => { hive.value = h; keyIn.value = k; } }, h + " · " + stBase(k)))),
+      el("div", { class: "row" }, hive, keyIn, valIn,
+        el("button", { class: "btn primary", onclick: read }, "read")),
+      el("div", { class: "sub", style: "margin-top:6px" },
+        "Windows registry reads. A blank value describes the whole key; name one to read it alone."),
+      out));
+}
+
+// Loot: what the team server's artifact store holds.  Every send rides the
+// catalogue's `artifact` command; name/agent/path ride along even when an
+// rpc does not need them, because the catalogue declares them for the
+// command as a whole and an empty field is dropped before the wire.
+function artCall(rpc, args) {
+  return api("/api/command", { body: { command: "artifact", rpc,
+    args: Object.assign({ name: "", agent: "", path: "" }, args || {}) } });
+}
+
+VIEWS.loot = (view) => areaPage(view, "Loot & artifacts",
+  "What the team server holds: files pulled from hosts, dumps, screenshots. "
+  + "Hash-verified in the store, downloaded whole, removed when the engagement ends.",
+  (p, draw) => {
+    const box = el("div", {});
+    const prev = el("div", {});
+    const status = el("span", { class: "sub" }, "");
+    const filterIn = el("input", { placeholder: "filter names…" });
+    let rows = null, filter = "";
+    filterIn.oninput = (ev) => { filter = ev.target.value.toLowerCase(); render(); };
+    async function load() {
+      box.replaceChildren(el("div", { class: "empty" }, el("span", { class: "spin" }), " reading the store…"));
+      try {
+        const r = await artCall("artifact.list", {});
+        rows = ((r.data || {}).artifacts) || [];
+        status.textContent = rows.length + " artifacts in the store";
+      } catch (e) {
+        rows = null;
+        box.replaceChildren(el("div", { class: "note bad" }, "error: " + e.message));
+        return;
+      }
+      render();
+    }
+    async function verify(name) {
+      status.textContent = "verifying…";
+      try {
+        const r = await api("/api/command", { body: { command: "artifact-verify",
+          rpc: "artifact.verify", args: { name: name || "" } } });
+        status.textContent = "verify " + (name || "all") + ": " + JSON.stringify(r.data || r.error || {}).slice(0, 160);
+      } catch (e) { status.textContent = "error: " + e.message; }
+    }
+    async function showOne(a) {
+      prev.replaceChildren(el("div", { class: "sub" }, "reading " + a.name + "…"));
+      try {
+        const r = await artCall("artifact.get", { name: a.name });
+        const d = r.data || {};
+        const bytes = stB64Bytes(d.data && d.data.base64);
+        const head = el("div", { class: "panel", style: "margin-top:12px" },
+          el("h3", {}, a.name),
+          el("div", { class: "body" },
+            el("div", { class: "sub mono", style: "margin-bottom:8px" },
+              stHuman(a.size || 0) + " · sha256 " + String(a.sha256 || "").slice(0, 16) + "…")));
+        if (bytes) {
+          const url = stImageUrl(bytes);
+          if (url) head.appendChild(el("img", { src: url, style: "max-width:100%;display:block", alt: a.name }));
+          else {
+            const pre = el("pre", { class: "out", style: "max-height:300px;overflow:auto" });
+            pre.textContent = new TextDecoder("utf-8").decode(bytes.slice(0, 20000));
+            head.appendChild(pre);
+          }
+        } else {
+          head.appendChild(el("div", { class: "note" }, "the store answered without bytes (chunked read?)"));
+        }
+        prev.replaceChildren(head);
+      } catch (e) {
+        prev.replaceChildren(el("div", { class: "note bad" }, "error: " + e.message));
+      }
+    }
+    async function dl(a) {
+      status.textContent = "downloading " + a.name + "…";
+      try {
+        const r = await artCall("artifact.get", { name: a.name });
+        const bytes = stB64Bytes(r.data && r.data.data && r.data.data.base64);
+        if (!bytes) throw new Error("the answer carried no bytes");
+        const url = URL.createObjectURL(new Blob([bytes]));
+        const link = el("a", { href: url, download: stBase(a.name) });
+        document.body.appendChild(link); link.click(); link.remove();
+        status.textContent = "saved " + stBase(a.name) + " (" + stHuman(bytes.length) + ")";
+      } catch (e) { status.textContent = "error: " + e.message; }
+    }
+    function render() {
+      box.replaceChildren();
+      if (rows === null) return;
+      if (!rows.length) {
+        box.appendChild(el("div", { class: "empty" },
+          "the store is empty — loot lands here when an operator pulls a file or a dump into it"));
+        return;
+      }
+      const shown = rows.filter((r) => !filter || String(r.name).toLowerCase().includes(filter));
+      const tb = el("tbody", {});
+      for (const a of shown) {
+        const view1 = el("button", { class: "btn", style: "padding:2px 8px", onclick: () => showOne(a) }, "view");
+        const dl1 = el("button", { class: "btn", style: "padding:2px 8px", onclick: () => dl(a) }, "download");
+        const vf = el("button", { class: "btn", style: "padding:2px 8px", onclick: () => verify(a.name) }, "verify");
+        const rm = el("button", { class: "btn danger", style: "padding:2px 8px", onclick: () => {
+          confirmBox("artifact.remove · " + a.name,
+            "Remove this from the store? The server's role check still applies. It will send:\n\n"
+            + JSON.stringify({ name: a.name }, null, 2),
+            async () => {
+              try { await artCall("artifact.remove", { name: a.name }); status.textContent = "removed " + a.name; load(); }
+              catch (e) { status.textContent = "error: " + e.message; }
+            });
+        } }, "remove");
+        tb.appendChild(el("tr", {},
+          el("td", { class: "mono" }, a.name),
+          el("td", { class: "mono" }, stHuman(a.size || 0)),
+          el("td", { class: "mono", title: a.sha256 || "" }, String(a.sha256 || "").slice(0, 12) + "…"),
+          el("td", { class: "mono" }, a.created || "—"),
+          el("td", {}, el("div", { class: "row", style: "gap:6px" }, view1, dl1, vf, rm))));
+      }
+      const tbl = el("table", {},
+        el("thead", {}, el("tr", {}, ["name", "size", "sha256", "created", ""].map((h) => el("th", {}, h)))),
+        tb);
+      box.appendChild(el("div", { style: "max-height:420px;overflow:auto" }, tbl));
+    }
+    load();
+    return el("div", {},
+      panel("the store",
+        el("div", { class: "body" },
+          el("div", { class: "row", style: "margin-bottom:8px" },
+            el("button", { class: "btn", onclick: () => load() }, "refresh"),
+            filterIn,
+            el("button", { class: "btn", onclick: () => verify("") }, "check all hashes"),
+            status),
+          box)),
+      prev);
+  });
+
 // ---------------------------------------------------------------------------
 // Listeners & transports, the redirector shield, and the OPSEC workbench
 // ---------------------------------------------------------------------------
@@ -3596,7 +3897,7 @@ VIEWS.agent = (view) => {
     agent: null,
     procs: null, procFilter: "", procStatus: "",
     path: ".", files: null, filesRaw: "", fileStatus: "", preview: "", previewName: "",
-    shell: [],
+    shell: [], findRows: null,
     elog: { logs: null, log: "Security", source: "Sysmon", stats: "", status: "" },
   };
 
@@ -3674,6 +3975,7 @@ VIEWS.agent = (view) => {
     const body = el("div", {});
     const listBox = el("div", {});
     const prevBox = el("div", {});
+    const findBox = el("div", {});
     function crumb() {
       const path = stools.path || ".";
       const sep = path.includes("\\") ? "\\" : "/";
@@ -3810,6 +4112,34 @@ VIEWS.agent = (view) => {
         } }, "touch"),
         tp, el("span", { class: "sub" }, "create if missing, stamp now"));
     }
+    function findRow() {
+      const nameIn = el("input", { placeholder: "find files by name…" });
+      return el("div", { class: "row", style: "margin-top:8px" },
+        el("button", { class: "btn", onclick: async () => {
+          const name = nameIn.value.trim(); if (!name) return;
+          stools.fileStatus = "finding " + name + "…"; render();
+          try {
+            const r = await stTask(agentId, "find", { path: stools.path, name, max: 200 });
+            stools.findRows = String(r.text || "").split("\n").map((s) => s.trim()).filter(Boolean);
+            stools.fileStatus = stools.findRows.length + " hits · task " + r.tid;
+          } catch (e) { stools.fileStatus = "error: " + e.message; }
+          render();
+        } }, "find"),
+        nameIn, el("span", { class: "sub" }, "under the listed path — click a hit to read it"));
+    }
+    function renderFind() {
+      findBox.replaceChildren();
+      if (!stools.findRows) return;
+      if (!stools.findRows.length) {
+        findBox.append(el("div", { class: "sub", style: "margin-top:8px" }, "no hits"));
+        return;
+      }
+      findBox.append(el("div", { class: "sub mono", style: "margin-top:8px" }, "find hits — click to read:"));
+      for (const hit of stools.findRows.slice(0, 200)) {
+        findBox.append(el("div", {},
+          el("button", { class: "btn", style: "padding:1px 7px", title: hit, onclick: () => preview(hit) }, stBase(hit))));
+      }
+    }
     function render() {
       body.replaceChildren();
       const pathIn = el("input", { placeholder: "path on the host (Enter to list)" });
@@ -3826,9 +4156,9 @@ VIEWS.agent = (view) => {
           el("button", { class: "btn primary", onclick: () => { stools.path = pathIn.value.trim() || "."; fetchLs(); } }, "list"),
           pathIn, up, el("span", { class: "sub" }, stools.fileStatus)),
         crumb(),
-        listBox, prevBox,
-        uploadRow(), touchRow());
-      renderList(); renderPrev();
+        listBox, findBox, prevBox,
+        uploadRow(), touchRow(), findRow());
+      renderList(); renderPrev(); renderFind();
     }
     render();
     return panel("files", body);
@@ -3978,14 +4308,16 @@ VIEWS.agent = (view) => {
       stools.agent = agentId;
       stools.procs = null; stools.procFilter = ""; stools.procStatus = "";
       stools.path = "."; stools.files = null; stools.filesRaw = ""; stools.fileStatus = "";
-      stools.preview = ""; stools.previewName = ""; stools.shell = [];
+      stools.preview = ""; stools.previewName = ""; stools.shell = []; stools.findRows = null;
       stools.elog = { logs: null, log: "Security", source: "Sysmon", stats: "", status: "" };
     }
     const toolsBox = el("div", { style: "margin-top:12px" },
       stProcsPane(agentId),
       stFilesPane(agentId),
+      stScreenPane(agentId),
       el("div", { class: "grid2", style: "margin-top:12px" },
-        stShellPane(agentId), stElogPane(agentId)));
+        stShellPane(agentId), stElogPane(agentId)),
+      stRegistryPane(agentId));
 
     const verbs = el("div", { class: "grid2", style: "margin-top:12px" },
       actionPanel("sleep", cmdForm("sleep", { rpc: "agents.sleep", prefill: { agent: agentId }, after: () => draw(agentId) })),
