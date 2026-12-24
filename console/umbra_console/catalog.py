@@ -711,7 +711,10 @@ _CLI_ONLY = {"json", "quiet", "verbose", "timeout", "wait", "yes", "no-input",
              "source",
              # `run --kind` picks which RPC to send (armory vs alias), and
              # `update --sha256` is checked before the file is uploaded
-             "kind_flag"}
+             "kind_flag",
+             # `artifact`'s wire bytes: the CLI reads them from --file, the
+             # browser sends them in the body (see build())
+             "data", "eof"}
 
 
 def _subparsers(parser: argparse.ArgumentParser):
@@ -865,6 +868,24 @@ def build(parser: argparse.ArgumentParser) -> List[Command]:
             danger=scheme.get("danger", ""),
             argmap=dict(ARG_MAP.get(name, {})),
         ))
+    # The CLI's `artifact put` reads its bytes from a local file
+    # (client.artifact_upload), so the parser declares --file and no byte
+    # field; the browser's bytes arrive in the request body instead.
+    # Declare the wire fields here so the catalogue -- which validates
+    # what the console sends -- is the thing that says artifact.put
+    # carries {name, data, eof}.  They ride in _CLI_ONLY: no form draws a
+    # text box for binary data, and the loot page's sends keep naming
+    # only the fields the store reads.  Args, not options: the CLI has no
+    # such flags, and test_every_flag_in_the_catalogue_exists_in_the_cli
+    # is right to refuse invented ones.
+    for command in commands:
+        if command.path == "artifact":
+            command.args.append(Arg(
+                dest="data", required=False,
+                help="the bytes artifact.put stores; the CLI reads --file instead"))
+            command.args.append(Arg(
+                dest="eof", required=False,
+                help="this chunk ends the artifact (a one-shot put ends it)"))
     # Declaration order, then anything the pseudo-actions did not name.
     counts: Dict[str, int] = {}
     for command in commands:

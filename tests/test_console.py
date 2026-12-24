@@ -2392,3 +2392,33 @@ def test_browser_bytes_become_bytes_on_the_wire():
     plain = {"base64": "aGk=", "bytes": 2, "extra": True}
     assert _from_jsonable(plain) == plain
     assert _from_jsonable({"id": "h1", "n": 3}) == {"id": "h1", "n": 3}
+
+
+def test_artifact_put_carries_bytes_from_the_browser(catalog):
+    """The screen pane saves a grabbed frame into the loot store, through
+    the catalogue like every other send.
+
+    The CLI's `artifact put` reads its bytes from a local file, so the
+    parser declares --file and no byte field; validation (`_coerce`)
+    builds the wire from declared fields only, which silently dropped a
+    browser-sent `data`.  The catalogue declares `data`/`eof` as
+    wire-only fields instead: `_CLI_ONLY` keeps them off every form (no
+    text box for binary data, and the loot page's sends keep naming only
+    name/agent/path), while a put's bytes reach artifact.put intact.
+    """
+    from umbra_console import catalog as catalog_mod
+    from umbra_console.server import _coerce
+
+    art = next(c for c in catalog if c.path == "artifact")
+    put = _coerce(art, {"name": "frame.bmp", "agent": "", "path": "",
+                        "data": {"base64": "aGk=", "bytes": 2}, "eof": True})
+    wire = catalog_mod.to_wire(art, put)
+    assert wire["name"] == "frame.bmp"
+    assert wire["data"] == {"base64": "aGk=", "bytes": 2}
+    assert wire["eof"] is True
+    # the store's other sends stay clean of both fields
+    listed = catalog_mod.to_wire(
+        art, _coerce(art, {"name": "", "agent": "", "path": ""}))
+    assert "data" not in listed and "eof" not in listed
+    # and no form draws them
+    assert catalog_mod.sent_fields(art) == ["name", "agent", "path"]
