@@ -231,6 +231,9 @@ SHAPE_ERRORS = (
     "invalid argument",
     "cannot be empty",
     "needs a",
+    # a wrapper verb that posts no kind queues a task of kind ''; the
+    # server refusing that shape is the console's fault, not the server's
+    "does not support the task kind",
 )
 
 # The RPCs whose mock answer is "you have not done the prerequisite", which is
@@ -308,7 +311,7 @@ def test_no_command_sends_a_field_the_server_ignores(catalog):
             if field == "*":
                 continue
             if wire is None:
-                assert command.path in ("download", "upload", "chat"), (
+                assert command.path in ("download", "upload", "chat", "screenshot"), (
                     f"{command.path}.{field} is dropped; say why next to it")
 
 
@@ -375,8 +378,11 @@ def test_the_mapping_puts_the_arguments_where_the_server_reads_them(catalog):
     assert catalog_mod.to_wire(by["tag"], {"agent": "h", "labels": "a,b"}) == \
         {"id": "h", "tags": ["a", "b"]}
     assert catalog_mod.to_wire(by["quiet"], {"state": "on"}) == {"on": "on"}
+    # a wrapper verb: the task.submit shape is {id, kind, args}, and the
+    # fields the form drew go inside args -- posted flat, the beacon would
+    # have run `find` with no name at all
     assert catalog_mod.to_wire(by["find"], {"agent": "h", "name": "x"}) == \
-        {"id": "h", "name": "x"}
+        {"id": "h", "kind": "find", "args": {"name": "x"}}
 
 
 # ---------------------------------------------------------------------------
@@ -858,6 +864,13 @@ def test_every_declared_field_survives_to_wire(catalog):
                 # top-level field: `p2p` posts one task whose args carry the
                 # action and the address or pipe name it dials
                 member = target[5:]
+                if command.path == "proc-kill" and dest == "target":
+                    # the one field that is transformed, not renamed: a
+                    # numeric target becomes the pid, any other becomes
+                    # the process name -- either way it reaches the wire
+                    if not ({"pid", "name"} & set(wire.get("args", {}))):
+                        problems.append(f"{command.path}: target is drawn and never sent (args.pid/name)")
+                    continue
                 if member not in wire.get("args", {}):
                     problems.append(f"{command.path}: {dest} is drawn and never sent (args.{member})")
                 continue
@@ -995,8 +1008,10 @@ def test_the_deep_fields_are_accepted_by_the_server(connected, catalog, path, rp
     command = {c.path: c for c in catalog}[path]
     values = {"agent": "host-1", **fields}
     wire = catalog_mod.to_wire(command, values)
+    # a task wrapper's fields live inside the task's `args` object
+    container = wire.get("args", wire) if wire.get("kind") else wire
     for key in fields:
-        assert key in wire, f"{path}: {key} dropped on the way out"
+        assert key in container, f"{path}: {key} dropped on the way out"
     result = connected.rpc(rpc, wire)
     if not result.ok:
         assert not any(marker in (result.error or "").lower()

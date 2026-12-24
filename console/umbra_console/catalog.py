@@ -233,10 +233,10 @@ SCHEMES: Dict[str, Dict[str, Any]] = {
     "creds-export": {"rpc": ["creds.export"], "danger": "destructive",
                      "reason": "exports credentials out of the engagement; the server audits it, "
                                "and a browser is not where a secret should land"},
-    "persist-list": {"rpc": ["task.list"], "danger": ""},
-    "persist-verify": {"rpc": ["artifact.verify"], "danger": ""},
+    "persist-list": {"rpc": ["task.submit"], "danger": ""},
+    "persist-verify": {"rpc": ["task.submit"], "danger": ""},
     "persist-migrate": {"rpc": ["task.submit"], "danger": "write"},
-    "persist-health": {"rpc": ["health.fleet"], "danger": ""},
+    "persist-health": {"rpc": ["task.submit"], "danger": ""},
     "persist-report": {"rpc": ["task.get"], "danger": ""},
     "evade-report": {"rpc": [], "danger": "",
                      "reason": "reads the operator's environment: the console has no such file"},
@@ -244,10 +244,10 @@ SCHEMES: Dict[str, Dict[str, Any]] = {
     "evade-killswitch": {"rpc": ["task.submit"], "danger": "destructive"},
     "hygiene": {"rpc": [], "danger": "",
                 "reason": "reads the operator's own machine: no server sees it"},
-    "update": {"rpc": ["stager.generate"], "danger": "write"},
-    "keylog-file": {"rpc": ["artifact.get"], "danger": ""},
-    "tail": {"rpc": ["artifact.get"], "danger": ""},
-    "hash": {"rpc": ["artifact.verify"], "danger": ""},
+    "update": {"rpc": ["task.submit"], "danger": "write"},
+    "keylog-file": {"rpc": ["task.submit"], "danger": ""},
+    "tail": {"rpc": ["task.submit"], "danger": ""},
+    "hash": {"rpc": ["task.submit"], "danger": ""},
     "registry": {"rpc": ["task.submit"], "danger": ""},
     "proc": {"rpc": ["task.submit"], "danger": ""},
     "proc-kill": {"rpc": ["task.submit"], "danger": "destructive"},
@@ -255,7 +255,7 @@ SCHEMES: Dict[str, Dict[str, Any]] = {
     "browse": {"rpc": ["task.submit"], "danger": ""},
     "screenshot": {"rpc": ["task.submit"], "danger": ""},
     "clipboard": {"rpc": ["task.submit"], "danger": ""},
-    "windows": {"rpc": ["task.list"], "danger": ""},
+    "windows": {"rpc": ["task.submit"], "danger": ""},
     "clipboard-watch": {"rpc": ["task.submit"], "danger": ""},
     "screen-stream": {"rpc": ["task.submit"], "danger": ""},
     "wifi-profiles": {"rpc": ["task.submit"], "danger": ""},
@@ -272,9 +272,9 @@ SCHEMES: Dict[str, Dict[str, Any]] = {
     "artifact": {"rpc": ["artifact.list", "artifact.put", "artifact.get",
                          "artifact.remove", "artifact.push", "artifact.verify"], "danger": "write"},
     "scan": {"rpc": ["task.submit"], "danger": "write"},
-    "resolve": {"rpc": ["armory.resolve"], "danger": ""},
-    "env": {"rpc": ["whoami"], "danger": ""},
-    "touch": {"rpc": ["agents.list"], "danger": ""},
+    "resolve": {"rpc": ["task.submit"], "danger": ""},
+    "env": {"rpc": ["task.submit"], "danger": ""},
+    "touch": {"rpc": ["task.submit"], "danger": ""},
     "panic": {"rpc": ["agents.panic"], "danger": "destructive"},
     # events.test is in the Go server and not in the reference server, so it
     # is listed and refused with the reason rather than hidden: the console
@@ -387,53 +387,56 @@ ARG_MAP: Dict[str, Dict[str, Any]] = {
     # than renamed.
     "tag": {"agent": "id", "labels": "tags:list", "remove": "remove",
             "replace": "replace", "match": "match", "state": "state"},
-    "scan": {"agent": "id", "target": "target", "ports": "ports",
-             "timeout_ms": "timeout_ms"},
-    "find": {"agent": "id", "name": "name", "path": "path",
-             "content": "content", "max": "max"},
+    "scan": {"agent": "id", "target": "args:host", "ports": "args:ports",
+             "timeout_ms": "args:timeout_ms"},
+    "find": {"agent": "id", "name": "args:name", "path": "args:path",
+             "content": "args:content", "max": "args:max"},
     "netinfo": {"agent": "id"},
     "proc": {"agent": "id"},
-    "proc-kill": {"agent": "id", "target": "target"},
-    "registry": {"agent": "id", "key": "key", "hive": "hive",
-                 "value": "value"},
-    "browse": {"agent": "id", "path": "path", "max": "max"},
-    "screenshot": {"agent": "id", "file": "file"},
+    "proc-kill": {"agent": "id", "target": "args:target"},
+    "registry": {"agent": "id", "key": "args:key", "hive": "args:hive",
+                 "value": "args:value"},
+    "browse": {"agent": "id", "path": "args:path", "max": "args:max"},
+    # `file` is where the CLI writes the screenshot on the operator's own
+    # disk; the beacon task takes no argument and the browser has no disk
+    # to write to, so the field is drawn (the CLI takes it) and dropped.
+    "screenshot": {"agent": "id", "file": None},
     "clipboard": {"agent": "id"},
-    "clipboard-watch": {"agent": "id", "action": "action"},
-    "screen-stream": {"agent": "id", "frames": "frames", "fps": "fps"},
+    "clipboard-watch": {"agent": "id", "action": "args:action"},
+    "screen-stream": {"agent": "id", "frames": "args:frames", "fps": "args:fps"},
     "windows": {"agent": "id"},
     "wifi-profiles": {"agent": "id"},
     "av-survey": {"agent": "id"},
     "usb-history": {"agent": "id"},
-    "memory": {"agent": "id", "pid": "pid"},
-    "triage": {"agent": "id", "path": "path"},
-    "env": {"agent": "id", "filter": "filter"},
-    "touch": {"agent": "id", "path": "path"},
-    "tail": {"agent": "id", "path": "path", "lines": "lines"},
-    "hash": {"agent": "id", "path": "path"},
-    "keylog-file": {"agent": "id", "path": "path", "seconds": "seconds"},
+    "memory": {"agent": "id", "pid": "args:pid"},
+    "triage": {"agent": "id", "path": "args:path"},
+    "env": {"agent": "id", "filter": "args:filter"},
+    "touch": {"agent": "id", "path": "args:path"},
+    "tail": {"agent": "id", "path": "args:path", "lines": "args:lines"},
+    "hash": {"agent": "id", "path": "args:path"},
+    "keylog-file": {"agent": "id", "path": "args:path", "seconds": "args:seconds"},
     "download": {"agent": "id", "remote": "name", "local": None},
     "upload": {"agent": "id", "local": "name", "remote": None},
     "artifact": {"*": True},
     "artifact-verify": {"name": "name"},
     "verify": {"agent": "id", "name": "name"},
-    "resolve": {"agent": "id", "host": "name", "port": "port"},
+    "resolve": {"agent": "id", "host": "args:host", "port": "args:port"},
     # Persistence is not one verb: `persist` names the mechanism (`method`),
     # the name it installs under, whether it hides, and whether it verifies
     # afterwards.  The page drew the host alone, so every persistence the
     # interface installed was the beacon's default method -- the one thing an
     # operator most needs to choose was not chooseable.
-    "persist": {"agent": "id", "method": "method", "name": "name",
-                "silent": "silent", "verify": "verify"},
-    "unpersist": {"agent": "id", "method": "method"},
+    "persist": {"agent": "id", "method": "args:method", "name": "args:name",
+                "silent": "args:silent", "verify": "args:verify"},
+    "unpersist": {"agent": "id", "method": "args:method"},
     "persist-list": {"agent": "id"},
     "persist-verify": {"agent": "id"},
     # a migration says where it comes from and where it goes
-    "persist-migrate": {"agent": "id", "source": "source", "target": "target"},
+    "persist-migrate": {"agent": "id", "source": "args:from", "target": "args:to"},
     "persist-health": {"agent": "id"},
     # process migration: resume a pid, spawn a new one, or write to a path
-    "migrate": {"agent": "id", "pid": "pid", "spawn": "spawn",
-                "out": "out", "resume": "resume"},
+    "migrate": {"agent": "id", "pid": "args:pid", "spawn": "args:spawn",
+                "out": "args:out", "resume": "args:resume"},
     "rhythm": {"agent": "agent"},
     "creds-path": {"goal": "host"},
     "exposure": {"sensor": "many"},
@@ -498,22 +501,26 @@ ARG_MAP: Dict[str, Dict[str, Any]] = {
     # padding interval.  Each is posted inside the task's `args`, and the page
     # drew none of them -- so every profile the interface sent was the
     # beacon's own defaults.
-    "evade-profile": {"agent": "id", "base": "base", "busy_start": "busy_start",
-                      "busy_end": "busy_end", "busy_factor": "busy_factor",
-                      "night_factor": "night_factor",
-                      "weekend_factor": "weekend_factor"},
-    "evade-shape": {"agent": "id", "mode": "mode", "size": "size",
-                    "pad_every": "pad_every", "reorder": "reorder"},
-    "evade-killswitch": {"agent": "id", "file": "file", "registry": "registry",
-                         "at": "at", "uptime": "uptime", "marker": "marker",
-                         "note": "note", "clear": "clear"},
-    "evade-posture": {"agent": "id", "silence": "silence", "slow": "slow",
-                      "virtual_factor": "virtual_factor",
-                      "sandbox_factor": "sandbox_factor",
-                      "lab_factor": "lab_factor",
-                      "developer_factor": "developer_factor",
-                      "jitter_bonus": "jitter_bonus"},
-    "update": {"agent": "agent_id", "path": "path", "sha256": "sha256"},
+    "evade-profile": {"agent": "id", "base": "args:base",
+                      "busy_start": "args:busy_start",
+                      "busy_end": "args:busy_end", "busy_factor": "args:busy_factor",
+                      "night_factor": "args:night_factor",
+                      "weekend_factor": "args:weekend_factor"},
+    "evade-shape": {"agent": "id", "mode": "args:mode", "size": "args:size",
+                    "pad_every": "args:pad_every", "reorder": "args:reorder"},
+    "evade-killswitch": {"agent": "id", "file": "args:file",
+                         "registry": "args:registry",
+                         "at": "args:at", "uptime": "args:uptime",
+                         "marker": "args:marker",
+                         "note": "args:note", "clear": "args:clear"},
+    "evade-posture": {"agent": "id", "silence": "args:silence_on_sandbox",
+                      "slow": "args:slow_on_sandbox",
+                      "virtual_factor": "args:virtual_factor",
+                      "sandbox_factor": "args:sandbox_factor",
+                      "lab_factor": "args:lab_factor",
+                      "developer_factor": "args:developer_factor",
+                      "jitter_bonus": "args:jitter_bonus"},
+    "update": {"agent": "id", "path": "args:path", "sha256": "args:sha256"},
     "batch": {"*": True},
     "report": {"agent": "id", "all": "all", "limit": "limit"},
     "test-event": {"*": True},
@@ -943,6 +950,50 @@ def sent_fields(command: Command) -> List[str]:
     return kept
 
 
+# Wrapper verb -> task kind, for every CLI command whose whole job is one
+# beacon task. `task` itself is not here: it carries its kind as a field.
+TASK_KINDS = {
+    "browse": "find",
+    "proc": "ps",
+    "proc-kill": "proc.kill",
+    "screenshot": "screenshot",
+    "clipboard": "clipboard",
+    "clipboard-watch": "clipboard.watch",
+    "screen-stream": "screen.stream",
+    "windows": "window.list",
+    "wifi-profiles": "wifi.profiles",
+    "browser-creds": "browser.creds",
+    "av-survey": "av.survey",
+    "usb-history": "usb.history",
+    "memory": "proc.memory",
+    "triage": "triage",
+    "find": "find",
+    "netinfo": "netinfo",
+    "registry": "registry",
+    "scan": "scan",
+    "resolve": "resolve",
+    "env": "env",
+    "touch": "touch",
+    "tail": "tail",
+    "hash": "hash",
+    "keylog-file": "keylog.file",
+    "persist": "persist",
+    "unpersist": "unpersist",
+    "persist-list": "persist.list",
+    "persist-verify": "persist.verify",
+    "persist-migrate": "persist.migrate",
+    "persist-health": "persist.health",
+    "migrate": "inject",
+    "update": "update",
+    "p2p": "p2p",
+    "evade-posture": "evade.posture",
+    "evade-profile": "evade.profile",
+    "evade-shape": "evade.shape",
+    "evade-killswitch": "evade.killswitch",
+    "decommission": "decommission",
+}
+
+
 def to_wire(command: Command, values: Dict[str, Any]) -> Dict[str, Any]:
     """The form's fields as the RPC's fields, and nothing else.
 
@@ -993,9 +1044,25 @@ def to_wire(command: Command, values: Dict[str, Any]) -> Dict[str, Any]:
             out.setdefault("args", {})[member] = value
             continue
         out[wire] = value
-    # `kind` is not a form field of a task wrapper: the verb is the kind
-    if command.path == "p2p":
-        out["kind"] = "p2p"
+    # `kind` is not a form field of a task wrapper: the verb is the kind.
+    # The table is read off the CLI's own dispatch -- `proc` runs `ps`,
+    # `browse` runs `find`, `windows` runs `window.list`, `migrate` runs
+    # `inject` -- and task.submit reads {id, kind, args}, so a wrapper that
+    # posted its fields flat with no kind queued a task of kind '' and the
+    # server refused it. `migrate` also fixes the mode the CLI fixes, and
+    # `proc-kill`'s one target becomes the pid or the name the kind reads.
+    kind = TASK_KINDS.get(command.path)
+    if kind:
+        out["kind"] = kind
+    if command.path == "migrate":
+        out.setdefault("args", {})["mode"] = "migrate"
+    if command.path == "proc-kill":
+        task_args = out.setdefault("args", {})
+        target = str(task_args.pop("target", "")).strip()
+        if target.isdigit():
+            task_args["pid"] = int(target)
+        elif target:
+            task_args["name"] = target
     return out
 
 
