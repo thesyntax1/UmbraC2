@@ -524,7 +524,7 @@ ARG_MAP: Dict[str, Dict[str, Any]] = {
     # transport.get reads the agent from `target`; transport.set reads it from
     # `agent`.  One command, two shapes, so the page names the RPC and the
     # map names both spellings.
-    "transport": {"target": "agent", "primary": "primary", "fallback": "fallback",
+    "transport": {"target": "agent", "primary": "primary", "fallback": "fallback:list",
                   "front": "front", "inspect": "inspect",
                   "http_path": "http_path", "ws_path": "ws_path"},
     "batch": {"param": "args", "no_wait": "no_wait", "timeout": "timeout"},
