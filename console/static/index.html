@@ -3212,6 +3212,446 @@ VIEWS.history = async (view) => {
 // panels, and a panel that fails says so without taking the others down.
 
 VIEWS.agent = (view) => {
+  // Session tools: the four things an operator does to one host by hand --
+  // processes, files, a shell, the event log.  They ride the catalogue's own
+  // `task` command (queue an arbitrary task) and `result` (read it back) --
+  // the same door the Tasks page uses; the panes aim it at one host and
+  // read the answer in the shape the implant sent it in.
+  const stools = {
+    agent: null,
+    procs: null, procFilter: "", procStatus: "",
+    path: ".", files: null, filesRaw: "", fileStatus: "", preview: "", previewName: "",
+    shell: [],
+    elog: { logs: null, log: "Security", source: "Sysmon", stats: "", status: "" },
+  };
+  const stWait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const stOutText = (d) => {
+    const out = d && d.out;
+    if (out == null) return "";
+    if (typeof out === "string") return out;
+    if (typeof out === "object" && typeof out.base64 === "string" && out.base64) {
+      try {
+        const bin = atob(out.base64.replace(/\s+/g, ""));
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return new TextDecoder("utf-8").decode(bytes);
+      } catch (e) { return ""; }
+    }
+    return "";
+  };
+  const stOutBytes = (d) => {
+    const out = d && d.out;
+    if (out && typeof out === "object" && typeof out.base64 === "string" && out.base64) {
+      try {
+        const bin = atob(out.base64.replace(/\s+/g, ""));
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes;
+      } catch (e) { return null; }
+    }
+    if (typeof out === "string") return new TextEncoder().encode(out);
+    return null;
+  };
+  async function stRun(agentId, kind, args) {
+    // deadline rides along empty: it is a declared field of the task
+    // command, and empty is how the CLI spells "no deadline" -- the
+    // server drops it before the wire, so the send stays honest.
+    const r = await api("/api/command", { body: { command: "task", rpc: "task.submit",
+      args: { agent: agentId, kind, args, deadline: "" } } });
+    const tid = r && r.data && (r.data.task_id || r.data.id);
+    if (!r || r.ok === false || !tid) throw new Error((r && r.error) || "the task was not queued");
+    return tid;
+  }
+  async function stTask(agentId, kind, args) {
+    const tid = await stRun(agentId, kind, args);
+    for (let i = 0; i < 24; i++) {
+      const r = await api("/api/command", { body: { command: "result", rpc: "task.get",
+        args: { task_id: tid } } });
+      const d = (r && r.data) || {};
+      const state = String(d.state || "").toLowerCase();
+      if (state === "done" || state === "failed" || state === "dead" || state === "error")
+        return { tid, state: state || "done", code: d.code, text: stOutText(d), bytes: stOutBytes(d) };
+      if (r && r.ok === false) throw new Error(r.error || "the result was refused");
+      await stWait(650);
+    }
+    throw new Error("task " + tid + " is still running; the answer lands on the Tasks page");
+  }
+  function stStamp(rest) {
+    const m = rest.match(/^(\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?|\d{2}:\d{2}(?::\d{2})?|-)\s+(.*)$/);
+    return m ? [m[1], m[2]] : ["—", rest];
+  }
+  function stParseProcs(text) {
+    const rows = [];
+    for (const line of String(text || "").split("\n")) {
+      const m = line.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/);
+      if (!m) continue;
+      const [started, cmd] = stStamp(m[4].trim());
+      rows.push({ pid: m[1], ppid: m[2], user: m[3], started, cmd });
+    }
+    return rows;
+  }
+  function stParseLs(text) {
+    const rows = [];
+    for (const line of String(text || "").split("\n")) {
+      const m = line.match(/^([d\-])\s+(\S+)\s+(\d+)\s+(.*)$/);
+      if (!m) continue;
+      const [modified, full] = stStamp(m[4].trim());
+      rows.push({ dir: m[1] === "d", mode: m[2], size: Number(m[3]), modified, full });
+    }
+    return rows;
+  }
+  const stHuman = (n) => n < 1024 ? n + " B"
+    : n < 1048576 ? (n / 1024).toFixed(1) + " KiB"
+    : (n / 1048576).toFixed(1) + " MiB";
+  const stBase = (p) => {
+    const parts = String(p).split(/[\\/]/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : p;
+  };
+
+  function stProcsPane(agentId) {
+    const body = el("div", {});
+    const rowsBox = el("div", {});
+    const renderRows = () => {
+      rowsBox.replaceChildren();
+      const data = stools.procs;
+      if (!data) { rowsBox.append(el("div", { class: "empty" }, "no listing yet — list processes")); return; }
+      const rows = data.rows.filter((p) =>
+        !stools.procFilter || (p.pid + " " + p.cmd + " " + p.user).toLowerCase().includes(stools.procFilter));
+      if (!data.rows.length) {
+        const pre = el("pre", { class: "out" });
+        pre.textContent = data.raw || "(empty answer)";
+        rowsBox.append(el("div", { class: "note" }, "the answer did not parse as a process table; shown raw"), pre);
+        return;
+      }
+      const tb = el("tbody", {});
+      for (const p of rows) {
+        const act = async (kind, args, verb) => {
+          stools.procStatus = verb + "…";
+          render();
+          try { const tid = await stRun(agentId, kind, args); stools.procStatus = verb + " queued · task " + tid; }
+          catch (e) { stools.procStatus = "error: " + e.message; }
+          render();
+        };
+        const kill = el("button", { class: "btn danger", style: "padding:2px 8px", onclick: () => {
+          confirmBox("proc.kill · pid " + p.pid + " " + p.cmd,
+            "Terminate this process on the host? The server checks your role and writes an audit line. It will send:\n\n"
+            + JSON.stringify({ id: agentId, kind: "proc.kill", args: { pid: Number(p.pid) } }, null, 2),
+            () => act("proc.kill", { pid: Number(p.pid) }, "killing pid " + p.pid));
+        } }, "kill");
+        const susp = el("button", { class: "btn", style: "padding:2px 8px", title: "Windows only",
+          onclick: () => act("process.suspend", { pid: Number(p.pid) }, "suspending pid " + p.pid) }, "suspend");
+        const resm = el("button", { class: "btn", style: "padding:2px 8px", title: "Windows only",
+          onclick: () => act("process.resume", { pid: Number(p.pid) }, "resuming pid " + p.pid) }, "resume");
+        tb.append(el("tr", {},
+          el("td", { class: "mono" }, p.pid), el("td", { class: "mono" }, p.ppid),
+          el("td", {}, p.user), el("td", { class: "mono" }, p.started),
+          el("td", { class: "mono" }, p.cmd),
+          el("td", {}, el("div", { class: "row", style: "gap:6px" }, kill, susp, resm))));
+      }
+      const tbl = el("table", {},
+        el("thead", {}, el("tr", {}, ["pid", "ppid", "user", "started", "command", ""].map((h) => el("th", {}, h)))),
+        tb);
+      rowsBox.append(el("div", { style: "max-height:340px;overflow:auto" }, tbl));
+    };
+    function render() {
+      body.replaceChildren();
+      const filter = el("input", { placeholder: "filter pid, user, command…" });
+      filter.value = stools.procFilter;
+      filter.oninput = (ev) => { stools.procFilter = ev.target.value.toLowerCase(); renderRows(); };
+      body.append(
+        el("div", { class: "row", style: "margin-bottom:8px" },
+          el("button", { class: "btn primary", onclick: async () => {
+            stools.procStatus = "listing…"; render();
+            try {
+              const r = await stTask(agentId, "ps", {});
+              stools.procs = { rows: stParseProcs(r.text), raw: r.text };
+              stools.procStatus = stools.procs.rows.length + " processes · task " + r.tid;
+            } catch (e) { stools.procStatus = "error: " + e.message; }
+            render();
+          } }, "list processes"),
+          filter,
+          el("span", { class: "sub" }, stools.procStatus)),
+        rowsBox);
+      renderRows();
+    }
+    render();
+    return panel("processes", body);
+  }
+
+  function stFilesPane(agentId) {
+    const body = el("div", {});
+    const listBox = el("div", {});
+    const prevBox = el("div", {});
+    function crumb() {
+      const path = stools.path || ".";
+      const sep = path.includes("\\") ? "\\" : "/";
+      const parts = path.split(/[\\/]/).filter((s) => s !== "");
+      if (!parts.length) return el("span", { class: "mono sub" }, path);
+      return el("div", { class: "row mono", style: "gap:4px;margin-bottom:6px" },
+        parts.map((seg, i) => el("button", { class: "btn", style: "padding:1px 7px",
+          onclick: () => { stools.path = parts.slice(0, i + 1).join(sep) || sep; fetchLs(); } }, seg)));
+    }
+    async function fetchLs() {
+      stools.fileStatus = "listing " + stools.path + "…";
+      render();
+      try {
+        const r = await stTask(agentId, "ls", { path: stools.path });
+        stools.files = stParseLs(r.text);
+        stools.filesRaw = r.text;
+        stools.fileStatus = stools.files.length + " entries · task " + r.tid;
+      } catch (e) { stools.fileStatus = "error: " + e.message; }
+      render();
+    }
+    async function preview(full) {
+      stools.fileStatus = "reading " + full + "…"; render();
+      try {
+        const x = await stTask(agentId, "cat", { path: full, limit: 262144 });
+        stools.preview = x.text; stools.previewName = "cat · " + full + " · task " + x.tid;
+        stools.fileStatus = "";
+      } catch (e) { stools.fileStatus = "error: " + e.message; }
+      render();
+    }
+    function renderList() {
+      listBox.replaceChildren();
+      const rows = stools.files;
+      if (!rows) { listBox.append(el("div", { class: "empty" }, "no listing yet — list a directory")); return; }
+      if (!rows.length) {
+        const pre = el("pre", { class: "out" });
+        pre.textContent = stools.filesRaw || "(empty answer)";
+        listBox.append(el("div", { class: "note" }, "the answer did not parse as a listing; shown raw"), pre);
+        return;
+      }
+      const tb = el("tbody", {});
+      for (const r of rows) {
+        const nameBtn = el("button", { class: "btn", style: "padding:1px 7px" + (r.dir ? ";font-weight:700" : ""), title: r.full,
+          onclick: () => { if (r.dir) { stools.path = r.full; fetchLs(); } else preview(r.full); } },
+          (r.dir ? "▸ " : "") + stBase(r.full));
+        const cells = [el("td", {}, nameBtn),
+          el("td", { class: "mono" }, r.dir ? "—" : stHuman(r.size)),
+          el("td", { class: "mono" }, r.modified), el("td", { class: "mono" }, r.mode)];
+        if (!r.dir) {
+          const cat = el("button", { class: "btn", style: "padding:2px 8px", onclick: () => preview(r.full) }, "cat");
+          const hash = el("button", { class: "btn", style: "padding:2px 8px", onclick: async () => {
+            stools.fileStatus = "hashing " + r.full + "…"; render();
+            try {
+              const x = await stTask(agentId, "hash", { path: r.full });
+              stools.preview = x.text; stools.previewName = "hash · " + r.full + " · task " + x.tid;
+            } catch (e) { stools.fileStatus = "error: " + e.message; }
+            render();
+          } }, "hash");
+          const dl = el("button", { class: "btn", style: "padding:2px 8px", onclick: async () => {
+            stools.fileStatus = "downloading " + r.full + "…"; render();
+            try {
+              const x = await stTask(agentId, "cat", { path: r.full, limit: 4194304 });
+              if (!x.bytes) throw new Error("the answer carried no bytes");
+              const url = URL.createObjectURL(new Blob([x.bytes]));
+              const a = el("a", { href: url, download: stBase(r.full) });
+              document.body.appendChild(a); a.click(); a.remove();
+              stools.fileStatus = "saved " + stBase(r.full) + " (" + stHuman(x.bytes.length) + ") · task " + x.tid;
+            } catch (e) { stools.fileStatus = "error: " + e.message; }
+            render();
+          } }, "download");
+          cells.push(el("td", {}, el("div", { class: "row", style: "gap:6px" }, cat, hash, dl)));
+        } else cells.push(el("td", {}));
+        tb.append(el("tr", {}, cells));
+      }
+      const tbl = el("table", {},
+        el("thead", {}, el("tr", {}, ["name", "size", "modified", "mode", ""].map((h) => el("th", {}, h)))),
+        tb);
+      listBox.append(el("div", { style: "max-height:320px;overflow:auto" }, tbl));
+    }
+    function renderPrev() {
+      prevBox.replaceChildren();
+      if (!stools.previewName) return;
+      const pre = el("pre", { class: "out", style: "max-height:260px;overflow:auto" });
+      pre.textContent = stools.preview.length > 20000
+        ? stools.preview.slice(0, 20000) + "\n… truncated in the browser; download for the whole file"
+        : stools.preview;
+      prevBox.append(el("div", { class: "sub mono", style: "margin:8px 0 4px" }, stools.previewName), pre);
+    }
+    function uploadRow() {
+      const fileIn = el("input", { type: "file" });
+      const remoteIn = el("input", { placeholder: "remote path on the host" });
+      fileIn.onchange = () => {
+        const f = fileIn.files && fileIn.files[0];
+        if (!f) return;
+        const win = stools.path.includes("\\");
+        const dir = stools.path === "." ? "" : stools.path.replace(/[\\/]+$/, "") + (win ? "\\" : "/");
+        remoteIn.value = dir + f.name;
+      };
+      const btn = el("button", { class: "btn", onclick: async () => {
+        const f = fileIn.files && fileIn.files[0];
+        const remote = remoteIn.value.trim();
+        if (!f) { stools.fileStatus = "pick a file first"; render(); return; }
+        if (!remote) { stools.fileStatus = "name the remote path"; render(); return; }
+        if (f.size > 1048576) { stools.fileStatus = "over 1 MiB — the browser pushes in one shot; use the CLI upload for larger files"; render(); return; }
+        stools.fileStatus = "reading " + f.name + "…"; render();
+        try {
+          const dataUrl = await new Promise((res, rej) => {
+            const rd = new FileReader();
+            rd.onerror = () => rej(new Error("could not read the file"));
+            rd.onload = () => res(String(rd.result));
+            rd.readAsDataURL(f);
+          });
+          const b64 = dataUrl.split(",")[1] || "";
+          const tid = await stRun(agentId, "upload", { path: remote,
+            data: { base64: b64, bytes: f.size }, eof: true });
+          stools.fileStatus = "upload queued · task " + tid + " → " + remote;
+        } catch (e) { stools.fileStatus = "error: " + e.message; }
+        render();
+      } }, "upload");
+      return el("div", { class: "row", style: "margin-top:10px" },
+        el("span", { class: "sub" }, "push a file:"), fileIn, remoteIn, btn,
+        el("span", { class: "sub" }, "≤ 1 MiB, one shot"));
+    }
+    function touchRow() {
+      const tp = el("input", { placeholder: "new file path (touch)" });
+      return el("div", { class: "row", style: "margin-top:8px" },
+        el("button", { class: "btn", onclick: async () => {
+          const p = tp.value.trim(); if (!p) return;
+          stools.fileStatus = "touching " + p + "…"; render();
+          try {
+            const tid = await stRun(agentId, "touch", { path: p });
+            stools.fileStatus = "touch queued · task " + tid;
+          } catch (e) { stools.fileStatus = "error: " + e.message; }
+          render();
+        } }, "touch"),
+        tp, el("span", { class: "sub" }, "create if missing, stamp now"));
+    }
+    function render() {
+      body.replaceChildren();
+      const pathIn = el("input", { placeholder: "path on the host (Enter to list)" });
+      pathIn.value = stools.path;
+      pathIn.onkeydown = (ev) => { if (ev.key === "Enter") { stools.path = pathIn.value.trim() || "."; fetchLs(); } };
+      const up = el("button", { class: "btn", title: "parent directory", onclick: () => {
+        const p = stools.path.replace(/[\\/]+$/, "");
+        const cut = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+        stools.path = cut > 0 ? p.slice(0, cut) : (cut === 0 ? p.slice(0, 1) : ".");
+        fetchLs();
+      } }, "↑");
+      body.append(
+        el("div", { class: "row", style: "margin-bottom:6px" },
+          el("button", { class: "btn primary", onclick: () => { stools.path = pathIn.value.trim() || "."; fetchLs(); } }, "list"),
+          pathIn, up, el("span", { class: "sub" }, stools.fileStatus)),
+        crumb(),
+        listBox, prevBox,
+        uploadRow(), touchRow());
+      renderList(); renderPrev();
+    }
+    render();
+    return panel("files", body);
+  }
+
+  function stShellPane(agentId) {
+    const body = el("div", {});
+    const hist = el("div", {});
+    function renderHist() {
+      hist.replaceChildren();
+      if (!stools.shell.length) { hist.append(el("div", { class: "empty" }, "nothing run yet")); return; }
+      for (const h of [...stools.shell].reverse()) {
+        const pre = el("pre", { class: "out", style: "max-height:220px;overflow:auto" });
+        pre.textContent = h.text.length > 8000 ? h.text.slice(0, 8000) + "\n… truncated" : h.text;
+        hist.append(el("div", { class: "mono sub", style: "margin-top:10px" }, "$ " + h.cmd + "  ·  " + h.state), pre);
+      }
+    }
+    function render() {
+      body.replaceChildren();
+      const cmdIn = el("input", { placeholder: "command… (Enter to run)" });
+      const fill = (v) => { cmdIn.value = v; if (cmdIn.focus) cmdIn.focus(); };
+      const run = async () => {
+        const cmd = cmdIn.value.trim(); if (!cmd) return;
+        const entry = { cmd, state: "running…", text: "" };
+        stools.shell.push(entry); render();
+        try {
+          const r = await stTask(agentId, "exec", { cmd, timeout: 60 });
+          entry.state = r.state + " · task " + r.tid; entry.text = r.text || "(no output)";
+        } catch (e) { entry.state = "error"; entry.text = e.message; }
+        render();
+      };
+      cmdIn.onkeydown = (ev) => { if (ev.key === "Enter") run(); };
+      body.append(
+        el("div", { class: "row" },
+          el("button", { class: "btn primary", onclick: run }, "run"),
+          cmdIn,
+          el("button", { class: "btn", onclick: () => fill("whoami") }, "whoami"),
+          el("button", { class: "btn", onclick: () => fill("hostname") }, "hostname"),
+          el("button", { class: "btn", onclick: () => fill("ipconfig") }, "ipconfig")),
+        hist);
+      renderHist();
+    }
+    render();
+    return panel("shell", body);
+  }
+
+  function stElogPane(agentId) {
+    const body = el("div", {});
+    function render() {
+      body.replaceChildren();
+      const e = stools.elog;
+      async function stats() {
+        e.status = "reading " + e.log + "…"; render();
+        try {
+          const r = await stTask(agentId, "eventlog.stats", { log: e.log });
+          e.stats = r.text; e.status = "task " + r.tid;
+        } catch (err) { e.status = "error: " + err.message; }
+        render();
+      }
+      async function act(kind, args, label) {
+        e.status = label + "…"; render();
+        try {
+          const r = await stTask(agentId, kind, args);
+          e.status = label + " — " + (r.text || r.state);
+          stats();
+        } catch (err) { e.status = "error: " + err.message; render(); }
+      }
+      const chips = e.logs
+        ? el("div", { class: "row", style: "gap:6px;margin:8px 0;flex-wrap:wrap" },
+            e.logs.map((name) => el("button", {
+              class: "btn" + (name === e.log ? " primary" : ""), style: "padding:2px 8px",
+              onclick: () => { e.log = name; stats(); } }, name)))
+        : el("div", { class: "empty" }, "no log list yet — list logs");
+      const srcIn = el("input", { placeholder: "source (e.g. Sysmon)" });
+      srcIn.value = e.source || "";
+      body.append(
+        el("div", { class: "row" },
+          el("button", { class: "btn primary", onclick: async () => {
+            e.status = "listing logs…"; render();
+            try {
+              const r = await stTask(agentId, "eventlog.list", {});
+              e.logs = String(r.text || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+              e.status = e.logs.length + " logs · task " + r.tid;
+            } catch (err) { e.status = "error: " + err.message; }
+            render();
+          } }, "list logs"),
+          el("span", { class: "sub mono" }, e.log),
+          el("span", { class: "sub" }, e.status)),
+        chips,
+        e.stats ? el("pre", { class: "out" }, e.stats) : el("div", {}),
+        el("div", { class: "row", style: "margin-top:8px" },
+          el("button", { class: "btn danger", onclick: () => {
+            confirmBox("eventlog.clear · " + e.log,
+              "Clear this event log on the host? This cannot be undone.\n\n"
+              + JSON.stringify({ id: agentId, kind: "eventlog.clear", args: { log: e.log } }, null, 2),
+              () => act("eventlog.clear", { log: e.log }, "cleared " + e.log));
+          } }, "clear this log"),
+          srcIn,
+          el("button", { class: "btn", onclick: () => {
+            const s = srcIn.value.trim(); if (!s) return;
+            act("eventlog.clear_by_source", { log: e.log, source: s }, "cleared " + s + " from " + e.log);
+          } }, "clear by source"),
+          el("button", { class: "btn danger", onclick: () => {
+            confirmBox("eventlog.clear_all",
+              "Clear ALL standard event logs on the host? This cannot be undone.\n\n"
+              + JSON.stringify({ id: agentId, kind: "eventlog.clear_all", args: {} }, null, 2),
+              () => act("eventlog.clear_all", {}, "cleared all logs"));
+          } }, "clear all")),
+        el("div", { class: "sub", style: "margin-top:8px" },
+          "Windows hosts only; other platforms answer with an error, shown as-is."));
+    }
+    render();
+    return panel("event log", body);
+  }
+
   const draw = async (agentId) => {
     if (needTeam(view, "One host")) return;
     let data;
@@ -3242,6 +3682,19 @@ VIEWS.agent = (view) => {
       }
     }
 
+    if (stools.agent !== agentId) {
+      stools.agent = agentId;
+      stools.procs = null; stools.procFilter = ""; stools.procStatus = "";
+      stools.path = "."; stools.files = null; stools.filesRaw = ""; stools.fileStatus = "";
+      stools.preview = ""; stools.previewName = ""; stools.shell = [];
+      stools.elog = { logs: null, log: "Security", source: "Sysmon", stats: "", status: "" };
+    }
+    const toolsBox = el("div", { style: "margin-top:12px" },
+      stProcsPane(agentId),
+      stFilesPane(agentId),
+      el("div", { class: "grid2", style: "margin-top:12px" },
+        stShellPane(agentId), stElogPane(agentId)));
+
     const verbs = el("div", { class: "grid2", style: "margin-top:12px" },
       actionPanel("sleep", cmdForm("sleep", { rpc: "agents.sleep", prefill: { agent: agentId }, after: () => draw(agentId) })),
       actionPanel("tag", cmdForm("tag", { rpc: "agents.tag", prefill: { agent: agentId }, after: () => draw(agentId) })),
@@ -3257,7 +3710,7 @@ VIEWS.agent = (view) => {
       el("div", { class: "row", style: "margin-bottom:14px" },
         el("button", { class: "btn", onclick: () => draw(agentId) }, "refresh"),
         el("a", { href: "#", onclick: (e) => { e.preventDefault(); go("session"); } }, "back to the inventory")),
-      grid, verbs);
+      grid, verbs, toolsBox);
   };
   // the page reads its own parameter from the hash: a link to one host is
   // `#agent=h1`, and the nav entry (`#agent`) still lands on the first one

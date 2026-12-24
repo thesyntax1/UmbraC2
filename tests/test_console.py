@@ -2372,3 +2372,23 @@ def test_the_will_it_fire_endpoint_answers(connected, console):
     assert status == 200
     assert report["total"] >= 13
     assert "counts" in report and "sentence" in report
+
+
+def test_browser_bytes_become_bytes_on_the_wire():
+    """`_jsonable` writes bytes as {'base64', 'bytes'} because JSON has no
+    bytes; a form that sends bytes back -- pushing a file to a host --
+    writes the same shape, and it must arrive at the client as bytes, not
+    as a map the agent's byte fields read as empty."""
+    import base64
+
+    from umbra_console.server import _from_jsonable
+
+    raw = b"hello\x00world\xff"
+    wire = {"args": {"data": {"base64": base64.b64encode(raw).decode("ascii"),
+                              "bytes": len(raw)}}}
+    assert _from_jsonable(wire)["args"]["data"] == raw
+    assert _from_jsonable([wire])[0]["args"]["data"] == raw
+    # only the exact two-key shape converts; anything else stays a map
+    plain = {"base64": "aGk=", "bytes": 2, "extra": True}
+    assert _from_jsonable(plain) == plain
+    assert _from_jsonable({"id": "h1", "n": 3}) == {"id": "h1", "n": 3}

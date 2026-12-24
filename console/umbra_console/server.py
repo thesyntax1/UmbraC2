@@ -132,7 +132,7 @@ class Team:
             raise RuntimeError("no team server is connected; open the connection panel")
         started = time.time()
         try:
-            result = self.client.rpc(cmd, args or {})
+            result = self.client.rpc(cmd, _from_jsonable(args or {}))
         except Exception as exc:                      # noqa: BLE001 - the socket, mostly
             # A console whose server went away has to say so.  The first
             # version reported `connected` from the last successful call and
@@ -166,6 +166,30 @@ def _jsonable(value):
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     return str(value)
+
+def _from_jsonable(value):
+    """The way back: a {'base64', 'bytes'} object in a request is bytes.
+
+    `_jsonable` writes every bytes value that way, because JSON has no
+    bytes.  A form that means to send bytes -- pushing a file to a host
+    is the one that matters -- writes the same shape, and the client
+    encodes it as the binary value it is, which is the only thing the
+    agent's byte fields read.  Only the exact two-key shape converts;
+    an ordinary map that carries those keys plus anything else is left
+    alone, and so is text that is not really base64.
+    """
+    import base64
+    if isinstance(value, dict):
+        if set(value) == {"base64", "bytes"} and isinstance(value.get("base64"), str):
+            try:
+                return base64.b64decode(value["base64"])
+            except Exception:            # noqa: BLE001 -- not actually bytes
+                return value
+        return {k: _from_jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_from_jsonable(v) for v in value]
+    return value
+
 
 
 TEAM = Team()
