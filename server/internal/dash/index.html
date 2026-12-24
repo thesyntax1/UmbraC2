@@ -2283,11 +2283,30 @@
         if (rows.length) {
           var t = el("table");
           var head = el("tr");
-          ["pid", "ppid", "user", "started", "command"].forEach(function (h) { head.appendChild(el("th", h)); });
+          ["pid", "ppid", "user", "started", "command", ""].forEach(function (h) { head.appendChild(el("th", h)); });
           t.appendChild(head);
           rows.forEach(function (row) {
             var tr = el("tr");
             row.forEach(function (v) { tr.appendChild(el("td", v)); });
+            var td = el("td");
+            var pid = Number(row[0]);
+            td.appendChild(elb("button", "suspend", "", function () {
+              runTask(a, "process.suspend", { pid: pid }).then(function (r) {
+                st.textContent = "suspend pid " + pid + ": " + (r.text || r.err || r.state) + " \u00b7 task " + r.tid;
+              }).catch(function (err) { st.textContent = "error: " + err.message; });
+            }));
+            td.appendChild(elb("button", "resume", "", function () {
+              runTask(a, "process.resume", { pid: pid }).then(function (r) {
+                st.textContent = "resume pid " + pid + ": " + (r.text || r.err || r.state) + " \u00b7 task " + r.tid;
+              }).catch(function (err) { st.textContent = "error: " + err.message; });
+            }));
+            td.appendChild(elb("button", "kill", "", function () {
+              if (!confirmAct("Terminate pid " + pid + " on this host?")) { return; }
+              runTask(a, "proc.kill", { pid: pid }).then(function (r) {
+                st.textContent = "kill pid " + pid + ": " + (r.text || r.err || r.state) + " \u00b7 task " + r.tid;
+              }).catch(function (err) { st.textContent = "error: " + err.message; });
+            }));
+            tr.appendChild(td);
             t.appendChild(tr);
           });
           box.appendChild(t);

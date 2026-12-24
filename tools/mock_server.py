@@ -78,7 +78,8 @@ AGENT_CAPS = [
     # The window of the phone: the accessibility service is what gives the
     # operator the screen and a hand on it.
     "ui.screen", "ui.tap", "ui.text", "ui.scroll", "ui.global", "ui.events",
-    "ldap.query", "ssh.exec",
+    "ldap.query", "ssh.exec", "adcs.scan", "adcs.status",
+    "ai.analyze", "ai.suggest",
     # The senses of the phone: the location, the networks around it, the
     # people and the words of it.
     "gps.locate", "wifi.dump", "bluetooth.scan", "contacts.dump",
@@ -10020,16 +10021,52 @@ class FakeAgent(threading.Thread):
         if kind == "inject":
             return self._inject(args)
         if kind == "triage":
+            # Mirrors the implant: one file, hashed and sampled; a
+            # directory is refused with the same words.  (hashlib is
+            # imported here, not only in the hash branch below: a
+            # function-local import anywhere in _execute would make
+            # the name local throughout, and the digest would raise
+            # UnboundLocalError before the branch ever ran.)
+            import hashlib
             path = str(args.get("path", ""))
+            if os.path.isdir(path):
+                return 1, b"", f"triage {path}: it is a directory", {}
             try:
-                data = open(path, "rb").read()
+                size = os.path.getsize(path)
             except OSError as exc:
                 return 1, b"", f"triage {path}: {exc}", {}
+            if size > 64 * 1024 * 1024:
+                return 1, b"", f"triage {path}: the file is too large to hash", {}
+            with open(path, "rb") as fh:
+                data = fh.read()
             digest = hashlib.sha256(data).hexdigest()
             magic = "PE" if data[:2] == b"MZ" else (
                 "ELF" if data[:4] == b"\x7fELF" else "unknown")
+            sample = data[: 1024 * 1024]
+            counts: Dict[int, int] = {}
+            for byte in sample:
+                counts[byte] = counts.get(byte, 0) + 1
+            entropy = 0.0
+            if sample:
+                import math
+                for count in counts.values():
+                    p = count / len(sample)
+                    entropy -= p * math.log2(p)
+            strings = 0
+            run = 0
+            for byte in sample:
+                if 32 <= byte < 127:
+                    run += 1
+                else:
+                    if run >= 4:
+                        strings += 1
+                    run = 0
+            if run >= 4:
+                strings += 1
             report = (f"path: {path}\nsize: {len(data)}\nsha256: {digest}\n"
-                      f"magic: {magic}\n")
+                      f"magic: {magic}\nentropy: {entropy:.2f}\nstrings: {strings}\n")
+            if entropy > 7.2:
+                report += "note: high entropy: packed or encrypted\n"
             return 0, report.encode(), "", {}
         if kind == "find":
             root = str(args.get("path", "."))
@@ -10184,6 +10221,26 @@ class FakeAgent(threading.Thread):
             return self._evasion(kind, args)
         if kind == "vpn":
             return self._vpn(args)
+        if kind == "adcs.status":
+            report = ("ADCS ESC1-ESC11 detection available.\n"
+                      "Use adcs.scan with args.ldap_url (e.g. ldap://dc.corp.local:389).\n"
+                      "ESC classes: ESC1 Any Purpose+Enrollment, ESC2 Client Auth+No Approval,\n"
+                      "ESC3 Client Auth+SAN+Enrollment, ESC4 Any Purpose+Enrollment,\n"
+                      "ESC5 Enrollment Agent+Client Auth, ESC6 Approval Required,\n"
+                      "ESC7 SAN Editable+Enrollment, ESC8 Web Enrollment,\n"
+                      "ESC9 Cert Request Agent+Client Auth, ESC10 Any Purpose+No Security,\n"
+                      "ESC11 Enrollment Agent+Any Purpose.\n")
+            return 0, report.encode(), "", {}
+        if kind == "adcs.scan":
+            url = str(args.get("ldap_url", "ldap://dc.corp.local:389"))
+            return 0, f"mock agent: an ADCS ESC1-ESC11 scan of {url} would run here\n".encode(), "", {}
+        if kind == "ai.suggest":
+            return 0, b"mock agent: local rule-based suggestions would be drawn from the host picture (sysinfo, processes, network, credentials)\n", "", {}
+        if kind == "ai.analyze":
+            endpoint = str(args.get("endpoint", ""))
+            via = f" via {endpoint}" if endpoint else " (no endpoint: local rules)"
+            masked = str(args.get("mask_creds", "true"))
+            return 0, f"mock agent: analysis{via}; credentials masked={masked}\n".encode(), "", {}
         if kind == "p2p":
             return 0, f"the mock agent cannot run {kind!r}\n".encode(), "", {}
         return 0, f"mock agent cannot run {kind!r}\n".encode(), "", {}

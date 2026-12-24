@@ -1,0 +1,399 @@
+#!/usr/bin/env node
+// Headless smoke test for the dashboard page (index.html).
+//
+// Boots the page's real inline script in a vm context against a tiny
+// stub DOM and a canned fetch router, then drives it the way an
+// operator would: the sessions table renders, a beacon console opens
+// on double-click, and the one-host tools (processes with their
+// suspend/resume/kill row actions, files, screen, triage) plus the
+// loot pane all run against the stub endpoints and render.
+//
+// The stub DOM auto-vivifies elements by id (and "#id tag" children),
+// which is generous: real markup mistakes in index.html are the Go
+// tests' job (dash_test.go checks the embedded page).  This test's
+// job is the script: that it boots, wires its menus and tools, speaks
+// /api/task + /api/rpc with the right kinds and args, and paints the
+// answers.  Run:  node dash_smoke_test.js   (exit 0 = pass)
+"use strict";
+
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+// ---------------------------------------------------------------- stub DOM
+
+class El {
+  constructor(tag) {
+    this.tagName = String(tag).toUpperCase();
+    this.children = [];
+    this.parentNode = null;
+    this.attributes = {};
+    this.style = {};
+    this._text = "";
+    this._listeners = {};
+    this.value = "";
+    this.checked = false;
+    this.className = "";
+    this.id = "";
+  }
+  get textContent() {
+    let out = this._text;
+    for (const c of this.children) out += c.textContent;
+    return out;
+  }
+  set textContent(v) {
+    this._text = v === undefined || v === null ? "" : String(v);
+    for (const c of this.children) c.parentNode = null;
+    this.children = [];
+  }
+  get firstChild() { return this.children[0] || null; }
+  appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  removeChild(c) {
+    const i = this.children.indexOf(c);
+    if (i >= 0) { this.children.splice(i, 1); c.parentNode = null; }
+    return c;
+  }
+  setAttribute(k, v) {
+    this.attributes[k] = String(v);
+    if (k === "id") this.id = String(v);
+    if (k === "class") this.className = String(v);
+  }
+  getAttribute(k) {
+    if (k === "class") return this.className || null;
+    if (k === "id") return this.id || null;
+    return k in this.attributes ? this.attributes[k] : null;
+  }
+  addEventListener(type, fn) {
+    (this._listeners[type] = this._listeners[type] || []).push(fn);
+  }
+  dispatch(type) {
+    const ev = { type, target: this, preventDefault() {}, stopPropagation() {} };
+    if (type === "click" && typeof this.onclick === "function") this.onclick(ev);
+    for (const fn of (this._listeners[type] || []).slice()) fn(ev);
+  }
+  focus() {}
+  showModal() {}
+  close() {}
+  querySelector(sel) { return queryAll(this, sel, true)[0] || null; }
+  querySelectorAll(sel) { return queryAll(this, sel, false); }
+}
+
+function matchPart(el, part) {
+  // One compound selector part: tag, #id, .class, [attr], [attr="v"] mixes.
+  let rest = part;
+  const tag = /^[a-zA-Z][\w-]*/.exec(rest);
+  if (tag) {
+    if (el.tagName !== tag[0].toUpperCase()) return false;
+    rest = rest.slice(tag[0].length);
+  }
+  while (rest) {
+    if (rest[0] === "#") {
+      const m = /^#([\w-]+)/.exec(rest);
+      if (!m || el.id !== m[1]) return false;
+      rest = rest.slice(m[0].length);
+    } else if (rest[0] === ".") {
+      const m = /^\.([\w-]+)/.exec(rest);
+      if (!m || (" " + el.className + " ").indexOf(" " + m[1] + " ") < 0) return false;
+      rest = rest.slice(m[0].length);
+    } else if (rest[0] === "[") {
+      const m = /^\[([\w-]+)(?:="([^"]*)")?\]/.exec(rest);
+      if (!m) return false;
+      const v = el.getAttribute(m[1]);
+      if (v === null) return false;
+      if (m[2] !== undefined && v !== m[2]) return false;
+      rest = rest.slice(m[0].length);
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+function walk(el, fn) {
+  fn(el);
+  for (const c of el.children) walk(c, fn);
+}
+
+function queryAll(root, sel, firstOnly) {
+  const parts = sel.trim().split(/\s+/);
+  const out = [];
+  walk(root, (el) => {
+    if (firstOnly && out.length) return;
+    if (!matchPart(el, parts[parts.length - 1])) return;
+    // Remaining parts must match ancestors, nearest last-part upwards.
+    let anc = el.parentNode;
+    let ok = true;
+    for (let i = parts.length - 2; i >= 0; i--) {
+      let found = null;
+      while (anc) {
+        if (matchPart(anc, parts[i])) { found = anc; break; }
+        anc = anc.parentNode;
+      }
+      if (!found) { ok = false; break; }
+      anc = found.parentNode;
+    }
+    if (ok) out.push(el);
+  });
+  return out;
+}
+
+class Doc {
+  constructor() {
+    this.body = new El("body");
+    this.documentElement = this.body;
+    this._vivified = new Map();
+  }
+  createElement(tag) { return new El(tag); }
+  getElementById(id) {
+    let found = null;
+    walk(this.body, (el) => { if (!found && el.id === id) found = el; });
+    if (found) return found;
+    if (this._vivified.has(id)) return this._vivified.get(id);
+    const el = new El("div");
+    el.setAttribute("id", id);
+    this.body.appendChild(el);
+    this._vivified.set(id, el);
+    return el;
+  }
+  querySelector(sel) {
+    const hit = queryAll(this.body, sel, true)[0];
+    if (hit) return hit;
+    // Vivify "#id" and "#id tag" selectors the page renders into.
+    const m = /^#([\w-]+)(?:\s+([a-zA-Z][\w-]*))?$/.exec(sel.trim());
+    if (m) {
+      const host = this.getElementById(m[1]);
+      if (!m[2]) return host;
+      let kid = host.children.filter((c) => c.tagName === m[2].toUpperCase())[0];
+      if (!kid) { kid = new El(m[2]); host.appendChild(kid); }
+      return kid;
+    }
+    return null;
+  }
+  querySelectorAll(sel) { return queryAll(this.body, sel, false); }
+  addEventListener() {}
+}
+
+// ------------------------------------------------------------------- canned API
+
+const b64 = (s) => Buffer.from(s, "utf8").toString("base64");
+const PNG_1X1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+
+const FAT_AGENT = {
+  id: "agent-mock-1", host: "lab-host", hostname: "lab-host", user: "bob",
+  os: "linux", arch: "x86_64", pid: 4242, ppid: 1, process: "bash",
+  external_ip: "203.0.113.7", internal_ip: "10.0.0.5", addr: "203.0.113.7:8443",
+  state: "online", transport: "https", sleep: 60, jitter: 20,
+  last_seen: new Date(Date.now() - 5000).toISOString(),
+  first_seen: new Date(Date.now() - 3600000).toISOString(),
+  version: "1.2.3", tags: ["lab"],
+};
+
+const CANNED_OUT = {
+  ps: b64("4242 1 bob 2026-01-01T09:00:00Z /bin/bash\n555 4242 bob 2026-01-01T09:01:00Z /usr/bin/chrome\n"),
+  ls: b64("- 2026-01-01 123 notes.txt\nd 2026-01-01 4096 documents\n"),
+  dir: b64("- 2026-01-01 123 notes.txt\nd 2026-01-01 4096 documents\n"),
+  screenshot: PNG_1X1,
+  triage: b64("path: /tmp/payload.bin\nsize: 12345\nsha256: deadbeefcafe\nmagic: PE\nentropy: 5.10\nstrings: 42\n"),
+};
+
+const submissions = []; // {id, kind, args}
+const tasksById = new Map();
+let taskSeq = 0;
+
+function taskOut(kind) {
+  return Object.prototype.hasOwnProperty.call(CANNED_OUT, kind) ? CANNED_OUT[kind] : b64("ok\n");
+}
+
+function reply(obj) {
+  return {
+    ok: true, status: 200, statusText: "OK",
+    json: async () => obj,
+    text: async () => JSON.stringify(obj),
+  };
+}
+
+async function fakeFetch(url, opts) {
+  opts = opts || {};
+  const body = opts.body ? JSON.parse(opts.body) : {};
+  if (url === "/api/agents") return reply({ agents: [FAT_AGENT] });
+  if (url.indexOf("/api/tasks") === 0) return reply({ tasks: [] });
+  if (url === "/api/stats") return reply({ agents: 1, tasks: 0, operators: 1, uptime_s: 5 });
+  if (url === "/api/task") {
+    taskSeq++;
+    const tid = "t" + taskSeq;
+    submissions.push({ id: body.id, kind: body.kind, args: body.args || {} });
+    tasksById.set(tid, {
+      id: tid, state: "done", code: 0, err: "", out: taskOut(body.kind),
+    });
+    return reply({ task_id: tid });
+  }
+  if (url === "/api/rpc") {
+    if (body.cmd === "task.get") {
+      return reply({ data: tasksById.get(body.args.task_id) || null });
+    }
+    if (body.cmd === "artifact.list") {
+      return reply({ data: { artifacts: [
+        { name: "notes.txt", size: 123, sha256: "ab".repeat(32), created: "2026-01-01" },
+      ] } });
+    }
+    return reply({ data: {} });
+  }
+  return reply({});
+}
+
+// --------------------------------------------------------------------- harness
+
+let failures = 0;
+let checks = 0;
+function check(name, cond, extra) {
+  checks++;
+  if (cond) {
+    console.log("  ok  " + name);
+  } else {
+    failures++;
+    console.log("FAIL  " + name + (extra ? "  -- " + extra : ""));
+  }
+}
+
+async function settle() {
+  for (let i = 0; i < 40; i++) await new Promise((r) => setTimeout(r, 5));
+}
+
+function findAll(root, pred) {
+  const out = [];
+  walk(root, (el) => { if (pred(el)) out.push(el); });
+  return out;
+}
+function findButton(root, label) {
+  return findAll(root, (el) => el.tagName === "BUTTON" && el.textContent.trim() === label)[0] || null;
+}
+function lastSubmission(kind) {
+  for (let i = submissions.length - 1; i >= 0; i--) {
+    if (submissions[i].kind === kind) return submissions[i];
+  }
+  return null;
+}
+
+async function main() {
+  const htmlPath = path.join(__dirname, "index.html");
+  const html = fs.readFileSync(htmlPath, "utf8");
+  const blocks = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  check("page has exactly one inline script block", blocks.length === 1, "found " + blocks.length);
+  if (blocks.length !== 1) return;
+
+  const doc = new Doc();
+  // The menubar is static markup in the real page; seed the one button
+  // this test drives so wireWorkspace()'s [data-act] sweep finds it.
+  const lootBtn = doc.createElement("button");
+  lootBtn.setAttribute("data-act", "view-loot");
+  lootBtn.textContent = "Loot & artifacts";
+  doc.body.appendChild(lootBtn);
+
+  const sandbox = {
+    console,
+    document: doc,
+    localStorage: { getItem: () => "test-token", setItem() {}, removeItem() {} },
+    fetch: fakeFetch,
+    setTimeout, clearTimeout,
+    setInterval: () => 0, clearInterval: () => {},
+    atob: (s) => Buffer.from(s, "base64").toString("binary"),
+    btoa: (s) => Buffer.from(s, "binary").toString("base64"),
+    location: { search: "?token=test-token", href: "http://dash/" },
+    navigator: {},
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+
+  vm.runInContext(blocks[0][1], sandbox, { filename: "index.html<script>" });
+  await settle();
+
+  // Sessions table renders the canned agent.
+  const agentsBody = doc.querySelector("#agents tbody");
+  check("boot renders the sessions table", !!agentsBody && agentsBody.textContent.indexOf("lab-host") >= 0,
+    agentsBody ? JSON.stringify(agentsBody.textContent.slice(0, 120)) : "no tbody");
+
+  // Double-click the row: the beacon console opens with its tools.
+  const row = agentsBody ? agentsBody.children.filter((c) => c.tagName === "TR")[0] : null;
+  check("sessions table has a row to open", !!row);
+  if (row) row.dispatch("dblclick");
+  await settle();
+  const pane = doc.getElementById("pane-beacon-agent-mock-1");
+  check("double-click opens the beacon console", !!pane && pane.children.length > 0);
+  const paneText = () => (pane ? pane.textContent : "");
+  check("beacon console carries the session tools", paneText().indexOf("list processes") >= 0);
+
+  // Processes: list, then the per-row suspend / kill actions.
+  const listProcs = findButton(pane, "list processes");
+  check("processes tool button exists", !!listProcs);
+  if (listProcs) listProcs.dispatch("click");
+  await settle();
+  check("list processes queues a ps task", !!lastSubmission("ps"),
+    "kinds seen: " + submissions.map((s) => s.kind).join(","));
+  check("process rows render pid and command",
+    paneText().indexOf("/bin/bash") >= 0 && paneText().indexOf("4242") >= 0);
+
+  const suspend = findButton(pane, "suspend");
+  check("process rows carry a suspend action", !!suspend);
+  if (suspend) suspend.dispatch("click");
+  await settle();
+  const susp = lastSubmission("process.suspend");
+  check("suspend queues process.suspend with the row pid",
+    !!susp && susp.args.pid === 4242, susp ? JSON.stringify(susp.args) : "none");
+
+  const kill = findButton(pane, "kill");
+  check("process rows carry a kill action", !!kill);
+  if (kill) kill.dispatch("click"); // confirmAct: no window.confirm in sandbox -> acts
+  await settle();
+  const killed = lastSubmission("proc.kill");
+  check("kill queues proc.kill with the row pid (after confirm)",
+    !!killed && killed.args.pid === 4242, killed ? JSON.stringify(killed.args) : "none");
+
+  // Files: list renders the canned directory.
+  const listBtn = findButton(pane, "list");
+  check("files tool button exists", !!listBtn);
+  if (listBtn) listBtn.dispatch("click");
+  await settle();
+  check("file list queues an ls task",
+    !!lastSubmission("ls") || !!lastSubmission("dir"),
+    "kinds seen: " + submissions.map((s) => s.kind).join(","));
+  check("file rows render names", paneText().indexOf("notes.txt") >= 0);
+
+  // Screen: one frame grabs and paints an <img>.
+  const grab = findButton(pane, "grab one frame");
+  check("screen tool button exists", !!grab);
+  if (grab) grab.dispatch("click");
+  await settle();
+  check("grab one frame queues a screenshot task", !!lastSubmission("screenshot"));
+  check("the frame paints as an image",
+    findAll(pane, (el) => el.tagName === "IMG").length > 0);
+
+  // Triage: the report text lands in the pane.
+  const triageBtn = findButton(pane, "triage");
+  check("triage button exists", !!triageBtn);
+  if (triageBtn) triageBtn.dispatch("click");
+  await settle();
+  check("triage queues a triage task", !!lastSubmission("triage"));
+  check("triage report renders", paneText().indexOf("sha256") >= 0);
+
+  // Loot: the View menu entry lists the store.
+  lootBtn.dispatch("click");
+  await settle();
+  const lootTable = doc.getElementById("lootTable");
+  check("loot pane lists the store's artifacts",
+    lootTable.textContent.indexOf("notes.txt") >= 0,
+    JSON.stringify(lootTable.textContent.slice(0, 120)));
+  check("loot status counts the artifacts",
+    doc.getElementById("lootState").textContent.indexOf("1 artifacts") >= 0,
+    doc.getElementById("lootState").textContent);
+
+  console.log(failures === 0
+    ? "DASH SMOKE PASS (" + checks + " checks, " + submissions.length + " tasks queued)"
+    : "DASH SMOKE FAIL (" + failures + "/" + checks + " checks failed)");
+  process.exitCode = failures === 0 ? 0 : 1;
+}
+
+main().catch((err) => {
+  console.error("DASH SMOKE ERROR", err && err.stack || err);
+  process.exitCode = 2;
+});
