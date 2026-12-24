@@ -871,6 +871,13 @@ def test_every_declared_field_survives_to_wire(catalog):
                     if not ({"pid", "name"} & set(wire.get("args", {}))):
                         problems.append(f"{command.path}: target is drawn and never sent (args.pid/name)")
                     continue
+                if command.path == "hygiene" and dest == "memory":
+                    # the flag is transformed, not sent: it chooses the
+                    # kind -- hygiene.memory with it, hygiene.process
+                    # with any process option, as the CLI dispatch does
+                    if wire.get("kind") != "hygiene.memory":
+                        problems.append(f"{command.path}: memory is drawn and never chooses its kind")
+                    continue
                 if member not in wire.get("args", {}):
                     problems.append(f"{command.path}: {dest} is drawn and never sent (args.{member})")
                 continue

@@ -190,8 +190,7 @@ SCHEMES: Dict[str, Dict[str, Any]] = {
     "forensics": {"rpc": ["forensics.survey", "forensics.verify", "forensics.report",
                           "forensics.timeline", "forensics.self", "forensics.decommission",
                           "forensics.deadman", "forensics.wipe"], "danger": "destructive"},
-    "scrub": {"rpc": [], "danger": "destructive",
-              "reason": "local hygiene of the operator's own machine: no server sees it"},
+    "scrub": {"rpc": ["forensics.wipe"], "danger": "destructive"},
     "verify": {"rpc": ["artifact.verify", "forensics.verify"], "danger": ""},
     "journal": {"rpc": ["forensics.timeline"], "danger": "write"},
     "vanish": {"rpc": ["engagement.wipe"], "danger": "destructive"},
@@ -238,12 +237,10 @@ SCHEMES: Dict[str, Dict[str, Any]] = {
     "persist-migrate": {"rpc": ["task.submit"], "danger": "write"},
     "persist-health": {"rpc": ["task.submit"], "danger": ""},
     "persist-report": {"rpc": ["task.get"], "danger": ""},
-    "evade-report": {"rpc": [], "danger": "",
-                     "reason": "reads the operator's environment: the console has no such file"},
+    "evade-report": {"rpc": ["task.submit"], "danger": ""},
     "evade-profile": {"rpc": ["task.submit"], "danger": "write"},
     "evade-killswitch": {"rpc": ["task.submit"], "danger": "destructive"},
-    "hygiene": {"rpc": [], "danger": "",
-                "reason": "reads the operator's own machine: no server sees it"},
+    "hygiene": {"rpc": ["task.submit"], "danger": "write"},
     "update": {"rpc": ["task.submit"], "danger": "write"},
     "keylog-file": {"rpc": ["task.submit"], "danger": ""},
     "tail": {"rpc": ["task.submit"], "danger": ""},
@@ -536,6 +533,11 @@ ARG_MAP: Dict[str, Dict[str, Any]] = {
     # `cleanup` has no positional: the host comes from `--filter`, and `--what`
     # is the list of trace families
     "cleanup": {"filter": "id", "what": "what:list"},
+    "scrub": {"agent": "id", "what": "what:list", "dry_run": "dry_run"},
+    "hygiene": {"agent": "id", "memory": "args:memory", "copy": "args:copy",
+                "name": "args:name", "cwd": "args:cwd",
+                "clean_env": "args:clean_env", "ppid": "args:ppid"},
+    "evade-report": {"agent": "id"},
     "session": {"*": True},
     "pivot-map": {"*": True},
 }
@@ -683,8 +685,8 @@ SUBCOMMANDS: Dict[str, Dict[str, Dict[str, Any]]] = {
 
 # Commands that exist in the CLI but whose RPC is none of a browser's
 # business, or that need a local file.  Every one of them is a decision.
-NOT_RUNNABLE = ("rpc", "scrub", "clean", "creds-export", "evade-report",
-                "hygiene", "db", "pin", "browser-creds", "test-event", "batch",
+NOT_RUNNABLE = ("rpc", "clean", "creds-export", "db", "pin", "browser-creds",
+                "test-event", "batch",
                 # `otp code` computes a TOTP from a secret on the operator's
                 # own disk and never speaks to the server; a browser form
                 # would be a box to paste a seed into, which is worse.
@@ -991,6 +993,7 @@ TASK_KINDS = {
     "evade-shape": "evade.shape",
     "evade-killswitch": "evade.killswitch",
     "decommission": "decommission",
+    "evade-report": "evade.report",
 }
 
 
@@ -1063,6 +1066,13 @@ def to_wire(command: Command, values: Dict[str, Any]) -> Dict[str, Any]:
             task_args["pid"] = int(target)
         elif target:
             task_args["name"] = target
+    if command.path == "hygiene":
+        # The CLI picks the kind by what was asked: any process option
+        # makes it hygiene.process, --memory (or nothing) the memory
+        # report.  The flag rides inside args only until here.
+        task_args = out.setdefault("args", {})
+        memory = bool(task_args.pop("memory", False))
+        out["kind"] = "hygiene.memory" if memory or not task_args else "hygiene.process"
     return out
 
 

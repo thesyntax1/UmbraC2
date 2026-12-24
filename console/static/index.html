@@ -2900,6 +2900,9 @@ VIEWS.forensics = (view) => areaPage(view, "Lifecycle",
       actionPanel("wipe", cmdForm("wipe", { rpc: "engagement.wipe", after: draw })),
       actionPanel("vanish", form(p, draw, "vanish", "engagement.wipe")),
       actionPanel("clean up after a task", form(p, draw, "cleanup", "task.submit")),
+      actionPanel("scrub a host", form(p, draw, "scrub", "forensics.wipe")),
+      actionPanel("hygiene", form(p, draw, "hygiene", "task.submit")),
+      actionPanel("evade report", form(p, draw, "evade-report", "task.submit")),
       actionPanel("compare two hosts", cmdForm("compare", { rpc: "fleet.compare" })),
       actionPanel("fleet health", cmdForm("health", { rpc: "health.fleet" })))));
 
