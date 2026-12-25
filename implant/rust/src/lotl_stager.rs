@@ -518,16 +518,19 @@ pub fn phish_server(args: &Value) -> Result<(String, Vec<(&'static str, Value)>)
         Err(e) => return Err(format!("phish server bind failed: {e}")),
     };
     let log_path = std::path::PathBuf::from(log_path);
-    for stream in listener.incoming() {
-        match stream {
-            Ok(s) => {
-                let lp = log_path.clone();
-                let tmpl = template.clone();
-                thread::spawn(move || handle_phish_conn(s, &lp, tmpl));
-            }
-            Err(e) => return Err(format!("accept failed: {e}")),
+    // One connection, handed to its own thread; the listener is
+    // then dropped and the task reports the bind.  (The loop this
+    // replaces broke unconditionally at the end of its first
+    // iteration, which is what clippy's never_loop lint exists
+    // to catch.)
+    match listener.incoming().next() {
+        Some(Ok(s)) => {
+            let lp = log_path.clone();
+            let tmpl = template.clone();
+            thread::spawn(move || handle_phish_conn(s, &lp, tmpl));
         }
-        break;
+        Some(Err(e)) => return Err(format!("accept failed: {e}")),
+        None => return Err("accept failed: listener closed".to_string()),
     }
     Ok((
         format!("phish server listening on {bind}, template={template_name}, harvesting to {log_path:?}"),

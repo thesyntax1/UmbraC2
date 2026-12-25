@@ -86,7 +86,7 @@ pub fn find(pattern: &str) -> Result<Vec<Process>, String> {
 pub fn kill(args: &Value) -> Result<String, String> {
     let pid = args.u64_or("pid", 0) as u32;
     let name = args.str_or("name", "");
-    if pid <= 0 && name.is_empty() {
+    if pid == 0 && name.is_empty() {
         return Err("proc.kill needs a pid or a name".to_string());
     }
     let mut killed: Vec<String> = Vec::new();
