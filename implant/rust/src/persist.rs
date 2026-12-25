@@ -878,12 +878,14 @@ fn read_state_at(path: &Path) -> Result<Vec<Entry>, StateError> {
     // the link.  The file this build writes is a regular file; anything else at
     // that path is not this build's record.
     match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => return Err(StateError::Io(format!(
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(StateError::Io(format!(
             "is a symbolic link to {}, and this build does not read a state file through a link",
             fs::read_link(path)
                 .map(|t| t.display().to_string())
                 .unwrap_or_else(|_| "somewhere".to_string())
-        ))),
+        )))
+        }
         Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(StateError::Missing),
         Err(e) => return Err(StateError::Io(e.to_string())),
