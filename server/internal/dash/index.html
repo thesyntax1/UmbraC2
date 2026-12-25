@@ -337,9 +337,14 @@
   <div class="dockpane" id="pane-tasks">
 <section>
     <h2>tasks</h2>
+    <div style="margin:4px 0 8px">
+      <button type="button" id="taskCancelSel">cancel selected</button>
+      <button type="button" id="taskRetrySel">retry selected</button>
+      <span id="taskSelNote" class="dim"></span>
+    </div>
     <div class="scroll">
       <table id="tasks">
-        <thead><tr><th>task</th><th>agent</th><th>kind</th><th>state</th><th>when</th><th></th></tr></thead>
+        <thead><tr><th></th><th>task</th><th>agent</th><th>kind</th><th>state</th><th>when</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
       <pre id="taskOut" class="out" style="display:none;max-height:300px;overflow:auto"></pre>
@@ -569,6 +574,8 @@
     <button type="button" id="lootRefresh">refresh</button>
     <input id="lootFilter" placeholder="filter names&hellip;">
     <span id="lootState" class="dim"></span>
+    <button type="button" id="lootDlSel">download selected</button>
+    <button type="button" id="lootRmSel">remove selected</button>
     <div id="lootTable"></div>
     <div id="lootPrev"></div>
   </section>
@@ -732,13 +739,79 @@
     }).catch(function (err) { out.textContent = "task " + taskId + ": " + err.message; });
   }
 
+  var taskChecks = [];
+
+  function taskSelNote(text) {
+    var n = document.getElementById("taskSelNote");
+    if (n) { n.textContent = text; }
+  }
+
+  function pickedTaskIds() {
+    var ids = [];
+    taskChecks.forEach(function (cb) {
+      if (cb.checked) { ids.push(cb.getAttribute("data-task")); }
+    });
+    return ids;
+  }
+
+  function taskRowById(id) {
+    for (var i = 0; i < (lastTasks || []).length; i++) {
+      if (lastTasks[i].id === id) { return lastTasks[i]; }
+    }
+    return null;
+  }
+
+  function bulkTaskAct(verb) {
+    var elig = verb === "cancel"
+      ? { pending: 1, queued: 1, running: 1, delivered: 1, claimed: 1 }
+      : { failed: 1, dead: 1, error: 1 };
+    var ids = [];
+    pickedTaskIds().forEach(function (id) {
+      var t = taskRowById(id);
+      if (t && elig[String(t.state || "").toLowerCase()]) { ids.push(id); }
+    });
+    if (!ids.length) { taskSelNote("nothing selected to " + verb); return; }
+    if (verb === "cancel" && !confirmAct("Cancel " + ids.length + " task(s)? " + ids.join(", "))) { return; }
+    taskSelNote((verb === "cancel" ? "cancelling " : "retrying ") + ids.length + " task(s)\u2026");
+    var chain = Promise.resolve(), ok = 0, bad = 0;
+    ids.forEach(function (id) {
+      chain = chain.then(function () {
+        return rpc(verb === "cancel" ? "task.cancel" : "task.retry", { task_id: id })
+          .then(function () { ok++; })
+          .catch(function () { bad++; });
+      });
+    });
+    chain.then(function () {
+      taskSelNote((verb === "cancel" ? "cancelled " : "retried ") + ok + " of " + ids.length
+        + (bad ? " \u00b7 " + bad + " refused" : ""));
+      refreshTasks();
+    });
+  }
+
   function refreshTasks() {
     return api("/api/tasks?limit=50").then(function (data) {
       var body = document.querySelector("#tasks tbody");
       lastTasks = data.tasks || [];
+      taskChecks = [];
       body.textContent = "";
       (data.tasks || []).forEach(function (t) {
         var row = el("tr");
+        var pickCell = el("td");
+        var rowState = String(t.state || "").toLowerCase();
+        if (rowState === "pending" || rowState === "queued" || rowState === "running"
+          || rowState === "delivered" || rowState === "claimed"
+          || rowState === "failed" || rowState === "dead" || rowState === "error") {
+          var cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.setAttribute("data-task", t.id);
+          cb.addEventListener("change", function () {
+            var n = pickedTaskIds().length;
+            taskSelNote(n ? n + " selected" : "");
+          });
+          taskChecks.push(cb);
+          pickCell.appendChild(cb);
+        }
+        row.appendChild(pickCell);
         [t.id, t.agent_id, t.kind, t.state, when(t.completed || t.created)]
           .forEach(function (value, index) {
             var cell = el("td", value);
@@ -3498,6 +3571,7 @@
   // ---- the loot pane ------------------------------------------------------
 
   var lootRows = null;
+  var lootChecks = [];
 
   function lootState(text) {
     var st = document.getElementById("lootState");
@@ -3533,6 +3607,7 @@
     var box = document.getElementById("lootTable");
     if (!box) { return; }
     clearNode(box);
+    lootChecks = [];
     if (lootRows === null) { return; }
     if (!lootRows.length) {
       box.appendChild(el("div", "the store is empty — loot lands here when an operator pulls a file or a dump into it", "dim"));
@@ -3542,11 +3617,18 @@
     var filter = filterEl ? String(filterEl.value || "").toLowerCase() : "";
     var t = el("table");
     var head = el("tr");
-    ["name", "size", "sha256", "created", ""].forEach(function (h) { head.appendChild(el("th", h)); });
+    ["", "name", "size", "sha256", "created", ""].forEach(function (h) { head.appendChild(el("th", h)); });
     t.appendChild(head);
     lootRows.forEach(function (a) {
       if (filter && String(a.name).toLowerCase().indexOf(filter) < 0) { return; }
       var tr = el("tr");
+      var pickTd = el("td");
+      var lcb = document.createElement("input");
+      lcb.type = "checkbox";
+      lcb.setAttribute("data-loot", a.name);
+      lootChecks.push(lcb);
+      pickTd.appendChild(lcb);
+      tr.appendChild(pickTd);
       tr.appendChild(el("td", a.name));
       tr.appendChild(el("td", humanSize(a.size || 0)));
       tr.appendChild(el("td", String(a.sha256 || "").slice(0, 12) + "…"));
@@ -3671,6 +3753,69 @@
   if (lootRefreshBtn) {
     lootRefreshBtn.addEventListener("click", function () { refreshLoot(); });
   }
+  function pickedLootNames() {
+    var names = [];
+    lootChecks.forEach(function (cb) {
+      if (cb.checked) { names.push(cb.getAttribute("data-loot")); }
+    });
+    return names;
+  }
+
+  function bulkDownloadLoot() {
+    var names = pickedLootNames();
+    var rows = (lootRows || []).filter(function (a) { return names.indexOf(a.name) >= 0; });
+    if (!rows.length) { lootState("nothing selected to download"); return; }
+    lootState("downloading " + rows.length + " file(s)\u2026");
+    var chain = Promise.resolve(), ok = 0, bad = 0;
+    rows.forEach(function (a) {
+      chain = chain.then(function () {
+        return artifactBytes(a).then(function (bytes) {
+          if (!bytes) { bad++; return; }
+          try {
+            var url = URL.createObjectURL(new Blob([bytes]));
+            var link = document.createElement("a");
+            link.href = url; link.download = baseName(a.name);
+            document.body.appendChild(link); link.click(); link.remove();
+            setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+            ok++;
+          } catch (e) { bad++; }
+        }).catch(function () { bad++; });
+      });
+    });
+    chain.then(function () {
+      lootState("downloaded " + ok + " of " + rows.length + (bad ? " \u00b7 " + bad + " failed" : ""));
+    });
+  }
+
+  function bulkRemoveLoot() {
+    var names = pickedLootNames();
+    if (!names.length) { lootState("nothing selected to remove"); return; }
+    if (!confirmAct("Remove " + names.length + " artifact(s) from the store? " + names.join(", "))) { return; }
+    lootState("removing " + names.length + " file(s)\u2026");
+    var chain = Promise.resolve(), ok = 0, bad = 0;
+    names.forEach(function (name) {
+      chain = chain.then(function () {
+        return rpc("artifact.remove", { name: name })
+          .then(function () { ok++; })
+          .catch(function () { bad++; });
+      });
+    });
+    chain.then(function () {
+      lootState("removed " + ok + " of " + names.length + (bad ? " \u00b7 " + bad + " refused" : ""));
+      refreshLoot();
+    });
+  }
+
+  var lootDlSelBtn = document.getElementById("lootDlSel");
+  if (lootDlSelBtn) { lootDlSelBtn.addEventListener("click", function () { bulkDownloadLoot(); }); }
+  var lootRmSelBtn = document.getElementById("lootRmSel");
+  if (lootRmSelBtn) { lootRmSelBtn.addEventListener("click", function () { bulkRemoveLoot(); }); }
+
+  var taskCancelSelBtn = document.getElementById("taskCancelSel");
+  if (taskCancelSelBtn) { taskCancelSelBtn.addEventListener("click", function () { bulkTaskAct("cancel"); }); }
+  var taskRetrySelBtn = document.getElementById("taskRetrySel");
+  if (taskRetrySelBtn) { taskRetrySelBtn.addEventListener("click", function () { bulkTaskAct("retry"); }); }
+
   var lootFilterEl = document.getElementById("lootFilter");
   if (lootFilterEl) {
     lootFilterEl.addEventListener("input", function () { renderLoot(); });

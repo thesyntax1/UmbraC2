@@ -454,6 +454,34 @@ async function main() {
   check("loot status counts the artifacts",
     doc.getElementById("lootState").textContent.indexOf("1 artifacts") >= 0,
     doc.getElementById("lootState").textContent);
+  // Bulk loot actions: tick the artifact, download and remove in bulk.
+  const lootBox = findAll(doc.body, (el) =>
+    el.tagName === "INPUT" && el.type === "checkbox" && el.getAttribute("data-loot") === "notes.txt")[0] || null;
+  check("loot rows carry selection checkboxes", !!lootBox);
+  const bulkDlBtn = doc.getElementById("lootDlSel");
+  check("bulk download button is wired",
+    !!(bulkDlBtn._listeners.click && bulkDlBtn._listeners.click.length));
+  if (lootBox) lootBox.checked = true;
+  const dlMark = rpcCalls.length;
+  if (bulkDlBtn) bulkDlBtn.dispatch("click");
+  await settle();
+  const bulkDlCall = rpcCalls.slice(dlMark).filter((c) => c.cmd === "artifact.get")[0] || null;
+  check("bulk download queues artifact.get for the selected artifact",
+    !!bulkDlCall && bulkDlCall.args.name === "notes.txt", JSON.stringify(bulkDlCall));
+
+  const lootBox2 = findAll(doc.body, (el) =>
+    el.tagName === "INPUT" && el.type === "checkbox" && el.getAttribute("data-loot") === "notes.txt")[0] || null;
+  if (lootBox2) lootBox2.checked = true;
+  const bulkRmBtn = doc.getElementById("lootRmSel");
+  check("bulk remove button is wired",
+    !!(bulkRmBtn._listeners.click && bulkRmBtn._listeners.click.length));
+  const rmMark = rpcCalls.length;
+  if (bulkRmBtn) bulkRmBtn.dispatch("click"); // confirmAct passes in the sandbox
+  await settle();
+  const bulkRmCall = rpcCalls.slice(rmMark).filter((c) => c.cmd === "artifact.remove")[0] || null;
+  check("bulk remove queues artifact.remove for the selected artifact",
+    !!bulkRmCall && bulkRmCall.args.name === "notes.txt", JSON.stringify(bulkRmCall));
+
 
   // Tasks pane row actions (boot already rendered two canned tasks).
   const retryBtn = findButton(doc.body, "retry");
@@ -479,6 +507,36 @@ async function main() {
   const cancelCall = rpcCalls.filter((c) => c.cmd === "task.cancel")[0] || null;
   check("cancel queues task.cancel for the pending task",
     !!cancelCall && cancelCall.args.task_id === "t-old2", JSON.stringify(cancelCall));
+  // Bulk task actions: tick the pending row, cancel in bulk; tick the
+  // failed row, retry in bulk.
+  const taskBoxFor = (id) => findAll(doc.body, (el) =>
+    el.tagName === "INPUT" && el.type === "checkbox" && el.getAttribute("data-task") === id)[0] || null;
+  const pendBox = taskBoxFor("t-old2");
+  const failBox = taskBoxFor("t-old1");
+  check("actionable task rows carry selection checkboxes", !!pendBox && !!failBox);
+  const bulkCancelBtn = doc.getElementById("taskCancelSel");
+  check("bulk cancel button is wired",
+    !!(bulkCancelBtn._listeners.click && bulkCancelBtn._listeners.click.length));
+  if (pendBox) pendBox.checked = true;
+  const bulkMark1 = rpcCalls.length;
+  if (bulkCancelBtn) bulkCancelBtn.dispatch("click");
+  await settle();
+  const bulkCancelCall = rpcCalls.slice(bulkMark1).filter((c) => c.cmd === "task.cancel")[0] || null;
+  check("bulk cancel queues task.cancel for the selected pending task",
+    !!bulkCancelCall && bulkCancelCall.args.task_id === "t-old2", JSON.stringify(bulkCancelCall));
+
+  const failBox2 = taskBoxFor("t-old1");
+  const bulkRetryBtn = doc.getElementById("taskRetrySel");
+  check("bulk retry button is wired",
+    !!(bulkRetryBtn._listeners.click && bulkRetryBtn._listeners.click.length));
+  if (failBox2) failBox2.checked = true;
+  const bulkMark2 = rpcCalls.length;
+  if (bulkRetryBtn) bulkRetryBtn.dispatch("click");
+  await settle();
+  const bulkRetryCall = rpcCalls.slice(bulkMark2).filter((c) => c.cmd === "task.retry")[0] || null;
+  check("bulk retry queues task.retry for the selected failed task",
+    !!bulkRetryCall && bulkRetryCall.args.task_id === "t-old1", JSON.stringify(bulkRetryCall));
+
 
   // Persistence install/remove from the beacon console.
   const installBtn = findButton(pane, "install persistence");

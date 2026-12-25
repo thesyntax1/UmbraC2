@@ -3979,10 +3979,12 @@ function stAiPane(agentId) {
 // Labels deliberately avoid the page test's verb list: these are
 // per-row acts on fixture rows, not form submits.
 
+let tasksBulkNote = "";
+
 function tasksPanel(rows, draw) {
   rows = rows || [];
   const status = el("span", { class: "sub" },
-    "result reads the output below; cancel, retry, claim and release act in place");
+    tasksBulkNote || "result reads the output below; cancel, retry, claim and release act in place");
   const out = el("pre", { class: "out", style: "display:none;max-height:300px;overflow:auto;margin-top:8px" });
   async function act(command, rpc, taskId, label, show) {
     status.textContent = label + " " + taskId + "…";
@@ -3991,7 +3993,7 @@ function tasksPanel(rows, draw) {
       if (r && r.ok === false) { status.textContent = label + " " + taskId + ": " + (r.error || "refused"); return; }
       status.textContent = label + " " + taskId + ": done";
       if (show) show(r);
-      else if (draw) draw();
+      else if (draw) { tasksBulkNote = ""; draw(); }
     } catch (e) { status.textContent = label + " " + taskId + ": " + e.message; }
   }
   function showResult(taskId) {
@@ -4001,6 +4003,60 @@ function tasksPanel(rows, draw) {
       out.textContent = "task " + taskId + " · " + (d.state || "?") + "\n" + (stOutText(d) || d.err || "(empty)");
     };
   }
+  const picked = new Set();
+  const CANCELLABLE = ["pending", "queued", "running", "delivered", "claimed"];
+  const RETRYABLE = ["failed", "dead", "error"];
+  function eligiblePicked(verb) {
+    const elig = verb === "cancel" ? CANCELLABLE : RETRYABLE;
+    return rows.filter((t) => picked.has(t.id)
+      && elig.includes(String(t.state || "").toLowerCase()));
+  }
+  function syncBulk() {
+    cancelSelBtn.textContent = "cancel selected"
+      + (() => { const n = eligiblePicked("cancel").length; return n ? " (" + n + ")" : ""; })();
+    retrySelBtn.textContent = "retry selected"
+      + (() => { const n = eligiblePicked("retry").length; return n ? " (" + n + ")" : ""; })();
+  }
+  function pickCell(t) {
+    const st = String(t.state || "").toLowerCase();
+    if (!CANCELLABLE.includes(st) && !RETRYABLE.includes(st)) return el("td", {});
+    const cb = el("input", { type: "checkbox", onchange: (ev) => {
+      if (ev.target.checked) picked.add(t.id); else picked.delete(t.id);
+      syncBulk();
+    } });
+    cb.checked = picked.has(t.id);
+    return el("td", {}, cb);
+  }
+  async function bulkAct(verb) {
+    const targets = eligiblePicked(verb);
+    if (!targets.length) { status.textContent = "nothing selected to " + verb; return; }
+    const go = async () => {
+      status.textContent = (verb === "cancel" ? "cancelling " : "retrying ")
+        + targets.length + " task(s)\u2026";
+      let ok = 0, bad = 0;
+      for (const t of targets) {
+        try {
+          const r = await api("/api/command", { body: { command: verb,
+            rpc: verb === "cancel" ? "task.cancel" : "task.retry",
+            args: { task_id: t.id } } });
+          if (r && r.ok === false) bad++; else ok++;
+        } catch (e) { bad++; }
+      }
+      picked.clear();
+      tasksBulkNote = (verb === "cancel" ? "cancelled " : "retried ") + ok + " of "
+        + targets.length + (bad ? " \u00b7 " + bad + " refused" : "");
+      status.textContent = tasksBulkNote;
+      if (draw) draw();
+    };
+    if (verb === "cancel") {
+      confirmBox("task.cancel \u00b7 " + targets.length + " tasks",
+        "Cancel " + targets.length + " task(s): " + targets.map((t) => t.id).join(", ")
+        + "? A running task may still finish on the beacon; the server-side cancel is what is queued here.",
+        go);
+    } else go();
+  }
+  const cancelSelBtn = el("button", { class: "btn danger", onclick: () => bulkAct("cancel") }, "cancel selected");
+  const retrySelBtn = el("button", { class: "btn", onclick: () => bulkAct("retry") }, "retry selected");
   function rowActions(t) {
     const state = String(t.state || "").toLowerCase();
     const id = t.id;
@@ -4022,13 +4078,16 @@ function tasksPanel(rows, draw) {
     }
     return cell;
   }
-  const cols = ["id", "agent_id", "kind", "state", "created"];
+  const cols = ["", "id", "agent_id", "kind", "state", "created"];
   return el("div", { class: "panel" },
     el("h3", {}, "tasks", el("span", { class: "n" }, String(rows.length))),
     el("div", { class: "body" },
+      el("div", { class: "row", style: "margin-bottom:8px" }, cancelSelBtn, retrySelBtn,
+        el("span", { class: "sub" }, "tick actionable rows, then act \u2014 selection clears when the list refreshes")),
       rows.length ? el("table", {},
         el("thead", {}, el("tr", {}, [...cols, ""].map((c) => el("th", {}, c)))),
         el("tbody", {}, rows.slice(0, 60).map((t) => el("tr", {},
+          pickCell(t),
           el("td", { class: "mono" }, esc(t.id ?? "—")),
           el("td", {}, t.agent_id
             ? el("a", { href: "#", class: "mono", onclick: (e) => { e.preventDefault(); go("agent", { agent: t.agent_id }); } }, esc(t.agent_id))
@@ -4639,12 +4698,14 @@ VIEWS.loot = (view) => areaPage(view, "Loot & artifacts",
     const status = el("span", { class: "sub" }, "");
     const filterIn = el("input", { placeholder: "filter names…" });
     let rows = null, filter = "";
+    const picked = new Set();
     filterIn.oninput = (ev) => { filter = ev.target.value.toLowerCase(); render(); };
     async function load() {
       box.replaceChildren(el("div", { class: "empty" }, el("span", { class: "spin" }), " reading the store…"));
       try {
         const r = await artCall("artifact.list", {});
         rows = ((r.data || {}).artifacts) || [];
+        picked.clear();
         status.textContent = rows.length + " artifacts in the store";
       } catch (e) {
         rows = null;
@@ -4733,6 +4794,62 @@ VIEWS.loot = (view) => areaPage(view, "Loot & artifacts",
         pstatus.textContent = fleet.length ? "" : "no agents connected";
       } catch (e) { pstatus.textContent = "agents: " + e.message; }
     }
+    function lootEligible() {
+      return (rows || []).filter((a) => picked.has(a.name));
+    }
+    function syncLootLabels() {
+      const n = lootEligible().length;
+      dlSelBtn.textContent = "download selected" + (n ? " (" + n + ")" : "");
+      rmSelBtn.textContent = "remove selected" + (n ? " (" + n + ")" : "");
+    }
+    function lootPickCell(a) {
+      const cb = el("input", { type: "checkbox", onchange: (ev) => {
+        if (ev.target.checked) picked.add(a.name); else picked.delete(a.name);
+        syncLootLabels();
+      } });
+      cb.checked = picked.has(a.name);
+      return el("td", {}, cb);
+    }
+    async function bulkDownload() {
+      const targets = lootEligible();
+      if (!targets.length) { status.textContent = "nothing selected to download"; return; }
+      let ok = 0, bad = 0;
+      for (const a of targets) {
+        try {
+          const r = await artCall("artifact.get", { name: a.name });
+          const bytes = stB64Bytes(r.data && r.data.data && r.data.data.base64);
+          if (!bytes) throw new Error("the answer carried no bytes");
+          const url = URL.createObjectURL(new Blob([bytes]));
+          const link = el("a", { href: url, download: stBase(a.name) });
+          document.body.appendChild(link); link.click(); link.remove();
+          ok++;
+        } catch (e) { bad++; }
+      }
+      status.textContent = "downloaded " + ok + " of " + targets.length
+        + (bad ? " \u00b7 " + bad + " failed" : "");
+    }
+    function bulkRemove() {
+      const targets = lootEligible();
+      if (!targets.length) { status.textContent = "nothing selected to remove"; return; }
+      confirmBox("artifact.remove \u00b7 " + targets.length + " artifacts",
+        "Remove " + targets.length + " artifact(s) from the store?\n\n"
+        + targets.map((a) => a.name).join("\n")
+        + "\n\nThe server's role check still applies.",
+        async () => {
+          let ok = 0, bad = 0;
+          for (const a of targets) {
+            try { await artCall("artifact.remove", { name: a.name }); ok++; }
+            catch (e) { bad++; }
+          }
+          const summary = "removed " + ok + " of " + targets.length
+            + (bad ? " \u00b7 " + bad + " refused" : "");
+          await load();
+          syncLootLabels();
+          status.textContent = summary;
+        });
+    }
+    const dlSelBtn = el("button", { class: "btn", onclick: () => bulkDownload() }, "download selected");
+    const rmSelBtn = el("button", { class: "btn danger", onclick: () => bulkRemove() }, "remove selected");
     function render() {
       box.replaceChildren();
       if (rows === null) return;
@@ -4758,6 +4875,7 @@ VIEWS.loot = (view) => areaPage(view, "Loot & artifacts",
             });
         } }, "remove");
         tb.appendChild(el("tr", {},
+          lootPickCell(a),
           el("td", { class: "mono" }, a.name),
           el("td", { class: "mono" }, stHuman(a.size || 0)),
           el("td", { class: "mono", title: a.sha256 || "" }, String(a.sha256 || "").slice(0, 12) + "…"),
@@ -4765,7 +4883,7 @@ VIEWS.loot = (view) => areaPage(view, "Loot & artifacts",
           el("td", {}, el("div", { class: "row", style: "gap:6px" }, view1, dl1, vf, ps, rm))));
       }
       const tbl = el("table", {},
-        el("thead", {}, el("tr", {}, ["name", "size", "sha256", "created", ""].map((h) => el("th", {}, h)))),
+        el("thead", {}, el("tr", {}, ["", "name", "size", "sha256", "created", ""].map((h) => el("th", {}, h)))),
         tb);
       box.appendChild(el("div", { style: "max-height:420px;overflow:auto" }, tbl));
     }
@@ -4777,6 +4895,7 @@ VIEWS.loot = (view) => areaPage(view, "Loot & artifacts",
             el("button", { class: "btn", onclick: () => load() }, "refresh"),
             filterIn,
             el("button", { class: "btn", onclick: () => verify("") }, "check all hashes"),
+            dlSelBtn, rmSelBtn,
             status),
           box)),
       prev);
