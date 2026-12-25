@@ -379,8 +379,8 @@ pub fn list_event_logs() -> Result<Vec<String>, String> {
 /// Task entry point: `eventlog.clear` — clear a specific event log.
 pub fn eventlog_clear_task(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let log = args.str_or("log", "Security");
-    let result = clear_log(log)?;
-    Ok((result, vec![("log", upk::s(log))]))
+    let result = clear_log(&log)?;
+    Ok((result, vec![("log", upk::s(&log))]))
 }
 
 /// Task entry point: `eventlog.clear_all` — clear all standard logs.
@@ -398,7 +398,7 @@ pub fn eventlog_clear_by_source_task(args: &Value) -> Result<(String, Vec<(&'sta
     let log = args.str_or("log", "Security");
     let source = args.str_or("source", "Sysmon");
     let result = clear_log_by_source(&log, &source)?;
-    Ok((result, vec![("log", upk::s(log)), ("source", upk::s(source))]))
+    Ok((result, vec![("log", upk::s(&log)), ("source", upk::s(source))]))
 }
 
 /// Task entry point: `eventlog.clear_before_time` — clear events before timestamp.
@@ -406,15 +406,15 @@ pub fn eventlog_clear_before_time_task(args: &Value) -> Result<(String, Vec<(&'s
     let log = args.str_or("log", "Security");
     let before = args.u64_or("before_epoch", 0);
     let result = clear_log_before_time(&log, before)?;
-    Ok((result, vec![("log", upk::s(log)), ("before_epoch", upk::u(before))]))
+    Ok((result, vec![("log", upk::s(&log)), ("before_epoch", upk::u(before))]))
 }
 
 /// Task entry point: `eventlog.delete_by_id` — delete events by ID.
 pub fn eventlog_delete_by_id_task(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let log = args.str_or("log", "Security");
     let event_id = args.u64_or("event_id", 4624) as u32;
-    let result = delete_events_by_id(log, event_id)?;
-    Ok((result, vec![("log", upk::s(log)), ("event_id", upk::u(event_id as u64))]))
+    let result = delete_events_by_id(&log, event_id)?;
+    Ok((result, vec![("log", upk::s(&log)), ("event_id", upk::u(event_id as u64))]))
 }
 
 /// Task entry point: `eventlog.delete_by_ids` — delete events by multiple IDs.
@@ -428,8 +428,8 @@ pub fn eventlog_delete_by_ids_task(args: &Value) -> Result<(String, Vec<(&'stati
     if ids.is_empty() {
         return Err("eventlog.delete_by_ids needs non-empty args.event_ids (comma-separated)".to_string());
     }
-    let result = delete_events_by_ids(log, &ids)?;
-    Ok((result, vec![("log", upk::s(log)), ("event_ids", upk::s(ids_str))]))
+    let result = delete_events_by_ids(&log, &ids)?;
+    Ok((result, vec![("log", upk::s(&log)), ("event_ids", upk::s(&ids_str))]))
 }
 
 /// Task entry point: `eventlog.list` — list event logs.
@@ -443,14 +443,14 @@ pub fn eventlog_list_task(_args: &Value) -> Result<(String, Vec<(&'static str, V
 pub fn eventlog_stats_task(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let log = args.str_or("log", "Security");
     let manager = EventLogManager::new();
-    match manager.log_stats(log) {
+    match manager.log_stats(&log) {
         Ok(Some(info)) => {
             let out = format!(
                 "log={} records={} size={} bytes oldest={} newest={}",
                 info.name, info.record_count, info.size, info.oldest_record, info.newest_record
             );
             Ok((out, vec![
-                ("log", upk::s(log)),
+                ("log", upk::s(&log)),
                 ("record_count", upk::u(info.record_count as u64)),
                 ("size", upk::u(info.size)),
             ]))
@@ -502,8 +502,8 @@ mod tests {
         #[cfg(windows)]
         {
             if let Ok((_, extra)) = result {
-                assert!(extra.iter().any(|(k, _)| k == "log"));
-                assert!(extra.iter().any(|(k, _)| k == "event_id"));
+                assert!(extra.iter().any(|(k, _)| *k == "log"));
+                assert!(extra.iter().any(|(k, _)| *k == "event_id"));
             }
         }
     }
@@ -546,7 +546,7 @@ mod tests {
         #[cfg(windows)]
         {
             if let Ok((_, extra)) = result {
-                assert!(extra.iter().any(|(k, _)| k == "log"));
+                assert!(extra.iter().any(|(k, _)| *k == "log"));
             }
         }
     }

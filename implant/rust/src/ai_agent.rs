@@ -497,21 +497,21 @@ mod tests {
         let result = analyze_task(&Value::Map(Default::default()));
         assert!(result.is_ok());
         let (_, extra) = result.unwrap();
-        assert!(extra.iter().any(|(k, _)| k == "confidence_score"));
+        assert!(extra.iter().any(|(k, _)| *k == "confidence_score"));
     }
 
     #[test]
     fn suggest_task_returns_confidence() {
         let result = suggest_task(&Value::Map(Default::default())).unwrap();
         let (_, extra) = result;
-        assert!(extra.iter().any(|(k, _)| k == "confidence_score"));
+        assert!(extra.iter().any(|(k, _)| *k == "confidence_score"));
     }
 
     #[test]
     fn ai_session_task_returns_fields() {
         let result = ai_session_task(&Value::Map(Default::default())).unwrap();
         let (_, extra) = result;
-        assert!(extra.iter().any(|(k, _)| k == "turn"));
-        assert!(extra.iter().any(|(k, _)| k == "suggestion_count"));
+        assert!(extra.iter().any(|(k, _)| *k == "turn"));
+        assert!(extra.iter().any(|(k, _)| *k == "suggestion_count"));
     }
 }

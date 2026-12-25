@@ -355,8 +355,8 @@ fn receive_icmp() -> Result<String, String> {
 pub fn icmp_heartbeat(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let target = args.str_or("target", "127.0.0.1");
     let data = b"umbra-hb";
-    let result = send_icmp(target, data)?;
-    Ok((result, vec![("target", upk::s(target)), ("kind", upk::s("heartbeat"))]))
+    let result = send_icmp(&target, data)?;
+    Ok((result, vec![("target", upk::s(&target)), ("kind", upk::s("heartbeat"))]))
 }
 
 /// Task entry point: `icmp.send` — send data via ICMP echo request.
@@ -364,8 +364,8 @@ pub fn icmp_send_task(args: &Value) -> Result<(String, Vec<(&'static str, Value)
     let target = args.str_or("target", "127.0.0.1");
     let data = args.str_or("data", "umbra-ping");
     let encoded = encode_data(data.as_bytes());
-    let result = send_icmp(target, encoded.as_bytes())?;
-    Ok((result, vec![("target", upk::s(target)), ("encoded", upk::u(1))]))
+    let result = send_icmp(&target, encoded.as_bytes())?;
+    Ok((result, vec![("target", upk::s(&target)), ("encoded", upk::u(1))]))
 }
 
 /// Task entry point: `icmp.recv` — receive ICMP echo reply.
@@ -392,7 +392,7 @@ pub fn icmp_session_task(args: &Value) -> Result<(String, Vec<(&'static str, Val
                 format!("ICMP session created: id={identifier}, target={ip}, active=true"),
                 vec![
                     ("identifier", upk::u(identifier as u64)),
-                    ("target", upk::s(target)),
+                    ("target", upk::s(&target)),
                     ("active", upk::u(1)),
                 ],
             ));
@@ -535,7 +535,7 @@ mod tests {
     fn icmp_send_task_returns_target_field() {
         let result = icmp_send_task(&Value::Map(Default::default())).unwrap();
         let (_, extra) = result;
-        assert!(extra.iter().any(|(k, _)| k == "target"));
+        assert!(extra.iter().any(|(k, _)| *k == "target"));
     }
 
     #[test]
@@ -554,8 +554,8 @@ mod tests {
     fn icmp_heartbeat_task_returns_fields() {
         let result = icmp_heartbeat(&Value::Map(Default::default())).unwrap();
         let (_, extra) = result;
-        assert!(extra.iter().any(|(k, _)| k == "target"));
-        assert!(extra.iter().any(|(k, _)| k == "kind"));
+        assert!(extra.iter().any(|(k, _)| *k == "target"));
+        assert!(extra.iter().any(|(k, _)| *k == "kind"));
     }
 
     #[test]
@@ -566,9 +566,9 @@ mod tests {
         let args = Value::Map(fields);
         let result = icmp_session_task(&args).unwrap();
         let (_, extra) = result;
-        assert!(extra.iter().any(|(k, _)| k == "identifier"));
-        assert!(extra.iter().any(|(k, _)| k == "target"));
-        assert!(extra.iter().any(|(k, _)| k == "active"));
+        assert!(extra.iter().any(|(k, _)| *k == "identifier"));
+        assert!(extra.iter().any(|(k, _)| *k == "target"));
+        assert!(extra.iter().any(|(k, _)| *k == "active"));
     }
 
     #[test]

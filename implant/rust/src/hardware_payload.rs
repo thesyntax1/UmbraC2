@@ -1017,7 +1017,7 @@ mod tests {
         assert!(result.is_ok());
         let (out, extra) = result.unwrap();
         assert!(!out.is_empty());
-        assert!(extra.iter().any(|(k, _)| k == "kind"));
+        assert!(extra.iter().any(|(k, _)| *k == "kind"));
     }
 
     #[test]
@@ -1062,8 +1062,8 @@ mod tests {
         let args = Value::Map(fields);
         let result = hardware_compile_task(&args).unwrap();
         let (_, extra) = result;
-        assert!(extra.iter().any(|(k, _)| k == "report_bytes"));
-        assert!(extra.iter().any(|(k, _)| k == "hid_report_hex"));
+        assert!(extra.iter().any(|(k, _)| *k == "report_bytes"));
+        assert!(extra.iter().any(|(k, _)| *k == "hid_report_hex"));
     }
 
     #[test]
@@ -1074,8 +1074,8 @@ mod tests {
         let args = Value::Map(fields);
         let result = hardware_obfuscate_task(&args).unwrap();
         let (_, extra) = result;
-        assert!(extra.iter().any(|(k, _)| k == "method"));
-        assert!(extra.iter().any(|(k, _)| k == "length"));
+        assert!(extra.iter().any(|(k, _)| *k == "method"));
+        assert!(extra.iter().any(|(k, _)| *k == "length"));
     }
 
     #[test]
@@ -1087,7 +1087,7 @@ mod tests {
         let args = Value::Map(fields);
         let result = hardware_ducky(&args).unwrap();
         let (_, extra) = result;
-        assert!(extra.iter().any(|(k, _)| k == "obfuscation"));
+        assert!(extra.iter().any(|(k, _)| *k == "obfuscation"));
     }
 
     #[test]

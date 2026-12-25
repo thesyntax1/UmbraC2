@@ -699,7 +699,7 @@ mod tests {
     fn scan_returns_verdict_and_risk() {
         let (out, extra) = scan().unwrap();
         assert!(!out.is_empty());
-        assert!(extra.iter().any(|(k, _)| k == "verdict" || k == "total_risk" || k == "cloud_found" || k == "container_found" || k == "cicd_found"));
+        assert!(extra.iter().any(|(k, _)| *k == "verdict" || *k == "total_risk" || *k == "cloud_found" || *k == "container_found" || *k == "cicd_found"));
     }
 
     #[test]
@@ -708,7 +708,7 @@ mod tests {
         assert!(out.contains("AWS"));
         assert!(out.contains("Azure"));
         assert!(out.contains("GCP"));
-        assert!(extra.iter().any(|(k, _)| k == "metadata_found"));
+        assert!(extra.iter().any(|(k, _)| *k == "metadata_found"));
     }
 
     #[test]
@@ -716,7 +716,7 @@ mod tests {
         let (out, extra) = cicd_supplychain_task(&Value::Map(Default::default())).unwrap();
         assert!(out.contains("CI/CD"));
         assert!(out.contains("Package"));
-        assert!(extra.iter().any(|(k, _)| k == "supplychain_found"));
+        assert!(extra.iter().any(|(k, _)| *k == "supplychain_found"));
     }
 
     #[test]
@@ -725,6 +725,6 @@ mod tests {
         assert!(out.contains("Docker"));
         assert!(out.contains("Indicators"));
         assert!(out.contains("K8s SA"));
-        assert!(extra.iter().any(|(k, _)| k == "escape_found"));
+        assert!(extra.iter().any(|(k, _)| *k == "escape_found"));
     }
 }

@@ -589,7 +589,7 @@ mod tests {
         let result = lotl_slack(&args);
         assert!(result.is_ok());
         let (_, extra) = result.unwrap();
-        assert!(extra.iter().any(|(k, _)| k == "channel"));
+        assert!(extra.iter().any(|(k, _)| *k == "channel"));
     }
 
     #[test]
@@ -602,7 +602,7 @@ mod tests {
         let result = lotl_slack(&args);
         assert!(result.is_ok());
         let (_, extra) = result.unwrap();
-        assert!(extra.iter().any(|(k, _)| k == "encoding"));
+        assert!(extra.iter().any(|(k, _)| *k == "encoding"));
     }
 
     #[test]
@@ -639,8 +639,8 @@ mod tests {
         let args = Value::Map(fields);
         let result = lotl_beacon_task(&args).unwrap();
         let (_, extra) = result;
-        assert!(extra.iter().any(|(k, _)| k == "channel"));
-        assert!(extra.iter().any(|(k, _)| k == "active"));
+        assert!(extra.iter().any(|(k, _)| *k == "channel"));
+        assert!(extra.iter().any(|(k, _)| *k == "active"));
     }
 
     #[test]
@@ -659,8 +659,8 @@ mod tests {
         let args = Value::Map(fields);
         let result = lotl_rotate_task(&args).unwrap();
         let (_, extra) = result;
-        assert!(extra.iter().any(|(k, _)| k == "previous"));
-        assert!(extra.iter().any(|(k, _)| k == "next"));
+        assert!(extra.iter().any(|(k, _)| *k == "previous"));
+        assert!(extra.iter().any(|(k, _)| *k == "next"));
     }
 
     #[test]
@@ -693,7 +693,7 @@ mod tests {
         assert!(out.contains("slack"));
         assert!(out.contains("discord"));
         assert!(out.contains("telegram"));
-        assert!(extra.iter().any(|(k, _)| k == "channels"));
+        assert!(extra.iter().any(|(k, _)| *k == "channels"));
     }
 
     #[test]

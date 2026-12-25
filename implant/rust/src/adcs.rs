@@ -470,7 +470,7 @@ pub fn scan_adcs(ldap_url: &str) -> Result<(String, Vec<(&'static str, Value)>),
     let extra = vec![
         ("templates_found", upk::u(templates.len() as u64)),
         ("vulnerabilities_found", upk::u(results.len() as u64)),
-        ("total_risk", upk::u(scanner.total_risk())),
+        ("total_risk", upk::u(scanner.total_risk() as u64)),
     ];
     Ok((out, extra))
 }
@@ -811,7 +811,7 @@ mod tests {
         assert!(out.contains("ADCS"));
         assert!(out.contains("ESC1"));
         assert!(out.contains("ESC11"));
-        assert!(extra.iter().any(|(k, _)| k == "checks"));
+        assert!(extra.iter().any(|(k, _)| *k == "checks"));
     }
 
     #[test]

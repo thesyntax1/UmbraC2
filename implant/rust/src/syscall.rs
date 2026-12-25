@@ -222,19 +222,19 @@ fn get_ntdll_base() -> Result<usize, String> {
 fn find_export(base: usize, name: &str) -> Result<usize, String> {
     // Minimal PE export directory parsing.
     let dos_header = base as *const u8;
-    let e_lfanew = unsafe { *(dos_header.offset(0x3c) as *const u32) as usize };
+    let e_lfanew = unsafe { *((dos_header + 0x3c) as *const u32) as usize };
     let nt_headers = base + e_lfanew;
     // Optional header magic (offset 0x18 from NT headers) -> export directory
     // data directory index 0, at NT headers + 0x88 + 0*8 = 0x88.
-    let export_dir_rva = unsafe { *(nt_headers.offset(0x88) as *const u32) as usize };
+    let export_dir_rva = unsafe { *((nt_headers + 0x88) as *const u32) as usize };
     if export_dir_rva == 0 {
         return Err("no export directory".to_string());
     }
     let export_dir = base + export_dir_rva;
-    let num_names = unsafe { *(export_dir.offset(0x14) as *const u32) as usize };
-    let names_rva = unsafe { *(export_dir.offset(0x20) as *const u32) as usize };
-    let funcs_rva = unsafe { *(export_dir.offset(0x1c) as *const u32) as usize };
-    let ordinals_rva = unsafe { *(export_dir.offset(0x24) as *const u32) as usize };
+    let num_names = unsafe { *((export_dir + 0x14) as *const u32) as usize };
+    let names_rva = unsafe { *((export_dir + 0x20) as *const u32) as usize };
+    let funcs_rva = unsafe { *((export_dir + 0x1c) as *const u32) as usize };
+    let ordinals_rva = unsafe { *((export_dir + 0x24) as *const u32) as usize };
 
     for i in 0..num_names {
         let name_rva = unsafe { *((base + names_rva + i * 4) as *const u32) as usize };
@@ -609,8 +609,8 @@ mod tests {
         {
             let result = syscall_stub_task(&Value::Map(Default::default()));
             if let Ok((_, extra)) = result {
-                assert!(extra.iter().any(|(k, _)| k == "stub_hex"));
-                assert!(extra.iter().any(|(k, _)| k == "stub_len"));
+                assert!(extra.iter().any(|(k, _)| *k == "stub_hex"));
+                assert!(extra.iter().any(|(k, _)| *k == "stub_len"));
             }
         }
     }
@@ -621,6 +621,6 @@ mod tests {
         assert!(result
             .1
             .iter()
-            .any(|(k, _)| k == "windows_only"));
+            .any(|(k, _)| *k == "windows_only"));
     }
 }
