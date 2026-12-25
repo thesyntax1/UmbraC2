@@ -4091,10 +4091,14 @@ function tasksPanel(rows, draw) {
   const stateFilter = el("select", { onchange: () => renderTaskRows() },
     ["all", "pending", "queued", "running", "delivered", "claimed", "done", "failed", "dead", "error"]
       .map((v) => el("option", { value: v }, v)));
+  const agentFilter = el("select", { onchange: () => renderTaskRows() },
+    ["all", ...new Set(rows.map((t) => t.agent_id).filter(Boolean))]
+      .map((v) => el("option", { value: v }, v === "all" ? "all agents" : v)));
   function renderTaskRows() {
     const f = stateFilter.value || "all";
-    const shown = rows.filter((t) => f === "all"
-      || String(t.state || "").toLowerCase() === f).slice(0, 60);
+    const fa = agentFilter.value || "all";
+    const shown = rows.filter((t) => (f === "all" || String(t.state || "").toLowerCase() === f)
+      && (fa === "all" || (t.agent_id || "") === fa)).slice(0, 60);
     countEl.textContent = String(shown.length);
     taskBody.replaceChildren(...shown.map((t) => el("tr", {},
       pickCell(t),
@@ -4112,7 +4116,7 @@ function tasksPanel(rows, draw) {
   return el("div", { class: "panel" },
     el("h3", {}, "tasks", countEl),
     el("div", { class: "body" },
-      el("div", { class: "row", style: "margin-bottom:8px" }, cancelSelBtn, retrySelBtn, claimSelBtn, releaseSelBtn, stateFilter,
+      el("div", { class: "row", style: "margin-bottom:8px" }, cancelSelBtn, retrySelBtn, claimSelBtn, releaseSelBtn, stateFilter, agentFilter,
         el("span", { class: "sub" }, "tick actionable rows, then act \u2014 selection clears when the list refreshes")),
       rows.length ? el("table", {},
         el("thead", {}, el("tr", {}, [...cols, ""].map((c) => el("th", {}, c)))),
@@ -4823,6 +4827,7 @@ VIEWS.loot = (view) => areaPage(view, "Loot & artifacts",
       dlSelBtn.textContent = "download selected" + (n ? " (" + n + ")" : "");
       rmSelBtn.textContent = "remove selected" + (n ? " (" + n + ")" : "");
       vfSelBtn.textContent = "verify selected" + (n ? " (" + n + ")" : "");
+      psSelBtn.textContent = "push selected" + (n ? " (" + n + ")" : "");
     }
     function lootPickCell(a) {
       const cb = el("input", { type: "checkbox", onchange: (ev) => {
@@ -4870,6 +4875,48 @@ VIEWS.loot = (view) => areaPage(view, "Loot & artifacts",
           status.textContent = summary;
         });
     }
+    function bulkPush() {
+      const targets = lootEligible();
+      if (!targets.length) { status.textContent = "nothing selected to push"; return; }
+      const sel = el("select", {});
+      const pathIn = el("input", { placeholder: "dest path (blank = server default per file; same path for every file)" });
+      const pstatus = el("span", { class: "sub" }, "loading agents\u2026");
+      const head = el("div", { class: "panel", style: "margin-top:12px" },
+        el("h3", {}, "push " + targets.length + " artifacts to a host"),
+        el("div", { class: "body" },
+          el("div", { class: "row" },
+            el("span", { class: "sub" }, "agent"), sel,
+            el("span", { class: "sub" }, "path"), pathIn,
+            el("button", { class: "btn primary", onclick: async () => {
+              const agent = sel.value;
+              if (!agent) { pstatus.textContent = "no agent selected"; return; }
+              pstatus.textContent = "pushing\u2026";
+              let ok = 0, bad = 0;
+              for (const a of targets) {
+                try {
+                  const r = await artCall("artifact.push",
+                    { name: a.name, agent, path: pathIn.value.trim() });
+                  if (r && r.ok === false) throw new Error(r.error || "the server refused the push");
+                  ok++;
+                } catch (e) { bad++; }
+              }
+              pstatus.textContent = "pushed " + ok + " of " + targets.length
+                + (bad ? " \u00b7 " + bad + " refused" : "");
+            } }, "push them"),
+            pstatus)));
+      prev.replaceChildren(head);
+      (async () => {
+        try {
+          const r = await api("/api/command", { body: { command: "agents", rpc: "agents.list", args: {} } });
+          const fleet = ((r.data || {}).agents) || [];
+          sel.replaceChildren(...fleet.map((x) => {
+            const id = x.id || x.agent_id || "";
+            return el("option", { value: id }, id + " \u00b7 " + (x.host || x.hostname || "?"));
+          }));
+          pstatus.textContent = fleet.length ? "" : "no agents connected";
+        } catch (e) { pstatus.textContent = "agents: " + e.message; }
+      })();
+    }
     async function bulkVerify() {
       const targets = lootEligible();
       if (!targets.length) { status.textContent = "nothing selected to verify"; return; }
@@ -4887,6 +4934,7 @@ VIEWS.loot = (view) => areaPage(view, "Loot & artifacts",
     const dlSelBtn = el("button", { class: "btn", onclick: () => bulkDownload() }, "download selected");
     const rmSelBtn = el("button", { class: "btn danger", onclick: () => bulkRemove() }, "remove selected");
     const vfSelBtn = el("button", { class: "btn", onclick: () => bulkVerify() }, "verify selected");
+    const psSelBtn = el("button", { class: "btn", onclick: () => bulkPush() }, "push selected");
     function render() {
       box.replaceChildren();
       if (rows === null) return;
@@ -4932,7 +4980,7 @@ VIEWS.loot = (view) => areaPage(view, "Loot & artifacts",
             el("button", { class: "btn", onclick: () => load() }, "refresh"),
             filterIn,
             el("button", { class: "btn", onclick: () => verify("") }, "check all hashes"),
-            dlSelBtn, rmSelBtn, vfSelBtn,
+            dlSelBtn, rmSelBtn, vfSelBtn, psSelBtn,
             status),
           box)),
       prev);

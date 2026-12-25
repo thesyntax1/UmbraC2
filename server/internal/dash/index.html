@@ -344,6 +344,7 @@
       <button type="button" id="taskReleaseSel">release selected</button>
       <span id="taskSelNote" class="dim"></span>
       <select id="taskStateFilter"><option value="all">all</option><option value="pending">pending</option><option value="queued">queued</option><option value="running">running</option><option value="delivered">delivered</option><option value="claimed">claimed</option><option value="done">done</option><option value="failed">failed</option><option value="dead">dead</option><option value="error">error</option></select>
+      <select id="taskAgentFilter"></select>
     </div>
     <div class="scroll">
       <table id="tasks">
@@ -580,6 +581,7 @@
     <button type="button" id="lootDlSel">download selected</button>
     <button type="button" id="lootRmSel">remove selected</button>
     <button type="button" id="lootVfSel">verify selected</button>
+    <button type="button" id="lootPsSel">push selected</button>
     <div id="lootTable"></div>
     <div id="lootPrev"></div>
   </section>
@@ -806,10 +808,30 @@
       taskChecks = [];
       var filterSel = document.getElementById("taskStateFilter");
       var filterVal = filterSel ? String(filterSel.value || "all") : "all";
+      var agentFilterSel = document.getElementById("taskAgentFilter");
+      var seenAgents = {}, agentVals = [];
+      (data.tasks || []).forEach(function (t) {
+        if (t.agent_id && !seenAgents[t.agent_id]) { seenAgents[t.agent_id] = 1; agentVals.push(t.agent_id); }
+      });
+      if (agentFilterSel) {
+        var prevAgent = String(agentFilterSel.value || "all");
+        while (agentFilterSel.firstChild) { agentFilterSel.removeChild(agentFilterSel.firstChild); }
+        var allOpt = document.createElement("option");
+        allOpt.value = "all"; allOpt.textContent = "all agents";
+        agentFilterSel.appendChild(allOpt);
+        agentVals.forEach(function (av) {
+          var o = document.createElement("option");
+          o.value = av; o.textContent = av;
+          agentFilterSel.appendChild(o);
+        });
+        agentFilterSel.value = agentVals.indexOf(prevAgent) >= 0 ? prevAgent : "all";
+      }
+      var agentVal = agentFilterSel ? String(agentFilterSel.value || "all") : "all";
       body.textContent = "";
       (data.tasks || []).forEach(function (t) {
         var row = el("tr");
-        if (filterVal !== "all" && String(t.state || "").toLowerCase() !== filterVal) { return; }
+        if ((filterVal !== "all" && String(t.state || "").toLowerCase() !== filterVal)
+          || (agentVal !== "all" && String(t.agent_id || "") !== agentVal)) { return; }
         var pickCell = el("td");
         var rowState = String(t.state || "").toLowerCase();
         if (rowState === "pending" || rowState === "queued" || rowState === "running"
@@ -3862,6 +3884,48 @@
     });
   }
 
+  function bulkPushLoot() {
+    var names = pickedLootNames();
+    if (!names.length) { lootState("nothing selected to push"); return; }
+    var prev = document.getElementById("lootPrev");
+    if (!prev) { return; }
+    clearNode(prev);
+    var sel = document.createElement("select");
+    (currentAgents || []).forEach(function (x) {
+      var o = document.createElement("option");
+      o.value = x.id || "";
+      o.textContent = (x.id || "?") + " \u00b7 " + (x.host || "?");
+      sel.appendChild(o);
+    });
+    var pathIn = toolInput("dest path (blank = server default per file; same path for every file)");
+    var st = el("span", (currentAgents && currentAgents.length) ? "" : "no agents connected", "dim");
+    var head = el("div", null, "toolsec");
+    head.appendChild(el("h4", "push " + names.length + " artifacts to a host", "tooltitle"));
+    var row = toolRow();
+    row.appendChild(el("span", "agent", "dim"));
+    row.appendChild(sel);
+    row.appendChild(el("span", "path", "dim"));
+    row.appendChild(pathIn);
+    row.appendChild(elb("button", "push them", "", function () {
+      if (!sel.value) { st.textContent = "no agent selected"; return; }
+      st.textContent = "pushing\u2026";
+      var chain = Promise.resolve(), ok = 0, bad = 0;
+      names.forEach(function (name) {
+        chain = chain.then(function () {
+          return rpc("artifact.push", { name: name, agent: sel.value, path: pathIn.value.trim() })
+            .then(function () { ok++; })
+            .catch(function () { bad++; });
+        });
+      });
+      chain.then(function () {
+        st.textContent = "pushed " + ok + " of " + names.length + (bad ? " \u00b7 " + bad + " refused" : "");
+      });
+    }));
+    row.appendChild(st);
+    head.appendChild(row);
+    prev.appendChild(head);
+  }
+
   function bulkVerifyLoot() {
     var names = pickedLootNames();
     if (!names.length) { lootState("nothing selected to verify"); return; }
@@ -3885,6 +3949,8 @@
   if (lootRmSelBtn) { lootRmSelBtn.addEventListener("click", function () { bulkRemoveLoot(); }); }
   var lootVfSelBtn = document.getElementById("lootVfSel");
   if (lootVfSelBtn) { lootVfSelBtn.addEventListener("click", function () { bulkVerifyLoot(); }); }
+  var lootPsSelBtn = document.getElementById("lootPsSel");
+  if (lootPsSelBtn) { lootPsSelBtn.addEventListener("click", function () { bulkPushLoot(); }); }
 
   var taskCancelSelBtn = document.getElementById("taskCancelSel");
   if (taskCancelSelBtn) { taskCancelSelBtn.addEventListener("click", function () { bulkTaskAct("cancel"); }); }
@@ -3896,6 +3962,8 @@
   if (taskReleaseSelBtn) { taskReleaseSelBtn.addEventListener("click", function () { bulkTaskAct("release"); }); }
   var taskFilterSel = document.getElementById("taskStateFilter");
   if (taskFilterSel) { taskFilterSel.addEventListener("change", function () { refreshTasks(); }); }
+  var taskAgentFilterSel = document.getElementById("taskAgentFilter");
+  if (taskAgentFilterSel) { taskAgentFilterSel.addEventListener("change", function () { refreshTasks(); }); }
 
   var lootFilterEl = document.getElementById("lootFilter");
   if (lootFilterEl) {

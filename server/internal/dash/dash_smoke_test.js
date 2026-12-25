@@ -233,6 +233,7 @@ async function fakeFetch(url, opts) {
     { id: "t-old1", agent_id: "agent-mock-1", kind: "triage", state: "failed", created: "2026-01-01T09:00:00Z" },
     { id: "t-old2", agent_id: "agent-mock-1", kind: "shell", state: "pending", created: "2026-01-01T09:05:00Z" },
     { id: "t-old3", agent_id: "agent-mock-1", kind: "shell", state: "claimed", created: "2026-01-01T09:10:00Z" },
+    { id: "t-old4", agent_id: "agent-other", kind: "shell", state: "done", created: "2026-01-01T09:15:00Z" },
   ] });
   if (url === "/api/stats") return reply({ agents: 1, tasks: 0, operators: 1, uptime_s: 5 });
   if (url === "/api/task") {
@@ -481,6 +482,24 @@ async function main() {
   check("bulk verify queues artifact.verify for the selected artifact",
     !!bulkVfCall && bulkVfCall.args.name === "notes.txt", JSON.stringify(bulkVfCall));
 
+
+  const bulkPsBtn = doc.getElementById("lootPsSel");
+  check("bulk push button is wired",
+    !!(bulkPsBtn._listeners.click && bulkPsBtn._listeners.click.length));
+  bulkPsBtn.dispatch("click");
+  await settle();
+  const pushThemBtn = findButton(doc.body, "push them");
+  check("bulk push opens a push panel for the selection", !!pushThemBtn);
+  const pushSelEl = findAll(doc.getElementById("lootPrev"), (el) => el.tagName === "SELECT")[0] || null;
+  if (pushSelEl) pushSelEl.value = "agent-mock-1";
+  const pushMark = rpcCalls.length;
+  if (pushThemBtn) pushThemBtn.dispatch("click");
+  await settle();
+  const bulkPsCall = rpcCalls.slice(pushMark).filter((c) => c.cmd === "artifact.push")[0] || null;
+  check("bulk push queues artifact.push for the selected artifact",
+    !!bulkPsCall && bulkPsCall.args.name === "notes.txt" && bulkPsCall.args.agent === "agent-mock-1",
+    JSON.stringify(bulkPsCall));
+
   const lootBox2 = findAll(doc.body, (el) =>
     el.tagName === "INPUT" && el.type === "checkbox" && el.getAttribute("data-loot") === "notes.txt")[0] || null;
   if (lootBox2) lootBox2.checked = true;
@@ -603,6 +622,20 @@ async function main() {
   const bRelCall = rpcCalls.slice(bRelMark).filter((c) => c.cmd === "task.release")[0] || null;
   check("bulk release queues task.release for the selected claimed task",
     !!bRelCall && bRelCall.args.task_id === "t-old3", JSON.stringify(bRelCall));
+  // Agent filter: narrow to the other agent's task, then back to all.
+  const taskAgentFilterEl = doc.getElementById("taskAgentFilter");
+  taskAgentFilterEl.value = "agent-other";
+  taskAgentFilterEl.dispatch("change");
+  await settle();
+  const agentFilteredText = (doc.querySelector("#tasks tbody") || { textContent: "" }).textContent;
+  check("agent filter narrows the task list to that agent only",
+    agentFilteredText.indexOf("t-old4") >= 0 && agentFilteredText.indexOf("t-old1") < 0
+      && agentFilteredText.indexOf("t-old2") < 0,
+    agentFilteredText.slice(0, 120));
+  taskAgentFilterEl.value = "all";
+  taskAgentFilterEl.dispatch("change");
+  await settle();
+
 
 
 
