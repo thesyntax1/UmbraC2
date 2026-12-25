@@ -635,6 +635,31 @@ async function main() {
   taskAgentFilterEl.value = "all";
   taskAgentFilterEl.dispatch("change");
   await settle();
+  // Filter-aware CSV export: under the failed filter the file carries
+  // t-old1 only. The sandbox fakes Blob/URL so the real downloadText runs.
+  const taskExportBtn = doc.getElementById("taskExportBtn");
+  check("export filtered csv button is wired",
+    !!(taskExportBtn._listeners.click && taskExportBtn._listeners.click.length));
+  taskFilter.value = "failed";
+  taskFilter.dispatch("change");
+  await settle();
+  const capturedBlobs = [];
+  sandbox.Blob = Blob;
+  sandbox.URL = {
+    createObjectURL: (b) => { capturedBlobs.push(b); return URL.createObjectURL(b); },
+    revokeObjectURL: () => {}
+  };
+  taskExportBtn.dispatch("click");
+  await settle();
+  const csvText2 = capturedBlobs.length ? await capturedBlobs[capturedBlobs.length - 1].text() : "";
+  check("export carries the failed task only under the failed filter",
+    csvText2.indexOf("t-old1") >= 0 && csvText2.indexOf("t-old2") < 0, csvText2.slice(0, 120));
+  check("export downloads as umbra-tasks.csv",
+    findAll(doc.body, (el) => el.tagName === "A" && el.getAttribute("download") === "umbra-tasks.csv").length > 0);
+  taskFilter.value = "all";
+  taskFilter.dispatch("change");
+  await settle();
+
 
 
 

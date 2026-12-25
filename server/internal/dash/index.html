@@ -345,6 +345,7 @@
       <span id="taskSelNote" class="dim"></span>
       <select id="taskStateFilter"><option value="all">all</option><option value="pending">pending</option><option value="queued">queued</option><option value="running">running</option><option value="delivered">delivered</option><option value="claimed">claimed</option><option value="done">done</option><option value="failed">failed</option><option value="dead">dead</option><option value="error">error</option></select>
       <select id="taskAgentFilter"></select>
+      <button type="button" id="taskExportBtn">export filtered csv</button>
     </div>
     <div class="scroll">
       <table id="tasks">
@@ -801,13 +802,25 @@
     });
   }
 
+  function taskFilterVals() {
+    var fs = document.getElementById("taskStateFilter");
+    var as = document.getElementById("taskAgentFilter");
+    return {
+      state: fs ? String(fs.value || "all") : "all",
+      agent: as ? String(as.value || "all") : "all"
+    };
+  }
+
+  function taskMatchesFilters(t, fv) {
+    return (fv.state === "all" || String(t.state || "").toLowerCase() === fv.state)
+      && (fv.agent === "all" || String(t.agent_id || "") === fv.agent);
+  }
+
   function refreshTasks() {
     return api("/api/tasks?limit=50").then(function (data) {
       var body = document.querySelector("#tasks tbody");
       lastTasks = data.tasks || [];
       taskChecks = [];
-      var filterSel = document.getElementById("taskStateFilter");
-      var filterVal = filterSel ? String(filterSel.value || "all") : "all";
       var agentFilterSel = document.getElementById("taskAgentFilter");
       var seenAgents = {}, agentVals = [];
       (data.tasks || []).forEach(function (t) {
@@ -826,12 +839,11 @@
         });
         agentFilterSel.value = agentVals.indexOf(prevAgent) >= 0 ? prevAgent : "all";
       }
-      var agentVal = agentFilterSel ? String(agentFilterSel.value || "all") : "all";
+      var filterVals = taskFilterVals();
       body.textContent = "";
       (data.tasks || []).forEach(function (t) {
         var row = el("tr");
-        if ((filterVal !== "all" && String(t.state || "").toLowerCase() !== filterVal)
-          || (agentVal !== "all" && String(t.agent_id || "") !== agentVal)) { return; }
+        if (!taskMatchesFilters(t, filterVals)) { return; }
         var pickCell = el("td");
         var rowState = String(t.state || "").toLowerCase();
         if (rowState === "pending" || rowState === "queued" || rowState === "running"
@@ -3964,6 +3976,8 @@
   if (taskFilterSel) { taskFilterSel.addEventListener("change", function () { refreshTasks(); }); }
   var taskAgentFilterSel = document.getElementById("taskAgentFilter");
   if (taskAgentFilterSel) { taskAgentFilterSel.addEventListener("change", function () { refreshTasks(); }); }
+  var taskExportBtnEl = document.getElementById("taskExportBtn");
+  if (taskExportBtnEl) { taskExportBtnEl.addEventListener("click", function () { exportTasks(); }); }
 
   var lootFilterEl = document.getElementById("lootFilter");
   if (lootFilterEl) {
@@ -4068,8 +4082,9 @@
   }
 
   function exportTasks() {
+    var fv = taskFilterVals();
     var lines = ["id,agent,kind,state,created"];
-    (lastTasks || []).forEach(function (t) {
+    (lastTasks || []).filter(function (t) { return taskMatchesFilters(t, fv); }).forEach(function (t) {
       lines.push([t.id, t.agent_id, t.kind, t.state,
                   when(t.completed || t.created)].map(csvEscape).join(","));
     });

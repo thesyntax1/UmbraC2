@@ -4094,11 +4094,14 @@ function tasksPanel(rows, draw) {
   const agentFilter = el("select", { onchange: () => renderTaskRows() },
     ["all", ...new Set(rows.map((t) => t.agent_id).filter(Boolean))]
       .map((v) => el("option", { value: v }, v === "all" ? "all agents" : v)));
-  function renderTaskRows() {
+  function filteredRows() {
     const f = stateFilter.value || "all";
     const fa = agentFilter.value || "all";
-    const shown = rows.filter((t) => (f === "all" || String(t.state || "").toLowerCase() === f)
-      && (fa === "all" || (t.agent_id || "") === fa)).slice(0, 60);
+    return rows.filter((t) => (f === "all" || String(t.state || "").toLowerCase() === f)
+      && (fa === "all" || (t.agent_id || "") === fa));
+  }
+  function renderTaskRows() {
+    const shown = filteredRows().slice(0, 60);
     countEl.textContent = String(shown.length);
     taskBody.replaceChildren(...shown.map((t) => el("tr", {},
       pickCell(t),
@@ -4112,11 +4115,29 @@ function tasksPanel(rows, draw) {
       rowActions(t))));
   }
   renderTaskRows();
+  function csvCell(v) {
+    const s = String(v ?? "");
+    return /[",\n]/.test(s) ? "\"" + s.replace(/"/g, "\"\"") + "\"" : s;
+  }
+  function exportTasksCsv() {
+    const list = filteredRows();
+    const lines = ["id,agent,kind,state,created"];
+    for (const t of list) {
+      lines.push([t.id ?? "", t.agent_id ?? "", t.kind ?? "", t.state ?? "", t.created ?? ""]
+        .map(csvCell).join(","));
+    }
+    const url = URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "text/csv" }));
+    const link = el("a", { href: url, download: "umbra-tasks.csv" });
+    document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    status.textContent = "exported " + list.length + " task(s) to umbra-tasks.csv";
+  }
+  const exportBtn = el("button", { class: "btn", onclick: exportTasksCsv }, "export filtered csv");
   const cols = ["", "id", "agent_id", "kind", "state", "created"];
   return el("div", { class: "panel" },
     el("h3", {}, "tasks", countEl),
     el("div", { class: "body" },
-      el("div", { class: "row", style: "margin-bottom:8px" }, cancelSelBtn, retrySelBtn, claimSelBtn, releaseSelBtn, stateFilter, agentFilter,
+      el("div", { class: "row", style: "margin-bottom:8px" }, cancelSelBtn, retrySelBtn, claimSelBtn, releaseSelBtn, stateFilter, agentFilter, exportBtn,
         el("span", { class: "sub" }, "tick actionable rows, then act \u2014 selection clears when the list refreshes")),
       rows.length ? el("table", {},
         el("thead", {}, el("tr", {}, [...cols, ""].map((c) => el("th", {}, c)))),
