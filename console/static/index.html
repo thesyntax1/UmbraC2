@@ -4078,24 +4078,37 @@ function tasksPanel(rows, draw) {
     }
     return cell;
   }
+  const countEl = el("span", { class: "n" }, String(rows.length));
+  const taskBody = el("tbody", {});
+  const stateFilter = el("select", { onchange: () => renderTaskRows() },
+    ["all", "pending", "queued", "running", "delivered", "claimed", "done", "failed", "dead", "error"]
+      .map((v) => el("option", { value: v }, v)));
+  function renderTaskRows() {
+    const f = stateFilter.value || "all";
+    const shown = rows.filter((t) => f === "all"
+      || String(t.state || "").toLowerCase() === f).slice(0, 60);
+    countEl.textContent = String(shown.length);
+    taskBody.replaceChildren(...shown.map((t) => el("tr", {},
+      pickCell(t),
+      el("td", { class: "mono" }, esc(t.id ?? "—")),
+      el("td", {}, t.agent_id
+        ? el("a", { href: "#", class: "mono", onclick: (e) => { e.preventDefault(); go("agent", { agent: t.agent_id }); } }, esc(t.agent_id))
+        : esc("—")),
+      el("td", {}, esc(t.kind ?? "—")),
+      el("td", {}, pill(t.state || "?", String(t.state).toLowerCase() === "alive" || t.state === "a" ? "ok" : "out")),
+      el("td", {}, esc(t.created ?? "—")),
+      rowActions(t))));
+  }
+  renderTaskRows();
   const cols = ["", "id", "agent_id", "kind", "state", "created"];
   return el("div", { class: "panel" },
-    el("h3", {}, "tasks", el("span", { class: "n" }, String(rows.length))),
+    el("h3", {}, "tasks", countEl),
     el("div", { class: "body" },
-      el("div", { class: "row", style: "margin-bottom:8px" }, cancelSelBtn, retrySelBtn,
+      el("div", { class: "row", style: "margin-bottom:8px" }, cancelSelBtn, retrySelBtn, stateFilter,
         el("span", { class: "sub" }, "tick actionable rows, then act \u2014 selection clears when the list refreshes")),
       rows.length ? el("table", {},
         el("thead", {}, el("tr", {}, [...cols, ""].map((c) => el("th", {}, c)))),
-        el("tbody", {}, rows.slice(0, 60).map((t) => el("tr", {},
-          pickCell(t),
-          el("td", { class: "mono" }, esc(t.id ?? "—")),
-          el("td", {}, t.agent_id
-            ? el("a", { href: "#", class: "mono", onclick: (e) => { e.preventDefault(); go("agent", { agent: t.agent_id }); } }, esc(t.agent_id))
-            : esc("—")),
-          el("td", {}, esc(t.kind ?? "—")),
-          el("td", {}, pill(t.state || "?", String(t.state).toLowerCase() === "alive" || t.state === "a" ? "ok" : "out")),
-          el("td", {}, esc(t.created ?? "—")),
-          rowActions(t))))) : el("div", { class: "empty" }, "nothing yet"),
+        taskBody) : el("div", { class: "empty" }, "nothing yet"),
       el("div", { class: "row", style: "margin-top:8px" }, status),
       out));
 }
@@ -4801,6 +4814,7 @@ VIEWS.loot = (view) => areaPage(view, "Loot & artifacts",
       const n = lootEligible().length;
       dlSelBtn.textContent = "download selected" + (n ? " (" + n + ")" : "");
       rmSelBtn.textContent = "remove selected" + (n ? " (" + n + ")" : "");
+      vfSelBtn.textContent = "verify selected" + (n ? " (" + n + ")" : "");
     }
     function lootPickCell(a) {
       const cb = el("input", { type: "checkbox", onchange: (ev) => {
@@ -4848,8 +4862,23 @@ VIEWS.loot = (view) => areaPage(view, "Loot & artifacts",
           status.textContent = summary;
         });
     }
+    async function bulkVerify() {
+      const targets = lootEligible();
+      if (!targets.length) { status.textContent = "nothing selected to verify"; return; }
+      let ok = 0, bad = 0;
+      for (const a of targets) {
+        try {
+          const r = await api("/api/command", { body: { command: "artifact-verify",
+            rpc: "artifact.verify", args: { name: a.name } } });
+          if (r && r.ok === false) bad++; else ok++;
+        } catch (e) { bad++; }
+      }
+      status.textContent = "verified " + ok + " of " + targets.length
+        + (bad ? " \u00b7 " + bad + " refused" : "");
+    }
     const dlSelBtn = el("button", { class: "btn", onclick: () => bulkDownload() }, "download selected");
     const rmSelBtn = el("button", { class: "btn danger", onclick: () => bulkRemove() }, "remove selected");
+    const vfSelBtn = el("button", { class: "btn", onclick: () => bulkVerify() }, "verify selected");
     function render() {
       box.replaceChildren();
       if (rows === null) return;
@@ -4895,7 +4924,7 @@ VIEWS.loot = (view) => areaPage(view, "Loot & artifacts",
             el("button", { class: "btn", onclick: () => load() }, "refresh"),
             filterIn,
             el("button", { class: "btn", onclick: () => verify("") }, "check all hashes"),
-            dlSelBtn, rmSelBtn,
+            dlSelBtn, rmSelBtn, vfSelBtn,
             status),
           box)),
       prev);

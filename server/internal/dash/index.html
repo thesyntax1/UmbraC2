@@ -341,6 +341,7 @@
       <button type="button" id="taskCancelSel">cancel selected</button>
       <button type="button" id="taskRetrySel">retry selected</button>
       <span id="taskSelNote" class="dim"></span>
+      <select id="taskStateFilter"><option value="all">all</option><option value="pending">pending</option><option value="queued">queued</option><option value="running">running</option><option value="delivered">delivered</option><option value="claimed">claimed</option><option value="done">done</option><option value="failed">failed</option><option value="dead">dead</option><option value="error">error</option></select>
     </div>
     <div class="scroll">
       <table id="tasks">
@@ -576,6 +577,7 @@
     <span id="lootState" class="dim"></span>
     <button type="button" id="lootDlSel">download selected</button>
     <button type="button" id="lootRmSel">remove selected</button>
+    <button type="button" id="lootVfSel">verify selected</button>
     <div id="lootTable"></div>
     <div id="lootPrev"></div>
   </section>
@@ -793,9 +795,12 @@
       var body = document.querySelector("#tasks tbody");
       lastTasks = data.tasks || [];
       taskChecks = [];
+      var filterSel = document.getElementById("taskStateFilter");
+      var filterVal = filterSel ? String(filterSel.value || "all") : "all";
       body.textContent = "";
       (data.tasks || []).forEach(function (t) {
         var row = el("tr");
+        if (filterVal !== "all" && String(t.state || "").toLowerCase() !== filterVal) { return; }
         var pickCell = el("td");
         var rowState = String(t.state || "").toLowerCase();
         if (rowState === "pending" || rowState === "queued" || rowState === "running"
@@ -1834,6 +1839,36 @@
     s.appendChild(row4);
     s.appendChild(st);
     s.appendChild(out);
+    var ds = toolSection("store a beacon");
+    var drow = toolRow();
+    var deployIn = document.createElement("input");
+    deployIn.setAttribute("type", "file");
+    var deployName = toolInput("store name (blank = file name)");
+    drow.appendChild(el("span", "beacon file:", "dim"));
+    drow.appendChild(deployIn);
+    drow.appendChild(deployName);
+    drow.appendChild(elb("button", "store beacon", "", function () {
+      var f = deployIn.files && deployIn.files[0];
+      if (!f) { st.textContent = "choose the beacon file first"; return; }
+      var name = deployName.value.trim() || f.name;
+      var reader = new FileReader();
+      reader.onload = function () {
+        var buf = new Uint8Array(reader.result);
+        st.textContent = "storing " + name + " (" + humanSize(buf.length) + ")\u2026";
+        saveToLoot(name, buf).then(function () {
+          modeSel.value = "store";
+          storeIn.value = name;
+          st.textContent = "stored " + name + " (" + humanSize(buf.length)
+            + ") \u2014 the stager below is set to store mode with this name; pick platform/transport and generate";
+        }).catch(function (err) {
+          st.textContent = "store failed: " + err.message;
+        });
+      };
+      reader.readAsArrayBuffer(f);
+    }));
+    ds.appendChild(drow);
+    ds.appendChild(el("div", "stores the beacon in the artifact store in chunks, then flips the stager below to store mode with that name", "dim"));
+    pane.appendChild(ds);
     pane.appendChild(s);
   })();
 
@@ -3806,15 +3841,36 @@
     });
   }
 
+  function bulkVerifyLoot() {
+    var names = pickedLootNames();
+    if (!names.length) { lootState("nothing selected to verify"); return; }
+    lootState("verifying " + names.length + " file(s)\u2026");
+    var chain = Promise.resolve(), ok = 0, bad = 0;
+    names.forEach(function (name) {
+      chain = chain.then(function () {
+        return rpc("artifact.verify", { name: name })
+          .then(function () { ok++; })
+          .catch(function () { bad++; });
+      });
+    });
+    chain.then(function () {
+      lootState("verified " + ok + " of " + names.length + (bad ? " \u00b7 " + bad + " refused" : ""));
+    });
+  }
+
   var lootDlSelBtn = document.getElementById("lootDlSel");
   if (lootDlSelBtn) { lootDlSelBtn.addEventListener("click", function () { bulkDownloadLoot(); }); }
   var lootRmSelBtn = document.getElementById("lootRmSel");
   if (lootRmSelBtn) { lootRmSelBtn.addEventListener("click", function () { bulkRemoveLoot(); }); }
+  var lootVfSelBtn = document.getElementById("lootVfSel");
+  if (lootVfSelBtn) { lootVfSelBtn.addEventListener("click", function () { bulkVerifyLoot(); }); }
 
   var taskCancelSelBtn = document.getElementById("taskCancelSel");
   if (taskCancelSelBtn) { taskCancelSelBtn.addEventListener("click", function () { bulkTaskAct("cancel"); }); }
   var taskRetrySelBtn = document.getElementById("taskRetrySel");
   if (taskRetrySelBtn) { taskRetrySelBtn.addEventListener("click", function () { bulkTaskAct("retry"); }); }
+  var taskFilterSel = document.getElementById("taskStateFilter");
+  if (taskFilterSel) { taskFilterSel.addEventListener("change", function () { refreshTasks(); }); }
 
   var lootFilterEl = document.getElementById("lootFilter");
   if (lootFilterEl) {

@@ -469,6 +469,17 @@ async function main() {
   check("bulk download queues artifact.get for the selected artifact",
     !!bulkDlCall && bulkDlCall.args.name === "notes.txt", JSON.stringify(bulkDlCall));
 
+
+  const bulkVfBtn = doc.getElementById("lootVfSel");
+  check("bulk verify button is wired",
+    !!(bulkVfBtn._listeners.click && bulkVfBtn._listeners.click.length));
+  const vfMark = rpcCalls.length;
+  if (bulkVfBtn) bulkVfBtn.dispatch("click");
+  await settle();
+  const bulkVfCall = rpcCalls.slice(vfMark).filter((c) => c.cmd === "artifact.verify")[0] || null;
+  check("bulk verify queues artifact.verify for the selected artifact",
+    !!bulkVfCall && bulkVfCall.args.name === "notes.txt", JSON.stringify(bulkVfCall));
+
   const lootBox2 = findAll(doc.body, (el) =>
     el.tagName === "INPUT" && el.type === "checkbox" && el.getAttribute("data-loot") === "notes.txt")[0] || null;
   if (lootBox2) lootBox2.checked = true;
@@ -536,6 +547,19 @@ async function main() {
   const bulkRetryCall = rpcCalls.slice(bulkMark2).filter((c) => c.cmd === "task.retry")[0] || null;
   check("bulk retry queues task.retry for the selected failed task",
     !!bulkRetryCall && bulkRetryCall.args.task_id === "t-old1", JSON.stringify(bulkRetryCall));
+  // State filter narrows the rendered list, then back to all.
+  const taskFilter = doc.getElementById("taskStateFilter");
+  taskFilter.value = "failed";
+  taskFilter.dispatch("change");
+  await settle();
+  const filteredText = (doc.querySelector("#tasks tbody") || { textContent: "" }).textContent;
+  check("state filter narrows the task list to failed only",
+    filteredText.indexOf("t-old1") >= 0 && filteredText.indexOf("t-old2") < 0,
+    filteredText.slice(0, 120));
+  taskFilter.value = "all";
+  taskFilter.dispatch("change");
+  await settle();
+
 
 
   // Persistence install/remove from the beacon console.
@@ -639,6 +663,34 @@ async function main() {
   check("the rendered script shows",
     doc.getElementById("stagerOut").textContent.indexOf("mock stager script") >= 0,
     doc.getElementById("stagerOut").textContent.slice(0, 80));
+  // Deploy panel: store a beacon file, the stager flips to store mode.
+  const deployBtn = findButton(doc.body, "store beacon");
+  check("deploy panel carries a store beacon action", !!deployBtn);
+  const deployRow = deployBtn ? deployBtn.parentNode : null;
+  const deployInEl = deployRow ? findAll(deployRow, (e) =>
+    e.tagName === "INPUT" && e.getAttribute("type") === "file")[0] || null : null;
+  check("deploy panel carries a beacon file input", !!deployInEl);
+  sandbox.FileReader = class {
+    readAsArrayBuffer(f) { this.result = f._buf; if (this.onload) this.onload(); }
+  };
+  if (deployInEl) {
+    deployInEl.files = [{ name: "beacon.bin", _buf: new Uint8Array([9, 8, 7, 6, 5]).buffer }];
+  }
+  const deployMark = rpcCalls.length;
+  if (deployBtn) deployBtn.dispatch("click");
+  await settle();
+  const putCall2 = rpcCalls.slice(deployMark).filter((c) => c.cmd === "artifact.put")[0] || null;
+  check("store beacon queues a chunked artifact.put for the file",
+    !!putCall2 && putCall2.args.name === "beacon.bin" && putCall2.args.eof === true,
+    JSON.stringify(putCall2));
+  const modeSelEl = findAll(doc.body, (e) => e.tagName === "SELECT"
+    && e.children.some((c) => c.value === "store"))[0] || null;
+  check("storing flips the stager mode to store", !!modeSelEl && modeSelEl.value === "store");
+  const storeInEl = findAll(doc.body, (e) => e.tagName === "INPUT"
+    && e.getAttribute("placeholder") === "store name of the beacon")[0] || null;
+  check("storing fills the stager store name",
+    !!storeInEl && storeInEl.value === "beacon.bin", storeInEl ? storeInEl.value : "none");
+
 
   // Tokens section: list, then become a row's user.
   const listTokens = findButton(pane, "list tokens");
