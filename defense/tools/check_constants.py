@@ -86,10 +86,13 @@ def code_constants() -> dict:
     out["forensics_paths"] = sorted(set(re.findall(r'"(?:\$HOME|\$SELF)/[^"]+"', forensics)))
 
     out["staged"] = {}
+    # Whitespace-tolerant: rustfmt breaks a join chain across
+    # lines once it no longer fits, and a pattern pinned to one
+    # physical line silently stops matching a formatted tree.
     for key, pattern in [
-        ("windows", r'base\.join\("Programs"\)\.join\(&safe\)\.join\(format!\("\{safe\}\.exe"\)\)'),
-        ("macos", r'home\(\)\.join\("Library"\)\.join\("Application Support"\)'),
-        ("linux", r'home\(\)\.join\("\.local"\)\.join\("bin"\)'),
+        ("windows", r'base\.join\("Programs"\)\s*\.join\(&safe\)\s*\.join\(format!\("\{safe\}\.exe"\)\)'),
+        ("macos", r'home\(\)\s*\.join\("Library"\)\s*\.join\("Application Support"\)'),
+        ("linux", r'home\(\)\s*\.join\("\.local"\)\s*\.join\("bin"\)'),
     ]:
         out["staged"][key] = bool(re.search(pattern, persist))
 

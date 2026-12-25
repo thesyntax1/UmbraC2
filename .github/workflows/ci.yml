@@ -176,7 +176,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      contents: write
+      contents: read
     defaults:
       run:
         working-directory: implant/rust
@@ -189,27 +189,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable # zizmor: ignore[unpinned-uses]
         with:
           components: clippy, rustfmt
-      # Advisory for the same reason as gofmt above.  Write mode
-      # with a bot commit: the crate has drifted from rustfmt
-      # across dozens of spots, far too many to retype by hand,
-      # and there is no rustfmt in the offline sandbox this
-      # branch is developed in (nor can it download CI artifacts
-      # or read long annotation values).  The base leg formats
-      # the tree and pushes the result back as a style commit;
-      # the run that push triggers finds a formatted tree and
-      # the step goes quiet.  Once the tree is clean this
-      # becomes --check again and the bot push goes away.
+      # Advisory for the same reason as gofmt above.  Plain
+      # --check again: the tree was brought into line by a
+      # temporary bot-commit step (the sandbox this branch is
+      # developed in has no rustfmt and cannot download one, and
+      # annotation/artifact channels back were lossy at this
+      # size), after which the step goes quiet on a clean tree.
       - name: rustfmt
-        if: matrix.features == ''
-        run: |
-          cargo fmt --all
-          if ! git diff --quiet; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -A
-            git commit -m "style(rust): cargo fmt"
-            git push origin "HEAD:${{ github.ref_name }}"
-          fi
+        run: sh ../../scripts/ci_tail.sh cargo fmt --all -- --check
       - name: clippy
         run: sh ../../scripts/ci_tail.sh cargo clippy --all-targets ${{ matrix.features }}
       # A lock file is the difference between "the tests passed" and "the same
