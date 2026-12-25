@@ -41,8 +41,13 @@ if [ "$rc" -ne 0 ]; then
         picked=$(strip <"$log" | grep '^e: ' | head -40)
     elif strip <"$log" | grep -qE "^(test .* FAILED|failures:|---- .* stdout ----|thread '.*' panicked)"; then
         picked=$(strip <"$log" | grep -E -A6 "^(test .* FAILED|failures:|---- .* stdout ----|thread '.*' panicked)" | head -40)
-    elif strip <"$log" | grep -qE '^error|: error'; then
-        picked=$(strip <"$log" | grep -E '^error|: error' | head -40)
+    elif strip <"$log" | grep -qE '^error|: error|undefined reference|: cannot open|ld returned'; then
+        # Linker failures lead with the one-line "error: linking with
+        # ..." summary; the undefined-reference lines that name the
+        # missing symbol -- the part you can act on -- follow it and
+        # match neither of the error shapes above, which is how a
+        # missing -l sailed through as an unexplained exit 101.
+        picked=$(strip <"$log" | grep -E '^error|: error|undefined reference|: cannot open|ld returned' | head -40)
     else
         picked=$(strip <"$log" | tail -20)
     fi

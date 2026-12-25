@@ -12,7 +12,10 @@
 fn main() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os == "windows" {
-        for lib in ["crypt32", "powrprof", "dbghelp", "credu32", "ntdll"] {
+        for lib in [
+            "advapi32", "crypt32", "powrprof", "dbghelp", "credu32",
+            "ntdll",
+        ] {
             println!("cargo:rustc-link-lib={lib}");
         }
     }
