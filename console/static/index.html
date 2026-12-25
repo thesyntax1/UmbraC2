@@ -3889,22 +3889,48 @@ function stRemotePane(agentId) {
 function stPersistPane(agentId) {
   const out = el("pre", { class: "out", style: "display:none;max-height:280px;overflow:auto" });
   const status = el("span", { class: "sub" },
-    "what this beacon installed to survive, and whether it still checks out");
-  async function ask(kind, label) {
+    "what this beacon installed to survive, whether it still checks out, and installing or taking it away again");
+  const methodIn = el("input", { placeholder: "method (blank/auto = implant picks)" });
+  const nameIn = el("input", { placeholder: "name (optional)" });
+  async function ask(kind, args, label) {
     out.style.display = "block";
     out.textContent = "asking " + label + "…";
     try {
-      const r = await stTask(agentId, kind, {});
+      const r = await stTask(agentId, kind, args || {});
       out.textContent = label + " · task " + r.tid + "\n" + (r.text || r.err || "(empty)");
       status.textContent = label + " " + (r.text ? "done" : "failed (" + r.state + ")");
     } catch (e) { out.textContent = "error: " + e.message; status.textContent = label + " failed"; }
   }
+  function install() {
+    const method = methodIn.value.trim() || "auto";
+    const args = { method };
+    const name = nameIn.value.trim();
+    if (name) args.name = name;
+    confirmBox("install persistence · " + method,
+      "Install persistence on this host? With method \"auto\" the implant picks the quietest technique it can carry without administrator rights, verifies the entry after installing, and records it in its own state. It will send:\n\n"
+      + JSON.stringify({ id: agentId, kind: "persist", args }, null, 2),
+      () => ask("persist", args, "install persistence"));
+  }
+  function remove() {
+    const m = methodIn.value.trim();
+    const args = m ? { method: m } : {};
+    confirmBox("remove persistence",
+      (m ? "Remove the \"" + m + "\" persistence technique from this host?"
+         : "Remove EVERY persistence technique this beacon installed on this host?")
+      + " The entries come off the host; the read-back buttons will show what is left. It will send:\n\n"
+      + JSON.stringify({ id: agentId, kind: "unpersist", args }, null, 2),
+      () => ask("unpersist", args, "remove persistence"));
+  }
   return panel("persistence",
     el("div", { class: "body" },
       el("div", { class: "row", style: "margin-bottom:6px" },
-        el("button", { class: "btn", onclick: () => ask("persist.list", "persistence list") }, "persistence list"),
-        el("button", { class: "btn", onclick: () => ask("persist.verify", "persistence verify") }, "persistence verify"),
-        el("button", { class: "btn", onclick: () => ask("persist.health", "persistence health") }, "persistence health")),
+        el("button", { class: "btn", onclick: () => ask("persist.list", {}, "persistence list") }, "persistence list"),
+        el("button", { class: "btn", onclick: () => ask("persist.verify", {}, "persistence verify") }, "persistence verify"),
+        el("button", { class: "btn", onclick: () => ask("persist.health", {}, "persistence health") }, "persistence health")),
+      el("div", { class: "row", style: "margin-bottom:6px" },
+        el("button", { class: "btn danger", onclick: install }, "install persistence"),
+        el("button", { class: "btn danger", onclick: remove }, "remove persistence"),
+        methodIn, nameIn),
       status, out));
 }
 

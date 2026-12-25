@@ -197,9 +197,12 @@ const CANNED_OUT = {
   "persist.list": b64("runkey HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run mock-persistence\n"),
   "ai.suggest": b64("1. check persistence on this host\n"),
   "wmi.exec": b64("wmi on dc1.corp.local: whoami\n"),
+  "persist": b64("installed: runkey (mock)\n"),
+  "unpersist": b64("removed all persistence (mock)\n"),
 };
 
 const submissions = []; // {id, kind, args}
+const rpcCalls = [];    // {cmd, args}
 const tasksById = new Map();
 let taskSeq = 0;
 
@@ -219,7 +222,10 @@ async function fakeFetch(url, opts) {
   opts = opts || {};
   const body = opts.body ? JSON.parse(opts.body) : {};
   if (url === "/api/agents") return reply({ agents: [FAT_AGENT] });
-  if (url.indexOf("/api/tasks") === 0) return reply({ tasks: [] });
+  if (url.indexOf("/api/tasks") === 0) return reply({ tasks: [
+    { id: "t-old1", agent_id: "agent-mock-1", kind: "triage", state: "failed", created: "2026-01-01T09:00:00Z" },
+    { id: "t-old2", agent_id: "agent-mock-1", kind: "shell", state: "pending", created: "2026-01-01T09:05:00Z" },
+  ] });
   if (url === "/api/stats") return reply({ agents: 1, tasks: 0, operators: 1, uptime_s: 5 });
   if (url === "/api/task") {
     taskSeq++;
@@ -231,9 +237,16 @@ async function fakeFetch(url, opts) {
     return reply({ task_id: tid });
   }
   if (url === "/api/rpc") {
+    rpcCalls.push({ cmd: body.cmd, args: body.args || {} });
     if (body.cmd === "task.get") {
-      return reply({ data: tasksById.get(body.args.task_id) || null });
+      const known = tasksById.get(body.args.task_id);
+      return reply({ data: known || {
+        id: body.args.task_id, state: "done", code: 0, err: "",
+        out: b64("earlier output\n"),
+      } });
     }
+    if (body.cmd === "task.retry") return reply({ data: { task_id: "t-retried" } });
+    if (body.cmd === "task.cancel") return reply({ data: {} });
     if (body.cmd === "artifact.list") {
       return reply({ data: { artifacts: [
         { name: "notes.txt", size: 123, sha256: "ab".repeat(32), created: "2026-01-01" },
@@ -425,6 +438,47 @@ async function main() {
   check("loot status counts the artifacts",
     doc.getElementById("lootState").textContent.indexOf("1 artifacts") >= 0,
     doc.getElementById("lootState").textContent);
+
+  // Tasks pane row actions (boot already rendered two canned tasks).
+  const retryBtn = findButton(doc.body, "retry");
+  check("failed task row carries a retry action", !!retryBtn);
+  if (retryBtn) retryBtn.dispatch("click");
+  await settle();
+  const retryCall = rpcCalls.filter((c) => c.cmd === "task.retry")[0] || null;
+  check("retry queues task.retry for the failed task",
+    !!retryCall && retryCall.args.task_id === "t-old1", JSON.stringify(retryCall));
+
+  const resultBtn = findButton(doc.body, "result");
+  check("task rows carry a result action", !!resultBtn);
+  if (resultBtn) resultBtn.dispatch("click");
+  await settle();
+  check("result shows the earlier output",
+    doc.getElementById("taskOut").textContent.indexOf("earlier output") >= 0,
+    doc.getElementById("taskOut").textContent.slice(0, 80));
+
+  const cancelBtn = findButton(doc.body, "cancel");
+  check("pending task row carries a cancel action", !!cancelBtn);
+  if (cancelBtn) cancelBtn.dispatch("click"); // confirmAct passes in the sandbox
+  await settle();
+  const cancelCall = rpcCalls.filter((c) => c.cmd === "task.cancel")[0] || null;
+  check("cancel queues task.cancel for the pending task",
+    !!cancelCall && cancelCall.args.task_id === "t-old2", JSON.stringify(cancelCall));
+
+  // Persistence install/remove from the beacon console.
+  const installBtn = findButton(pane, "install persistence");
+  check("install persistence button exists", !!installBtn);
+  if (installBtn) installBtn.dispatch("click");
+  await settle();
+  const inst = lastSubmission("persist");
+  check("install queues persist with method auto",
+    !!inst && inst.args.method === "auto", inst ? JSON.stringify(inst.args) : "none");
+  check("install report renders", paneText().indexOf("installed") >= 0);
+
+  const removeBtn = findButton(pane, "remove persistence");
+  check("remove persistence button exists", !!removeBtn);
+  if (removeBtn) removeBtn.dispatch("click");
+  await settle();
+  check("remove queues unpersist", !!lastSubmission("unpersist"));
 
   console.log(failures === 0
     ? "DASH SMOKE PASS (" + checks + " checks, " + submissions.length + " tasks queued)"

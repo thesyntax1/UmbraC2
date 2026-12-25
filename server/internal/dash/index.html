@@ -339,9 +339,10 @@
     <h2>tasks</h2>
     <div class="scroll">
       <table id="tasks">
-        <thead><tr><th>task</th><th>agent</th><th>kind</th><th>state</th><th>when</th></tr></thead>
+        <thead><tr><th>task</th><th>agent</th><th>kind</th><th>state</th><th>when</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
+      <pre id="taskOut" class="out" style="display:none;max-height:300px;overflow:auto"></pre>
     </div>
   </section>
   </div>
@@ -718,6 +719,19 @@
     });
   }
 
+  function showTaskResult(taskId, errText) {
+    var out = document.getElementById("taskOut");
+    if (!out) { return; }
+    out.style.display = "block";
+    if (errText) {
+      out.textContent = "task " + taskId + ": " + errText;
+      return;
+    }
+    taskGet(taskId).then(function (r) {
+      out.textContent = "task " + taskId + " \u00b7 " + (r.state || "?") + "\n" + (r.text || r.err || "(empty)");
+    }).catch(function (err) { out.textContent = "task " + taskId + ": " + err.message; });
+  }
+
   function refreshTasks() {
     return api("/api/tasks?limit=50").then(function (data) {
       var body = document.querySelector("#tasks tbody");
@@ -734,6 +748,24 @@
             if (index === 4) { cell.className = "dim"; }
             row.appendChild(cell);
           });
+        var actCell = el("td");
+        actCell.appendChild(elb("button", "result", "", function () { showTaskResult(t.id); }));
+        var taskState = String(t.state || "").toLowerCase();
+        if (taskState === "pending" || taskState === "queued" || taskState === "running"
+          || taskState === "delivered" || taskState === "claimed") {
+          actCell.appendChild(elb("button", "cancel", "", function () {
+            if (!confirmAct("Cancel task " + t.id + " (" + (t.kind || "?") + ")?")) { return; }
+            rpc("task.cancel", { task_id: t.id }).then(function () { refreshTasks(); })
+              .catch(function (err) { showTaskResult(t.id, err.message); });
+          }));
+        }
+        if (taskState === "failed" || taskState === "dead" || taskState === "error") {
+          actCell.appendChild(elb("button", "retry", "", function () {
+            rpc("task.retry", { task_id: t.id }).then(function () { refreshTasks(); })
+              .catch(function (err) { showTaskResult(t.id, err.message); });
+          }));
+        }
+        row.appendChild(actCell);
         body.appendChild(row);
       });
     });
@@ -2931,20 +2963,40 @@
     var s = toolSection("persistence");
     var out = toolPre();
     out.style.maxHeight = "280px"; out.style.overflow = "auto";
-    var st = toolStatus("what this beacon installed to survive, and whether it still checks out");
-    function ask(kind, label) {
+    var st = toolStatus("what this beacon installed to survive, whether it still checks out; install/remove act behind a confirmation");
+    var methodIn = toolInput("method (blank/auto = implant picks)");
+    var nameIn = toolInput("name (optional)");
+    function ask(kind, args, label) {
       out.style.display = "block";
       out.textContent = "asking " + label + "\u2026";
-      runTask(a, kind, {}).then(function (r) {
+      runTask(a, kind, args || {}).then(function (r) {
         out.textContent = label + " \u00b7 task " + r.tid + "\n" + (r.text || r.err || "(empty)");
         st.textContent = label + " " + (r.text ? "done" : "failed (" + r.state + ")");
       }).catch(function (err) { out.textContent = "error: " + err.message; st.textContent = label + " failed"; });
     }
     var row = toolRow();
-    row.appendChild(elb("button", "persistence list", "", function () { ask("persist.list", "persistence list"); }));
-    row.appendChild(elb("button", "persistence verify", "", function () { ask("persist.verify", "persistence verify"); }));
-    row.appendChild(elb("button", "persistence health", "", function () { ask("persist.health", "persistence health"); }));
+    row.appendChild(elb("button", "persistence list", "", function () { ask("persist.list", {}, "persistence list"); }));
+    row.appendChild(elb("button", "persistence verify", "", function () { ask("persist.verify", {}, "persistence verify"); }));
+    row.appendChild(elb("button", "persistence health", "", function () { ask("persist.health", {}, "persistence health"); }));
     s.appendChild(row);
+    var row2 = toolRow();
+    row2.appendChild(elb("button", "install persistence", "", function () {
+      var method = methodIn.value.trim() || "auto";
+      var args = { method: method };
+      var name = nameIn.value.trim();
+      if (name) { args.name = name; }
+      if (!confirmAct("Install persistence (" + method + ") on this host? The implant verifies the entry after installing.")) { return; }
+      ask("persist", args, "install persistence");
+    }));
+    row2.appendChild(elb("button", "remove persistence", "", function () {
+      var m = methodIn.value.trim();
+      var args = m ? { method: m } : {};
+      if (!confirmAct(m ? "Remove the \"" + m + "\" persistence technique from this host?" : "Remove EVERY persistence technique this beacon installed on this host?")) { return; }
+      ask("unpersist", args, "remove persistence");
+    }));
+    row2.appendChild(methodIn);
+    row2.appendChild(nameIn);
+    s.appendChild(row2);
     s.appendChild(st);
     s.appendChild(out);
     return s;
