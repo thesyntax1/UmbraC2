@@ -36,6 +36,9 @@ fn run() -> Result<(), String> {
     if cli.selftest {
         return selftest();
     }
+    if cli.desktop_keylog_probe {
+        return umbra_beacon::desktop::keylog_probe_once();
+    }
 
     let mut cfg = Config::load()?;
     // Apply command line overrides on top of the environment.
@@ -250,6 +253,7 @@ struct Cli {
     verbose: bool,
     check: bool,
     selftest: bool,
+    desktop_keylog_probe: bool,
     version: bool,
     help: bool,
 }
@@ -275,6 +279,7 @@ impl Cli {
             verbose: false,
             check: false,
             selftest: false,
+            desktop_keylog_probe: false,
             version: false,
             help: false,
         };
@@ -313,6 +318,10 @@ impl Cli {
                 "--verbose" | "-v" => cli.verbose = true,
                 "--check" => cli.check = true,
                 "--selftest" => cli.selftest = true,
+                // Internal: the macOS desktop probe re-invokes the
+                // binary with this so a tap opened on a headless
+                // host cannot take the parent selftest down.
+                "--desktop-keylog-probe" => cli.desktop_keylog_probe = true,
                 "--version" | "-V" => cli.version = true,
                 "--help" | "-h" => cli.help = true,
                 other => return Err(format!("unknown argument {other:?} (try --help)")),

@@ -290,9 +290,17 @@ func TestADeniedTargetIsDeniedByEveryNameItHas(t *testing.T) {
 // that can be closed: the rule is an address, the request is a name, and this
 // server resolves the name.
 func TestARuleWrittenAsAnAddressCoversTheNameThatResolvesToIt(t *testing.T) {
-	m := managerWithRules(DenyRule{Host: "::1"})
+	// The address is taken from this host's own resolution of the
+	// name, not assumed: a host where localhost is only 127.0.0.1 has
+	// no ::1 for the rule to cover, and the test would be measuring
+	// the resolver instead of the deny list.
+	ips := lookupOrNothing(t, "localhost")
+	if len(ips) == 0 {
+		t.Skip("localhost does not resolve on this host")
+	}
+	m := managerWithRules(DenyRule{Host: ips[0]})
 	if !m.denied("localhost", 445) {
-		t.Fatal("a rule that names an address did not cover the name that resolves to it")
+		t.Fatalf("a rule that names %s did not cover the name that resolves to it", ips[0])
 	}
 }
 

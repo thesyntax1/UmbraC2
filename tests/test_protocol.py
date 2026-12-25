@@ -8811,8 +8811,10 @@ def test_the_catalogue_of_the_techniques_is_the_whole_one():
     }
     for platform, techniques in required.items():
         for technique in techniques:
-            assert f'id: "{technique}", platform: "{platform}"' in rust, (
-                platform, technique)
+            # Whitespace-flexible: rustfmt writes one struct field per
+            # line, so the catalogue entry is not one physical line.
+            pattern = rf'id:\s*"{re.escape(technique)}",\s*platform:\s*"{platform}"'
+            assert re.search(pattern, rust), (platform, technique)
             # The manager knows how to install it, to read it back and to
             # take it away again: three arms, one technique.
             for arm, text in arms.items():

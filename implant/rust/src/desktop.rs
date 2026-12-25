@@ -684,6 +684,11 @@ mod quartz {
         pub fn CFRunLoopGetCurrent() -> CFRunLoopRef;
         pub fn CFRunLoopSourceCreate(allocator: CFTypeRef, source: CFMachPortRef) -> *mut c_void;
         pub fn CFRunLoopAddSource(loop_ref: CFRunLoopRef, source: *mut c_void, mode: CFStringRef);
+        pub fn CFRunLoopRemoveSource(
+            loop_ref: CFRunLoopRef,
+            source: *mut c_void,
+            mode: CFStringRef,
+        );
         pub fn CFRunLoopRunInMode(
             mode: CFStringRef,
             seconds: f64,
@@ -827,12 +832,20 @@ fn run_tap(sink: Sink, seconds: u64) -> Result<(), String> {
             return Err("the run loop mode could not be built".to_string());
         }
         let source = quartz::CFRunLoopSourceCreate(std::ptr::null(), tap);
+        if source.is_null() {
+            quartz::CFMachPortInvalidate(tap);
+            quartz::CFRelease(mode as quartz::CFTypeRef);
+            drop(Box::from_raw(context));
+            return Err("the run loop source could not be created".to_string());
+        }
         let loop_ref = quartz::CFRunLoopGetCurrent();
         quartz::CFRunLoopAddSource(loop_ref, source, mode);
-        // The run loop returns when the time is up, and the tap is
-        // invalidated on the way out so no callback can come after the
-        // state is gone.
+        // The run loop returns when the time is up.  The source is
+        // removed and the tap invalidated on the way out, so no
+        // callback can come after the context is gone.
         quartz::CFRunLoopRunInMode(mode, seconds as f64, false);
+        quartz::CFRunLoopRemoveSource(loop_ref, source, mode);
+        quartz::CFRelease(source as quartz::CFTypeRef);
         quartz::CFMachPortInvalidate(tap);
         quartz::CFRelease(mode as quartz::CFTypeRef);
         drop(Box::from_raw(context));
@@ -899,6 +912,24 @@ pub fn keylog(seconds: u64) -> Result<crate::sessions::Stream, String> {
     Ok(crate::sessions::Stream::new(rx, handle))
 }
 
+/// Create (and immediately tear down) one event tap, in this process.
+///
+/// Only the probe's child copy calls this: CoreGraphics runs in the
+/// beacon's own process everywhere else, and a native abort while
+/// opening a tap on a window-server-less host would take the whole
+/// selftest with it.  The parent probe reads this child's exit
+/// status instead of dying with it.
+#[cfg(target_os = "macos")]
+pub fn keylog_probe_once() -> Result<(), String> {
+    let (tx, _rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    run_tap(Sink::Stream(tx), 0)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn keylog_probe_once() -> Result<(), String> {
+    Err("the event tap probe is macOS-only".to_string())
+}
+
 /// Write the keys into a file instead of streaming them.
 #[cfg(target_os = "macos")]
 pub fn keylog_to_file(path: &str, seconds: u64) -> Result<String, String> {
@@ -962,6 +993,87 @@ impl Probe {
     }
 }
 
+/// Probe the key logger the way this platform can survive it being probed.
+#[cfg(not(target_os = "macos"))]
+fn probe_keylog() -> Probe {
+    match keylog(1) {
+        Ok(stream) => {
+            drop(stream);
+            Probe {
+                what: "keylog",
+                built: true,
+                ran: true,
+                detail: "the event tap opened and was closed".to_string(),
+            }
+        }
+        Err(e) => Probe {
+            what: "keylog",
+            built: true,
+            ran: false,
+            detail: e,
+        },
+    }
+}
+
+/// On macOS the tap is opened by a child copy of this binary
+/// (`--desktop-keylog-probe`): a headless host can abort inside
+/// CoreGraphics instead of refusing politely, and that must read as
+/// a failed keylog line, not as a dead selftest.
+#[cfg(target_os = "macos")]
+fn probe_keylog() -> Probe {
+    fn failed(detail: String) -> Probe {
+        Probe {
+            what: "keylog",
+            built: true,
+            ran: false,
+            detail,
+        }
+    }
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => return failed(format!("the event tap probe could not start: {e}")),
+    };
+    let mut child = match std::process::Command::new(exe)
+        .arg("--desktop-keylog-probe")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(e) => return failed(format!("the event tap probe could not start: {e}")),
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                return failed("the event tap probe timed out".to_string());
+            }
+            Err(e) => {
+                return failed(format!("the event tap probe could not be waited on: {e}"));
+            }
+        }
+    }
+    match child.wait_with_output() {
+        Ok(out) if out.status.success() => Probe {
+            what: "keylog",
+            built: true,
+            ran: true,
+            detail: "the event tap opened and was closed".to_string(),
+        },
+        Ok(out) => failed(format!(
+            "the event tap probe exited {}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+        Err(e) => failed(format!("the event tap probe could not be read: {e}")),
+    }
+}
+
 /// Call every desktop capability and report what each one did.
 ///
 /// The probe is deliberately not a test: a test asserts, and this reports.
@@ -1001,28 +1113,10 @@ pub fn probe() -> Vec<Probe> {
         }),
     }
 
-    // The key logger is opened for a second and then dropped: enough for the
-    // tap to be created or refused, short enough that a CI run does not sit
-    // on it.  The tap is the one capability that fails for a *reason worth
-    // reporting* -- no accessibility permission -- so its failure is a fact
-    // the operator needs, not a fault of the build.
-    match keylog(1) {
-        Ok(stream) => {
-            drop(stream);
-            out.push(Probe {
-                what: "keylog",
-                built: true,
-                ran: true,
-                detail: "the event tap opened and was closed".to_string(),
-            });
-        }
-        Err(e) => out.push(Probe {
-            what: "keylog",
-            built: true,
-            ran: false,
-            detail: e,
-        }),
-    }
+    // The event tap is probed through probe_keylog: on macOS that
+    // is a child process, so a tap a headless host refuses (or
+    // aborts on) is a failed line here, never a dead selftest.
+    out.push(probe_keylog());
 
     out
 }

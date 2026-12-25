@@ -479,6 +479,19 @@ def test_the_suite_the_checkers_and_the_build_are_green():
     # pretending.
     go = shutil.which("go")
     if go:
+        def failure_excerpt(proc):
+            # The package summary is the tail of go test output; the
+            # "--- FAIL" line that names the test is hundreds of
+            # lines earlier.  Leading with those lines keeps the
+            # useful part inside the assertion and the annotation.
+            picked = []
+            for text in (proc.stdout, proc.stderr):
+                lines = text.splitlines()
+                for i, line in enumerate(lines):
+                    if "--- FAIL" in line or "panic:" in line or line.startswith("FAIL\t"):
+                        picked.extend(lines[i:i + 4])
+            return "\n".join(picked[:60]) or (proc.stdout[-2000:] + proc.stderr[-2000:])
+
         for module in ("server", os.path.join("implant", "go")):
             for command in (["build", "./..."], ["vet", "./..."], ["test", "./...", "-count=1"]):
                 proc = subprocess.run(
@@ -487,7 +500,7 @@ def test_the_suite_the_checkers_and_the_build_are_green():
                 )
                 assert proc.returncode == 0, (
                     module + " go " + " ".join(command) + ":\n"
-                    + proc.stdout[-3000:] + proc.stderr[-3000:])
+                    + failure_excerpt(proc))
     else:
         pytest.skip("no Go toolchain on this machine: the modules were not built")
 
