@@ -462,6 +462,7 @@ func (s *Server) startHTTP(ctx context.Context) error {
 	}()
 
 	go func() {
+		defer recoverPanic(s.Log, "http session sweep")
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
 		for {

@@ -429,6 +429,7 @@ func (s *Server) serveAgentTCP(conn net.Conn) {
 	defer conn.Close()
 	addr := conn.RemoteAddr().String()
 	log := s.Log.With("peer", addr, "transport", "tcp")
+	defer recoverPanic(log, "agent connection")
 
 	if !s.guard.Allow(addr) {
 		log.Warn("connection refused by guard")
@@ -459,6 +460,7 @@ func (s *Server) serveAgentTCP(conn net.Conn) {
 // hands the connection over after it decided that the peer is an agent, and
 // the plain TCP listener does the same after the HELLO was read.
 func (s *Server) runAgent(stream FrameStream, conn net.Conn, sess *session.Session, info *HelloInfo, addr, transport string, log *slog.Logger) {
+	defer recoverPanic(log, "agent session")
 	// A pivot callback: the agent was asked to open a tunnel session and
 	// dialled back. It must not be registered as a live beacon -- it is a
 	// separate connection that only carries tunnel frames.

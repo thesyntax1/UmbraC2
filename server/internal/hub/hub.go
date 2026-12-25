@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -1643,6 +1644,7 @@ func (h *Hub) checkAlerts(ev Event) {
 // The body is the alert as JSON.  Delivery is best-effort: a failed
 // POST is logged and forgotten, never retried into a flood.
 func (h *Hub) postAlertWebhook(url string, ruleName string, ev Event) {
+	defer h.recoverPanic("alert webhook")
 	body, err := json.Marshal(map[string]any{
 		"rule":     ruleName,
 		"event":    ev.Kind,
@@ -1850,6 +1852,15 @@ func lastSeen(op *Operator) time.Time {
 	return op.LastSeen
 }
 
+// recoverPanic is the background goroutines' safety net: a panic in the
+// scheduler, a workflow run or a webhook delivery is logged with its
+// stack and costs that piece of work, never the process.
+func (h *Hub) recoverPanic(what string) {
+	if r := recover(); r != nil {
+		h.log.Error("background work panicked", "work", what, "panic", r, "stack", string(debug.Stack()))
+	}
+}
+
 // StartScheduler fires due recurring tasks until ctx is cancelled.
 //
 // The tick is one second: the protocol's smallest schedule interval is five
@@ -1858,6 +1869,7 @@ func lastSeen(op *Operator) time.Time {
 // NextRun itself).
 func (h *Hub) StartScheduler(ctx context.Context) {
 	go func() {
+		defer h.recoverPanic("scheduler")
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		// The sweep runs on its own, slower clock: a task that timed out

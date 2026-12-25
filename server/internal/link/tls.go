@@ -26,6 +26,7 @@ func (s *Server) serveTLS(conn net.Conn) {
 	defer conn.Close()
 	addr := conn.RemoteAddr().String()
 	log := s.Log.With("peer", addr, "transport", "tls")
+	defer recoverPanic(log, "tls connection")
 
 	// The certificate is checked by the TLS stack, the identity by the
 	// handshake below.  A peer that cannot present a certificate never

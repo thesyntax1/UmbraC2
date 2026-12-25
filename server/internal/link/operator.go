@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -81,6 +82,7 @@ func (s *Server) serveOperatorTCP(conn net.Conn) {
 	defer conn.Close()
 	addr := conn.RemoteAddr().String()
 	log := s.Log.With("peer", addr, "transport", "tcp/operator")
+	defer recoverPanic(log, "operator connection")
 
 	if err := conn.SetDeadline(time.Now().Add(s.Cfg.HandshakeTimeout())); err != nil {
 		return
@@ -180,6 +182,7 @@ func (s *Server) runOperator(stream FrameStream, conn net.Conn, sess *session.Se
 
 	// Push events to the operator as they happen.
 	go func() {
+		defer recoverPanic(log, "operator event stream")
 		for {
 			select {
 			case ev, ok := <-op.Events:
@@ -234,6 +237,37 @@ func pathAny(path []string) []any {
 	return out
 }
 
+// recoverPanic is the last line of defence on a connection goroutine.  A
+// panic in one handler or frame must cost that connection, never the
+// process: it is logged with its stack and the goroutine simply ends.
+func recoverPanic(log *slog.Logger, what string) {
+	if r := recover(); r != nil {
+		log.Error(what+" panicked; dropping the connection", "panic", r, "stack", string(debug.Stack()))
+	}
+}
+
+// callRPC runs one operator command inside that safety net.  The command
+// gets the honest refusal a bug would otherwise have made impossible:
+// the console stays connected and reads why, instead of the whole team
+// losing the server to one malformed request.
+func (s *Server) callRPC(log *slog.Logger, op *hub.Operator, req map[string]any) (out upk.Map) {
+	defer func() {
+		if r := recover(); r != nil {
+			name := "unknown"
+			if op != nil {
+				name = op.Name
+			}
+			rid, _ := number(req["rid"])
+			log.Error("operator command panicked", "operator", name, "cmd", req["cmd"],
+				"panic", r, "stack", string(debug.Stack()))
+			out = upk.Map{"rid": rid, "ok": false,
+				"err":  fmt.Sprintf("the server refused the command (%v)", r),
+				"data": upk.Map{}}
+		}
+	}()
+	return s.handleRPC(log, op, req)
+}
+
 // dispatch executes one operator RPC. Errors are returned *inside* the
 // response so the operator UI can show them without losing the session.
 // dispatch executes one RPC and records it in the audit log.
@@ -248,7 +282,7 @@ func (s *Server) dispatch(log *slog.Logger, op *hub.Operator, req map[string]any
 		args = map[string]any{}
 	}
 
-	out := s.handleRPC(log, op, req)
+	out := s.callRPC(log, op, req)
 	ok, _ := out["ok"].(bool)
 	errText, _ := out["err"].(string)
 
@@ -289,7 +323,7 @@ func (s *Server) DispatchOperator(role, cmd string, args map[string]any) (any, e
 		Transport: "http",
 		Since:     time.Now().UTC(),
 	}
-	out := s.handleRPC(s.Log, op, map[string]any{
+	out := s.callRPC(s.Log, op, map[string]any{
 		"cmd":  cmd,
 		"args": args,
 		"rid":  0,

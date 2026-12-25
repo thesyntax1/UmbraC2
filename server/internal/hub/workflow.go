@@ -69,6 +69,7 @@ func (h *Hub) RunWorkflow(name string, params map[string]string, by string) (*st
 // Every step writes its result into the run before the next one starts, so
 // a run that is interrupted still says what it did.
 func (h *Hub) runWorkflow(run *store.WorkflowRun, steps []store.WorkflowStep) {
+	defer h.recoverPanic("workflow run")
 	run.State = store.RunRunning
 	h.store.UpdateWorkflowRun(run)
 

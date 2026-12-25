@@ -66,6 +66,7 @@ func (s *dnsStream) WriteFrame(frame []byte) error {
 // the tunnel exactly like it runs over a socket.
 func (s *Server) ServeDNS(agentID string, ch *dnstun.Channel) {
 	log := s.Log.With("peer", agentID, "transport", "dns")
+	defer recoverPanic(log, "dns tunnel")
 	defer ch.Close()
 
 	stream := &dnsStream{ch: ch}
