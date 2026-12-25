@@ -232,6 +232,7 @@ async function fakeFetch(url, opts) {
   if (url.indexOf("/api/tasks") === 0) return reply({ tasks: [
     { id: "t-old1", agent_id: "agent-mock-1", kind: "triage", state: "failed", created: "2026-01-01T09:00:00Z" },
     { id: "t-old2", agent_id: "agent-mock-1", kind: "shell", state: "pending", created: "2026-01-01T09:05:00Z" },
+    { id: "t-old3", agent_id: "agent-mock-1", kind: "shell", state: "claimed", created: "2026-01-01T09:10:00Z" },
   ] });
   if (url === "/api/stats") return reply({ agents: 1, tasks: 0, operators: 1, uptime_s: 5 });
   if (url === "/api/task") {
@@ -559,6 +560,50 @@ async function main() {
   taskFilter.value = "all";
   taskFilter.dispatch("change");
   await settle();
+  // Claim/release row actions (parity with the console task rows).
+  const claimBtn = findButton(doc.body, "claim");
+  check("pending task row carries a claim action", !!claimBtn);
+  const claimMark = rpcCalls.length;
+  if (claimBtn) claimBtn.dispatch("click");
+  await settle();
+  const claimCall = rpcCalls.slice(claimMark).filter((c) => c.cmd === "task.claim")[0] || null;
+  check("claim queues task.claim for the pending task",
+    !!claimCall && claimCall.args.task_id === "t-old2", JSON.stringify(claimCall));
+
+  const releaseBtn = findButton(doc.body, "release");
+  check("claimed task row carries a release action", !!releaseBtn);
+  const releaseMark = rpcCalls.length;
+  if (releaseBtn) releaseBtn.dispatch("click");
+  await settle();
+  const releaseCall = rpcCalls.slice(releaseMark).filter((c) => c.cmd === "task.release")[0] || null;
+  check("release queues task.release for the claimed task",
+    !!releaseCall && releaseCall.args.task_id === "t-old3", JSON.stringify(releaseCall));
+
+  // Bulk claim/release over the selected rows.
+  const bulkClaimBtn = doc.getElementById("taskClaimSel");
+  check("bulk claim button is wired",
+    !!(bulkClaimBtn._listeners.click && bulkClaimBtn._listeners.click.length));
+  const claimBox = taskBoxFor("t-old2");
+  if (claimBox) claimBox.checked = true;
+  const bClaimMark = rpcCalls.length;
+  bulkClaimBtn.dispatch("click");
+  await settle();
+  const bClaimCall = rpcCalls.slice(bClaimMark).filter((c) => c.cmd === "task.claim")[0] || null;
+  check("bulk claim queues task.claim for the selected pending task",
+    !!bClaimCall && bClaimCall.args.task_id === "t-old2", JSON.stringify(bClaimCall));
+
+  const bulkReleaseBtn = doc.getElementById("taskReleaseSel");
+  check("bulk release button is wired",
+    !!(bulkReleaseBtn._listeners.click && bulkReleaseBtn._listeners.click.length));
+  const relBox = taskBoxFor("t-old3");
+  if (relBox) relBox.checked = true;
+  const bRelMark = rpcCalls.length;
+  bulkReleaseBtn.dispatch("click");
+  await settle();
+  const bRelCall = rpcCalls.slice(bRelMark).filter((c) => c.cmd === "task.release")[0] || null;
+  check("bulk release queues task.release for the selected claimed task",
+    !!bRelCall && bRelCall.args.task_id === "t-old3", JSON.stringify(bRelCall));
+
 
 
 

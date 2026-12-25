@@ -340,6 +340,8 @@
     <div style="margin:4px 0 8px">
       <button type="button" id="taskCancelSel">cancel selected</button>
       <button type="button" id="taskRetrySel">retry selected</button>
+      <button type="button" id="taskClaimSel">claim selected</button>
+      <button type="button" id="taskReleaseSel">release selected</button>
       <span id="taskSelNote" class="dim"></span>
       <select id="taskStateFilter"><option value="all">all</option><option value="pending">pending</option><option value="queued">queued</option><option value="running">running</option><option value="delivered">delivered</option><option value="claimed">claimed</option><option value="done">done</option><option value="failed">failed</option><option value="dead">dead</option><option value="error">error</option></select>
     </div>
@@ -764,9 +766,16 @@
   }
 
   function bulkTaskAct(verb) {
-    var elig = verb === "cancel"
-      ? { pending: 1, queued: 1, running: 1, delivered: 1, claimed: 1 }
-      : { failed: 1, dead: 1, error: 1 };
+    var ELIG = {
+      cancel: { pending: 1, queued: 1, running: 1, delivered: 1, claimed: 1 },
+      retry: { failed: 1, dead: 1, error: 1 },
+      claim: { pending: 1, queued: 1 },
+      release: { claimed: 1, running: 1, delivered: 1 }
+    };
+    var RPCS = { cancel: "task.cancel", retry: "task.retry", claim: "task.claim", release: "task.release" };
+    var DOING = { cancel: "cancelling", retry: "retrying", claim: "claiming", release: "releasing" };
+    var DONE = { cancel: "cancelled", retry: "retried", claim: "claimed", release: "released" };
+    var elig = ELIG[verb] || ELIG.cancel;
     var ids = [];
     pickedTaskIds().forEach(function (id) {
       var t = taskRowById(id);
@@ -774,17 +783,17 @@
     });
     if (!ids.length) { taskSelNote("nothing selected to " + verb); return; }
     if (verb === "cancel" && !confirmAct("Cancel " + ids.length + " task(s)? " + ids.join(", "))) { return; }
-    taskSelNote((verb === "cancel" ? "cancelling " : "retrying ") + ids.length + " task(s)\u2026");
+    taskSelNote(DOING[verb] + " " + ids.length + " task(s)\u2026");
     var chain = Promise.resolve(), ok = 0, bad = 0;
     ids.forEach(function (id) {
       chain = chain.then(function () {
-        return rpc(verb === "cancel" ? "task.cancel" : "task.retry", { task_id: id })
+        return rpc(RPCS[verb], { task_id: id })
           .then(function () { ok++; })
           .catch(function () { bad++; });
       });
     });
     chain.then(function () {
-      taskSelNote((verb === "cancel" ? "cancelled " : "retried ") + ok + " of " + ids.length
+      taskSelNote(DONE[verb] + " " + ok + " of " + ids.length
         + (bad ? " \u00b7 " + bad + " refused" : ""));
       refreshTasks();
     });
@@ -840,6 +849,18 @@
         if (taskState === "failed" || taskState === "dead" || taskState === "error") {
           actCell.appendChild(elb("button", "retry", "", function () {
             rpc("task.retry", { task_id: t.id }).then(function () { refreshTasks(); })
+              .catch(function (err) { showTaskResult(t.id, err.message); });
+          }));
+        }
+        if (taskState === "pending" || taskState === "queued") {
+          actCell.appendChild(elb("button", "claim", "", function () {
+            rpc("task.claim", { task_id: t.id }).then(function () { refreshTasks(); })
+              .catch(function (err) { showTaskResult(t.id, err.message); });
+          }));
+        }
+        if (taskState === "claimed" || taskState === "running" || taskState === "delivered") {
+          actCell.appendChild(elb("button", "release", "", function () {
+            rpc("task.release", { task_id: t.id }).then(function () { refreshTasks(); })
               .catch(function (err) { showTaskResult(t.id, err.message); });
           }));
         }
@@ -3869,6 +3890,10 @@
   if (taskCancelSelBtn) { taskCancelSelBtn.addEventListener("click", function () { bulkTaskAct("cancel"); }); }
   var taskRetrySelBtn = document.getElementById("taskRetrySel");
   if (taskRetrySelBtn) { taskRetrySelBtn.addEventListener("click", function () { bulkTaskAct("retry"); }); }
+  var taskClaimSelBtn = document.getElementById("taskClaimSel");
+  if (taskClaimSelBtn) { taskClaimSelBtn.addEventListener("click", function () { bulkTaskAct("claim"); }); }
+  var taskReleaseSelBtn = document.getElementById("taskReleaseSel");
+  if (taskReleaseSelBtn) { taskReleaseSelBtn.addEventListener("click", function () { bulkTaskAct("release"); }); }
   var taskFilterSel = document.getElementById("taskStateFilter");
   if (taskFilterSel) { taskFilterSel.addEventListener("change", function () { refreshTasks(); }); }
 

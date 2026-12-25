@@ -4006,16 +4006,22 @@ function tasksPanel(rows, draw) {
   const picked = new Set();
   const CANCELLABLE = ["pending", "queued", "running", "delivered", "claimed"];
   const RETRYABLE = ["failed", "dead", "error"];
+  const CLAIMABLE = ["pending", "queued"];
+  const RELEASABLE = ["claimed", "running", "delivered"];
+  const BULK_RPC = { cancel: "task.cancel", retry: "task.retry", claim: "task.claim", release: "task.release" };
+  const BULK_DOING = { cancel: "cancelling", retry: "retrying", claim: "claiming", release: "releasing" };
+  const BULK_DONE = { cancel: "cancelled", retry: "retried", claim: "claimed", release: "released" };
   function eligiblePicked(verb) {
-    const elig = verb === "cancel" ? CANCELLABLE : RETRYABLE;
+    const elig = { cancel: CANCELLABLE, retry: RETRYABLE, claim: CLAIMABLE, release: RELEASABLE }[verb] || CANCELLABLE;
     return rows.filter((t) => picked.has(t.id)
       && elig.includes(String(t.state || "").toLowerCase()));
   }
   function syncBulk() {
-    cancelSelBtn.textContent = "cancel selected"
-      + (() => { const n = eligiblePicked("cancel").length; return n ? " (" + n + ")" : ""; })();
-    retrySelBtn.textContent = "retry selected"
-      + (() => { const n = eligiblePicked("retry").length; return n ? " (" + n + ")" : ""; })();
+    [["cancel", cancelSelBtn], ["retry", retrySelBtn],
+     ["claim", claimSelBtn], ["release", releaseSelBtn]].forEach(([verb, btn]) => {
+      const n = eligiblePicked(verb).length;
+      btn.textContent = verb + " selected" + (n ? " (" + n + ")" : "");
+    });
   }
   function pickCell(t) {
     const st = String(t.state || "").toLowerCase();
@@ -4031,19 +4037,19 @@ function tasksPanel(rows, draw) {
     const targets = eligiblePicked(verb);
     if (!targets.length) { status.textContent = "nothing selected to " + verb; return; }
     const go = async () => {
-      status.textContent = (verb === "cancel" ? "cancelling " : "retrying ")
+      status.textContent = BULK_DOING[verb] + " "
         + targets.length + " task(s)\u2026";
       let ok = 0, bad = 0;
       for (const t of targets) {
         try {
           const r = await api("/api/command", { body: { command: verb,
-            rpc: verb === "cancel" ? "task.cancel" : "task.retry",
+            rpc: BULK_RPC[verb],
             args: { task_id: t.id } } });
           if (r && r.ok === false) bad++; else ok++;
         } catch (e) { bad++; }
       }
       picked.clear();
-      tasksBulkNote = (verb === "cancel" ? "cancelled " : "retried ") + ok + " of "
+      tasksBulkNote = BULK_DONE[verb] + " " + ok + " of "
         + targets.length + (bad ? " \u00b7 " + bad + " refused" : "");
       status.textContent = tasksBulkNote;
       if (draw) draw();
@@ -4057,6 +4063,8 @@ function tasksPanel(rows, draw) {
   }
   const cancelSelBtn = el("button", { class: "btn danger", onclick: () => bulkAct("cancel") }, "cancel selected");
   const retrySelBtn = el("button", { class: "btn", onclick: () => bulkAct("retry") }, "retry selected");
+  const claimSelBtn = el("button", { class: "btn", onclick: () => bulkAct("claim") }, "claim selected");
+  const releaseSelBtn = el("button", { class: "btn", onclick: () => bulkAct("release") }, "release selected");
   function rowActions(t) {
     const state = String(t.state || "").toLowerCase();
     const id = t.id;
@@ -4104,7 +4112,7 @@ function tasksPanel(rows, draw) {
   return el("div", { class: "panel" },
     el("h3", {}, "tasks", countEl),
     el("div", { class: "body" },
-      el("div", { class: "row", style: "margin-bottom:8px" }, cancelSelBtn, retrySelBtn, stateFilter,
+      el("div", { class: "row", style: "margin-bottom:8px" }, cancelSelBtn, retrySelBtn, claimSelBtn, releaseSelBtn, stateFilter,
         el("span", { class: "sub" }, "tick actionable rows, then act \u2014 selection clears when the list refreshes")),
       rows.length ? el("table", {},
         el("thead", {}, el("tr", {}, [...cols, ""].map((c) => el("th", {}, c)))),
