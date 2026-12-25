@@ -135,10 +135,10 @@ impl AdcsScanner {
 fn check_esc1(templates: &[CertTemplate]) -> Vec<EscResult> {
     let mut out = Vec::new();
     for t in templates {
-        let has_client_auth = t.eku.contains("1.3.6.1.5.5.7.3.2"); // Client Auth
-        let has_any_eku = t.eku.contains("1.3.6.1.4.1.311.10.1.21"); // Any Purpose
-        let enrollment = t.enrollment_rights.contains("Everyone")
-            || t.enrollment_rights.contains("Authenticated Users");
+        let has_client_auth = t.eku.iter().any(|e| e == "1.3.6.1.5.5.7.3.2"); // Client Auth
+        let has_any_eku = t.eku.iter().any(|e| e == "1.3.6.1.4.1.311.10.1.21"); // Any Purpose
+        let enrollment = t.enrollment_rights.iter().any(|e| e == "Everyone")
+            || t.enrollment_rights.iter().any(|e| e == "Authenticated Users");
         if (has_client_auth || has_any_eku) && enrollment {
             out.push(EscResult {
                 esc: "ESC1",
@@ -158,9 +158,9 @@ fn check_esc1(templates: &[CertTemplate]) -> Vec<EscResult> {
 fn check_esc2(templates: &[CertTemplate]) -> Vec<EscResult> {
     let mut out = Vec::new();
     for t in templates {
-        let has_client_auth = t.eku.contains("1.3.6.1.5.5.7.3.2");
-        let no_approval = !t.enrollment_rights.contains("Certificate Approval")
-            && !t.enrollment_rights.contains("Admin Approval");
+        let has_client_auth = t.eku.iter().any(|e| e == "1.3.6.1.5.5.7.3.2");
+        let no_approval = !t.enrollment_rights.iter().any(|e| e == "Certificate Approval")
+            && !t.enrollment_rights.iter().any(|e| e == "Admin Approval");
         if has_client_auth && no_approval {
             out.push(EscResult {
                 esc: "ESC2",
@@ -180,10 +180,10 @@ fn check_esc2(templates: &[CertTemplate]) -> Vec<EscResult> {
 fn check_esc3(templates: &[CertTemplate]) -> Vec<EscResult> {
     let mut out = Vec::new();
     for t in templates {
-        let has_client_auth = t.eku.contains("1.3.6.1.5.5.7.3.2");
-        let can_set_san = t.flags.contains("EDITF_ATTRIBUTESUBJECTALTNAME2");
-        let enrollment = t.enrollment_rights.contains("Everyone")
-            || t.enrollment_rights.contains("Authenticated Users");
+        let has_client_auth = t.eku.iter().any(|e| e == "1.3.6.1.5.5.7.3.2");
+        let can_set_san = t.flags.iter().any(|e| e == "EDITF_ATTRIBUTESUBJECTALTNAME2");
+        let enrollment = t.enrollment_rights.iter().any(|e| e == "Everyone")
+            || t.enrollment_rights.iter().any(|e| e == "Authenticated Users");
         if has_client_auth && can_set_san && enrollment {
             out.push(EscResult {
                 esc: "ESC3",
@@ -203,9 +203,9 @@ fn check_esc3(templates: &[CertTemplate]) -> Vec<EscResult> {
 fn check_esc4(templates: &[CertTemplate]) -> Vec<EscResult> {
     let mut out = Vec::new();
     for t in templates {
-        let has_any_eku = t.eku.contains("1.3.6.1.4.1.311.10.1.21");
-        let enrollment = t.enrollment_rights.contains("Everyone")
-            || t.enrollment_rights.contains("Authenticated Users");
+        let has_any_eku = t.eku.iter().any(|e| e == "1.3.6.1.4.1.311.10.1.21");
+        let enrollment = t.enrollment_rights.iter().any(|e| e == "Everyone")
+            || t.enrollment_rights.iter().any(|e| e == "Authenticated Users");
         if has_any_eku && enrollment {
             out.push(EscResult {
                 esc: "ESC4",
@@ -225,8 +225,8 @@ fn check_esc4(templates: &[CertTemplate]) -> Vec<EscResult> {
 fn check_esc5(templates: &[CertTemplate]) -> Vec<EscResult> {
     let mut out = Vec::new();
     for t in templates {
-        let has_client_auth = t.eku.contains("1.3.6.1.5.5.7.3.2");
-        let is_enrollment_agent = t.eku.contains("1.3.6.1.4.1.311.20.2.1");
+        let has_client_auth = t.eku.iter().any(|e| e == "1.3.6.1.5.5.7.3.2");
+        let is_enrollment_agent = t.eku.iter().any(|e| e == "1.3.6.1.4.1.311.20.2.1");
         if has_client_auth && is_enrollment_agent {
             out.push(EscResult {
                 esc: "ESC5",
@@ -245,8 +245,8 @@ fn check_esc5(templates: &[CertTemplate]) -> Vec<EscResult> {
 fn check_esc6(templates: &[CertTemplate]) -> Vec<EscResult> {
     let mut out = Vec::new();
     for t in templates {
-        let requires_approval = t.enrollment_rights.contains("Certificate Approval")
-            || t.enrollment_rights.contains("Admin Approval");
+        let requires_approval = t.enrollment_rights.iter().any(|e| e == "Certificate Approval")
+            || t.enrollment_rights.iter().any(|e| e == "Admin Approval");
         if requires_approval {
             out.push(EscResult {
                 esc: "ESC6",
@@ -265,9 +265,9 @@ fn check_esc6(templates: &[CertTemplate]) -> Vec<EscResult> {
 fn check_esc7(templates: &[CertTemplate]) -> Vec<EscResult> {
     let mut out = Vec::new();
     for t in templates {
-        let can_set_san = t.flags.contains("EDITF_ATTRIBUTESUBJECTALTNAME2");
-        let enrollment = t.enrollment_rights.contains("Everyone")
-            || t.enrollment_rights.contains("Authenticated Users");
+        let can_set_san = t.flags.iter().any(|e| e == "EDITF_ATTRIBUTESUBJECTALTNAME2");
+        let enrollment = t.enrollment_rights.iter().any(|e| e == "Everyone")
+            || t.enrollment_rights.iter().any(|e| e == "Authenticated Users");
         if can_set_san && enrollment {
             out.push(EscResult {
                 esc: "ESC7",
@@ -286,7 +286,7 @@ fn check_esc7(templates: &[CertTemplate]) -> Vec<EscResult> {
 fn check_esc8(templates: &[CertTemplate]) -> Vec<EscResult> {
     let mut out = Vec::new();
     for t in templates {
-        let is_web_enabled = t.flags.contains("EDITF_ENABLEWEBENROLLMENT");
+        let is_web_enabled = t.flags.iter().any(|e| e == "EDITF_ENABLEWEBENROLLMENT");
         if is_web_enabled {
             out.push(EscResult {
                 esc: "ESC8",
@@ -306,8 +306,8 @@ fn check_esc8(templates: &[CertTemplate]) -> Vec<EscResult> {
 fn check_esc9(templates: &[CertTemplate]) -> Vec<EscResult> {
     let mut out = Vec::new();
     for t in templates {
-        let has_client_auth = t.eku.contains("1.3.6.1.5.5.7.3.2");
-        let is_cra = t.eku.contains("1.3.6.1.4.1.311.20.2.1"); // same OID as Enrollment Agent
+        let has_client_auth = t.eku.iter().any(|e| e == "1.3.6.1.5.5.7.3.2");
+        let is_cra = t.eku.iter().any(|e| e == "1.3.6.1.4.1.311.20.2.1"); // same OID as Enrollment Agent
         if has_client_auth && is_cra {
             out.push(EscResult {
                 esc: "ESC9",
@@ -327,11 +327,11 @@ fn check_esc9(templates: &[CertTemplate]) -> Vec<EscResult> {
 fn check_esc10(templates: &[CertTemplate]) -> Vec<EscResult> {
     let mut out = Vec::new();
     for t in templates {
-        let has_any_eku = t.eku.contains("1.3.6.1.4.1.311.10.1.21");
-        let enrollment = t.enrollment_rights.contains("Everyone")
-            || t.enrollment_rights.contains("Authenticated Users");
-        let no_security = !t.enrollment_rights.contains("Domain Admins")
-            && !t.enrollment_rights.contains("Enterprise Admins");
+        let has_any_eku = t.eku.iter().any(|e| e == "1.3.6.1.4.1.311.10.1.21");
+        let enrollment = t.enrollment_rights.iter().any(|e| e == "Everyone")
+            || t.enrollment_rights.iter().any(|e| e == "Authenticated Users");
+        let no_security = !t.enrollment_rights.iter().any(|e| e == "Domain Admins")
+            && !t.enrollment_rights.iter().any(|e| e == "Enterprise Admins");
         if has_any_eku && enrollment && no_security {
             out.push(EscResult {
                 esc: "ESC10",
@@ -350,8 +350,8 @@ fn check_esc10(templates: &[CertTemplate]) -> Vec<EscResult> {
 fn check_esc11(templates: &[CertTemplate]) -> Vec<EscResult> {
     let mut out = Vec::new();
     for t in templates {
-        let has_any_eku = t.eku.contains("1.3.6.1.4.1.311.10.1.21");
-        let is_enrollment_agent = t.eku.contains("1.3.6.1.4.1.311.20.2.1");
+        let has_any_eku = t.eku.iter().any(|e| e == "1.3.6.1.4.1.311.10.1.21");
+        let is_enrollment_agent = t.eku.iter().any(|e| e == "1.3.6.1.4.1.311.20.2.1");
         if has_any_eku && is_enrollment_agent {
             out.push(EscResult {
                 esc: "ESC11",

@@ -589,16 +589,16 @@ pub fn hardware_ducky(args: &Value) -> Result<(String, Vec<(&'static str, Value)
     let c2_url = args.str_or("c2_url", "http://127.0.0.1:8080/beacon");
     let payload = args.str_or("payload", "beacon");
     let obfuscate = args.str_or("obfuscate", "none");
-    let obf = match obfuscate {
+    let obf = match obfuscate.as_str() {
         "xor" => PayloadObfuscation::XOR { key: 0x42 },
         "base64" => PayloadObfuscation::Base64,
         "rot13" => PayloadObfuscation::Rot13,
         _ => PayloadObfuscation::None,
     };
     let script = if payload == "badusb" {
-        generate_badusb_payload(c2_url, "update")
+        generate_badusb_payload(&c2_url, "update")
     } else {
-        generate_ducky_beacon(c2_url)
+        generate_ducky_beacon(&c2_url)
     };
     let obfuscated = obf.apply(&script);
     let cmds = parse_ducky_script(&obfuscated);
@@ -621,7 +621,7 @@ pub fn hardware_compile_task(args: &Value) -> Result<(String, Vec<(&'static str,
     let cmds = parse_ducky_script(&script);
     let mut compiler = DuckyScriptCompiler::new();
     let reports = compiler.compile(&cmds);
-    let hex: String = reports.iter().flat_map(|r| r.iter().map(|b| format!("{:02x}", *b))).collect();
+    let hex: String = reports.iter().map(|b| format!("{:02x}", *b)).collect();
     Ok((
         format!("Compiled {} commands into {} HID report bytes:\n{}", cmds.len(), reports.len(), hex),
         vec![
@@ -636,7 +636,7 @@ pub fn hardware_compile_task(args: &Value) -> Result<(String, Vec<(&'static str,
 pub fn hardware_obfuscate_task(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let script = args.str_or("script", "DELAY 1000\nSTRING test\n");
     let method = args.str_or("method", "xor");
-    let obf = match method {
+    let obf = match method.as_str() {
         "xor" => PayloadObfuscation::XOR { key: 0x42 },
         "base64" => PayloadObfuscation::Base64,
         "rot13" => PayloadObfuscation::Rot13,
@@ -652,7 +652,7 @@ pub fn hardware_obfuscate_task(args: &Value) -> Result<(String, Vec<(&'static st
 /// Task entry point: `hardware.wifipineapple` — generate Pineapple karma config.
 pub fn hardware_wifipineapple(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let ap_name = args.str_or("ap_name", "Free_WiFi");
-    let variant = match ap_name {
+    let variant = match ap_name.as_str() {
         "corporate" => PineappleVariant::corporate(),
         "hotel" => PineappleVariant::hotel(),
         "airport" => PineappleVariant::airport(),
@@ -677,16 +677,16 @@ pub fn hardware_generate(args: &Value) -> Result<(String, Vec<(&'static str, Val
     let kind = args.str_or("kind", "ducky");
     let c2_url = args.str_or("c2_url", "http://127.0.0.1:8080/beacon");
     let obfuscate = args.str_or("obfuscate", "none");
-    let out = match kind {
-        "ducky" => generate_ducky_beacon(c2_url),
-        "badusb" => generate_badusb_payload(c2_url, "svchost"),
+    let out = match kind.as_str() {
+        "ducky" => generate_ducky_beacon(&c2_url),
+        "badusb" => generate_badusb_payload(&c2_url, "svchost"),
         "pineapple" => {
             let cfg = generate_pineapple_config("Corporate_Guest");
             cfg.captive_portal_html
         }
         _ => return Err(format!("unknown hardware kind: {kind}")),
     };
-    let obf = match obfuscate {
+    let obf = match obfuscate.as_str() {
         "xor" => PayloadObfuscation::XOR { key: 0x42 },
         "base64" => PayloadObfuscation::Base64,
         "rot13" => PayloadObfuscation::Rot13,

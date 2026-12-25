@@ -415,6 +415,7 @@ pub fn icmp_status_task(_args: &Value) -> Result<(String, Vec<(&'static str, Val
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     #[test]
     fn build_icmp_echo_packet_structure() {

@@ -140,8 +140,14 @@ pub fn collect() -> HostContext {
 
     let network = crate::netinfo::report();
 
-    let creds = match crate::creds::collect() {
-        Ok(c) => c,
+    // The vault, rendered without secrets: the context goes into a
+    // prompt, and a prompt is not where credential material belongs.
+    let creds = match crate::creds::collect("vault", false, &Value::Map(Default::default())) {
+        Ok(c) => c
+            .entries
+            .iter()
+            .map(|e| format!("{}@{} ({})", e.account, e.target, e.kind))
+            .collect(),
         Err(_) => Vec::new(),
     };
 

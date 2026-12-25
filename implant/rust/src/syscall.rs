@@ -334,7 +334,7 @@ fn scan_syscall_prologue(
 /// Task entry point: `syscall.resolve` — resolve a syscall number for a function.
 pub fn resolve_task(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let func = args.str_or("function", "NtOpenProcess");
-    let sc = resolve_syscall(func)?;
+    let sc = resolve_syscall(&func)?;
     Ok((
         format!(
             "resolved {}: number=0x{:04x}, gadget=0x{:x}",
@@ -390,7 +390,7 @@ pub fn syscall_execute_task(args: &Value) -> Result<(String, Vec<(&'static str, 
         let arg2 = args.u64_or("arg2", 0) as usize;
         let arg3 = args.u64_or("arg3", 0) as usize;
         let arg4 = args.u64_or("arg4", 0) as usize;
-        let sc = resolve_syscall(func)?;
+        let sc = resolve_syscall(&func)?;
         let result = indirect_syscall(sc.gadget_addr, sc.number, arg1, arg2, arg3, arg4)?;
         Ok((
             format!(
@@ -414,7 +414,7 @@ pub fn syscall_execute_task(args: &Value) -> Result<(String, Vec<(&'static str, 
 /// Task entry point: `syscall.stub` — emit an x64 assembly stub for a syscall.
 pub fn syscall_stub_task(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let func = args.str_or("function", "NtOpenProcess");
-    let sc = resolve_syscall(func)?;
+    let sc = resolve_syscall(&func)?;
     let stub = emit_stub(sc.number, sc.gadget_addr);
     let hex: String = stub.iter().map(|b| format!("{:02x}", *b)).collect();
     Ok((
