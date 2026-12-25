@@ -101,28 +101,25 @@ pub fn indirect_syscall(
     arg3: usize,
     arg4: usize,
 ) -> Result<usize, String> {
-    let mut result: usize = 0;
+    let mut result;
     unsafe {
         core::arch::asm!(
-            // Load the syscall number into eax.  The :x modifier
-            // renders the low 32 bits of the register operand; the
-            // bare placeholder would name the full 64-bit register,
-            // which mov eax cannot take.
-            "mov eax, {num:x}",
+            // The syscall number rides into the gadget in rax,
+            // set up by the inout constraint: widened from u16 the
+            // upper bits are zero, which is what eax wants.
             // Call the `syscall; ret` gadget inside ntdll through
-            // its address in memory: the windows-gnu assembler
-            // rejects bare register operands on `call` ("invalid
-            // operand for instruction").  The `ret` at the end of
-            // the gadget returns here, with the syscall result in
-            // rax.
+            // its address in memory; the windows-gnu assembler
+            // rejects bare register operands on `call` (and movs
+            // into eax), both "invalid operand for instruction".
+            // The `ret` at the end of the gadget returns here,
+            // with the syscall result back in rax.
             "call qword ptr [{slot}]",
-            num = in(reg) number as u32,
             slot = in(reg) &gadget_addr,
             in("rcx") arg1,
             in("rdx") arg2,
             in("r8") arg3,
             in("r9") arg4,
-            lateout("rax") result,
+            inout("rax") number as usize => result,
             options(nostack),
         );
     }
