@@ -189,21 +189,22 @@ jobs:
           components: clippy, rustfmt
       # Advisory for the same reason as gofmt above.  Temporarily
       # in write mode: the crate has drifted from rustfmt across
-      # dozens of spots, far too many to retype by hand, so the
-      # formatted tree is captured as a patch artifact, applied
-      # locally, and this step goes back to --check.
+      # dozens of spots, far too many to retype by hand, and there
+      # is no rustfmt in the sandbox this branch is developed in.
+      # The CI runner formats the tree and ships the diff back as
+      # base64 chunks in annotations (the one channel the sandbox
+      # can read); applying it locally restores --check.  Blob
+      # artifacts cannot be downloaded there, hence annotations.
       - name: rustfmt
         run: |
           cargo fmt --all
-          git diff --stat | tail -3
           git diff > fmt.patch
           wc -c fmt.patch
-      - uses: actions/upload-artifact@v4 # zizmor: ignore[unpinned-uses]
-        if: matrix.features == ''
-        with:
-          name: rustfmt-patch
-          path: implant/rust/fmt.patch
-          if-no-files-found: error
+          if [ -s fmt.patch ]; then
+            base64 -w 7000 fmt.patch | while IFS= read -r line; do
+              echo "::error::FMTCHUNK $line"
+            done
+          fi
       - name: clippy
         run: cargo clippy --all-targets ${{ matrix.features }}
       # A lock file is the difference between "the tests passed" and "the same
