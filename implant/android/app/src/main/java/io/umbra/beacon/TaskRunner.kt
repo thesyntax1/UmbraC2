@@ -1097,7 +1097,7 @@ object TaskRunner {
      */
     private fun wipeAll(args: Upk): Outcome {
         val run = wipe("wipe.run", args)
-        if (run.code != 0) return run
+        if (run.code != 0L) return run
         return wipe("wipe.self", args)
     }
 

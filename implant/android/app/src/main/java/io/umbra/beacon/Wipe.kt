@@ -707,7 +707,7 @@ object Wipe {
             "armed" to true,
             "fires_at" to state.first,
             "for_minutes" to state.second,
-            "fired" to System.currentTimeMillis() >= state.first,
+            "fired" to (System.currentTimeMillis() >= state.first),
         )
     }
 

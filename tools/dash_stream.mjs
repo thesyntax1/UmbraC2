@@ -44,6 +44,9 @@ const check = (ok, message) => {
 const node = (tag) => ({
   tag,
   children: [],
+  // Every real element carries a style object; the page sets
+  // style.display when it switches panes, before anything is measured.
+  style: {},
   textContent: "",
   className: "",
   value: "",

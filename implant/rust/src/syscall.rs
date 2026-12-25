@@ -122,7 +122,6 @@ pub fn indirect_syscall(
     }
     Ok(result)
 }
-}
 
 #[cfg(not(windows))]
 pub fn indirect_syscall(
