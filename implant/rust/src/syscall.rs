@@ -111,8 +111,12 @@ pub fn indirect_syscall(
             "mov eax, {num:x}",
             // Call the `syscall; ret` gadget inside ntdll.
             // The `ret` at the end of the gadget returns here, with the
-            // syscall result in rax.
-            "call {gadget}",
+            // syscall result in rax.  The indirect call goes through
+            // r10, a scratch register none of the argument registers
+            // use: the assembler rejects the register-operand form
+            // (`call {gadget}`) on the windows-gnu target.
+            "mov r10, {gadget}",
+            "call r10",
             num = in(reg) number as u32,
             gadget = in(reg) gadget_addr,
             in("rcx") arg1,
@@ -164,7 +168,11 @@ fn get_ntdll_base() -> Result<usize, String> {
     unsafe {
         // Read the PEB via gs:[0x60] (x64 Windows).
         let peb: usize;
-        core::arch::asm!("mov {}, gs:[0x60]", out(reg) peb, options(nostack));
+        core::arch::asm!(
+            "mov {peb}, qword ptr gs:[0x60]",
+            peb = out(reg) peb,
+            options(nostack)
+        );
         if peb == 0 {
             return Err("could not read PEB".to_string());
         }
