@@ -100,13 +100,10 @@ impl EventLogManager {
                 #[link(name = "advapi32")]
                 extern "system" {
                     pub fn OpenEventLogA(unc: *const u8, source: *const u8) -> HANDLE;
-                    pub fn GetEventLogInfo(
-                        handle: HANDLE,
-                        flag: DWORD,
-                        buffer: *mut u8,
-                        buffer_size: DWORD,
-                        bytes_needed: *mut DWORD,
-                    ) -> BOOL;
+                    // GetEventLogInfo lives in wevapi.dll and is
+                    // resolved at load time in log_stats below:
+                    // there is no reliable import library for it
+                    // in the mingw-w64 toolchains either.
                     pub fn CloseEventLog(handle: HANDLE) -> BOOL;
                 }
 
@@ -120,15 +117,34 @@ impl EventLogManager {
                     return Ok(None);
                 }
 
+                type GetEventLogInfoFn = unsafe extern "system" fn(
+                    HANDLE, DWORD, *mut u8, DWORD, *mut DWORD) -> BOOL;
+                let wevapi = crate::migrate::windows::LoadLibraryA(
+                    b"wevapi.dll\0".as_ptr());
+                if wevapi.is_null() {
+                    CloseEventLog(handle);
+                    return Ok(None);
+                }
+                let info_ptr = crate::migrate::windows::GetProcAddress(
+                    wevapi, b"GetEventLogInfo\0".as_ptr());
+                if info_ptr.is_null() {
+                    CloseEventLog(handle);
+                    return Ok(None);
+                }
+                let get_info: GetEventLogInfoFn =
+                    unsafe { core::mem::transmute(info_ptr) };
+
                 let mut buf = [0u8; 256];
                 let mut bytes_needed = 0u32;
-                let ok = GetEventLogInfo(
-                    handle,
-                    EVENTLOG_FULL_INFO,
-                    buf.as_mut_ptr(),
-                    buf.len() as DWORD,
-                    &mut bytes_needed,
-                );
+                let ok = unsafe {
+                    get_info(
+                        handle,
+                        EVENTLOG_FULL_INFO,
+                        buf.as_mut_ptr(),
+                        buf.len() as DWORD,
+                        &mut bytes_needed,
+                    )
+                };
                 CloseEventLog(handle);
 
                 if ok == 0 {
