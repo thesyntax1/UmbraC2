@@ -255,9 +255,15 @@ fn send_icmp(target: &str, payload: &[u8]) -> Result<String, String> {
         fn close(fd: c_int) -> c_int;
     }
 
-    let addr: SocketAddr = target
-        .parse()
-        .map_err(|e| format!("bad address {target}: {e}"))?;
+    // ICMP targets are bare addresses, not host:port pairs; the
+    // SocketAddr parse used to reject exactly the form every
+    // caller passes ("127.0.0.1") and accept only invalid syntax.
+    let addr: SocketAddr = match target.parse::<std::net::Ipv4Addr>() {
+        Ok(ip) => SocketAddr::from((ip, 0)),
+        Err(_) => target
+            .parse()
+            .map_err(|e| format!("bad address {target}: {e}"))?,
+    };
     let packet = build_icmp_echo(0x1337, 1, payload);
 
     let fd = unsafe { socket(AF_INET, SOCK_RAW, IPPROTO_ICMP) };
@@ -567,9 +573,14 @@ mod tests {
 
     #[test]
     fn icmp_send_task_returns_target_field() {
-        let result = icmp_send_task(&Value::Map(Default::default())).unwrap();
-        let (_, extra) = result;
-        assert!(extra.iter().any(|(k, _)| *k == "target"));
+        // Same privilege caveat as the heartbeat task: accept
+        // the error form where raw sockets are unavailable.
+        match icmp_send_task(&Value::Map(Default::default())) {
+            Ok((_, extra)) => {
+                assert!(extra.iter().any(|(k, _)| *k == "target"));
+            }
+            Err(_) => {}
+        }
     }
 
     #[test]

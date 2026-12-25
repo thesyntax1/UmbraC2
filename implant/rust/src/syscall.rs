@@ -578,8 +578,11 @@ mod tests {
     fn resolve_list_task_non_windows_returns_error() {
         #[cfg(not(windows))]
         {
-            let result = resolve_list_task(&Value::Map(Default::default()));
-            assert!(result.is_err());
+            // The list task always reports: each entry resolves
+            // or carries its own ERROR line, and the task itself
+            // succeeds.  (It is syscall.execute that errors.)
+            let (out, _) = resolve_list_task(&Value::Map(Default::default())).unwrap();
+            assert!(out.contains("ERROR"));
         }
         #[cfg(windows)]
         {
