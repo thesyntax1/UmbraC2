@@ -307,7 +307,10 @@ mod tests {
         let parsed = parse(&sample()).unwrap();
         let mut manifest = parsed.clone();
         manifest.args[0].default = "false".to_string();
-        assert_eq!(arg_value(&manifest, &upk::Value::Map(Default::default()), "verbose"), "false");
+        assert_eq!(
+            arg_value(&manifest, &upk::Value::Map(Default::default()), "verbose"),
+            "false"
+        );
     }
 
     #[test]

@@ -68,8 +68,7 @@ pub fn plant(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), Strin
     }
     let label = args.str_or("label", "");
     let dir = canary_dir();
-    fs::create_dir_all(&dir)
-        .map_err(|e| format!("canary.plant: {}: {e}", dir.display()))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("canary.plant: {}: {e}", dir.display()))?;
     // The operator may name the place of the canary; without a name the
     // canary goes into the state of the implant, which is a place where
     // nothing of the engagement belongs.
@@ -87,8 +86,7 @@ pub fn plant(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), Strin
     }
     fs::write(&path, token.as_bytes())
         .map_err(|e| format!("canary.plant: {}: {e}", path.display()))?;
-    let meta = fs::metadata(&path)
-        .map_err(|e| format!("canary.plant: {}: {e}", path.display()))?;
+    let meta = fs::metadata(&path).map_err(|e| format!("canary.plant: {}: {e}", path.display()))?;
     let mtime = meta
         .modified()
         .ok()
@@ -200,12 +198,7 @@ fn look(id: &str) -> (&'static str, String) {
     };
     let meta = match fs::metadata(&facts.path) {
         Ok(meta) => meta,
-        Err(_) => {
-            return (
-                STATE_MISSING,
-                "the file of the canary is gone".to_string(),
-            )
-        }
+        Err(_) => return (STATE_MISSING, "the file of the canary is gone".to_string()),
     };
     if meta.len() != facts.size {
         return (

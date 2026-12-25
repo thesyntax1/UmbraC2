@@ -186,7 +186,10 @@ mod platform {
     }
 
     pub fn describe(name: &str) -> Result<String, String> {
-        Ok(format!("{} (named pipe, not available here)", super::pipe_path(name)?))
+        Ok(format!(
+            "{} (named pipe, not available here)",
+            super::pipe_path(name)?
+        ))
     }
 }
 

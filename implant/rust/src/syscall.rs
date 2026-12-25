@@ -21,8 +21,8 @@
 //! ntdll'nin .text bölümünde `syscall; ret` bölümünü arar ve numarayı
 //! oradan okur (halo's gate benzeri yaklaşım).
 
-use std::collections::BTreeMap;
 use crate::upk::{self, Value};
+use std::collections::BTreeMap;
 
 /// A resolved syscall: number, gadget address, and the function it belongs to.
 #[derive(Clone, Debug)]
@@ -171,13 +171,13 @@ fn get_ntdll_base() -> Result<usize, String> {
         if ntdll.is_null() {
             return Err("could not load ntdll.dll".to_string());
         }
-        let query_ptr = crate::migrate::windows::GetProcAddress(
-            ntdll, b"NtQueryInformationProcess\0".as_ptr());
+        let query_ptr =
+            crate::migrate::windows::GetProcAddress(ntdll, b"NtQueryInformationProcess\0".as_ptr());
         if query_ptr.is_null() {
             return Err("NtQueryInformationProcess not found".to_string());
         }
-        type NtQueryInformationProcess = unsafe extern "system" fn(
-            *mut c_void, u32, *mut u8, u32, *mut u32) -> i32;
+        type NtQueryInformationProcess =
+            unsafe extern "system" fn(*mut c_void, u32, *mut u8, u32, *mut u32) -> i32;
         let query: NtQueryInformationProcess = core::mem::transmute(query_ptr);
         #[repr(C)]
         struct ProcessBasicInformation {
@@ -222,9 +222,7 @@ fn get_ntdll_base() -> Result<usize, String> {
             let name_buf = *(entry.add(0x60) as *const *const u16);
             let name_len = *(entry.add(0x58) as *const u16) as usize / 2;
             if !name_buf.is_null() && name_len > 0 {
-                let name: Vec<u16> = (0..name_len.min(64))
-                    .map(|i| *name_buf.add(i))
-                    .collect();
+                let name: Vec<u16> = (0..name_len.min(64)).map(|i| *name_buf.add(i)).collect();
                 let name_str = String::from_utf16_lossy(&name);
                 if name_str.to_lowercase().contains("ntdll.dll") {
                     return Ok(base);
@@ -291,10 +289,7 @@ fn find_export(base: usize, name: &str) -> Result<usize, String> {
 /// up to 256 bytes (some builds place the syscall immediately after a short
 /// prologue).
 #[cfg(windows)]
-fn scan_syscall_prologue(
-    _ntdll_base: usize,
-    export_addr: usize,
-) -> Result<(u16, usize), String> {
+fn scan_syscall_prologue(_ntdll_base: usize, export_addr: usize) -> Result<(u16, usize), String> {
     unsafe {
         // 1) Scan backwards up to 256 bytes.
         let mut addr = export_addr;
@@ -336,7 +331,7 @@ fn scan_prologue_at(syscall_addr: usize) -> Option<(u16, usize)> {
         let mut scan = syscall_addr;
         for _ in 0..16 {
             scan = scan.wrapping_sub(1);
-            let b = *((scan as *const u8));
+            let b = *(scan as *const u8);
             if b == 0xb8 {
                 let num_bytes = [
                     *((scan + 1) as *const u8),
@@ -346,7 +341,7 @@ fn scan_prologue_at(syscall_addr: usize) -> Option<(u16, usize)> {
                 ];
                 let number = u32::from_le_bytes(num_bytes) as u16;
                 let r10 = scan.wrapping_sub(3);
-                if *((r10 as *const u8)) == 0x4c
+                if *(r10 as *const u8) == 0x4c
                     && *((r10 + 1) as *const u8) == 0x8b
                     && *((r10 + 2) as *const u8) == 0xd1
                 {
@@ -359,10 +354,7 @@ fn scan_prologue_at(syscall_addr: usize) -> Option<(u16, usize)> {
 }
 
 #[cfg(not(windows))]
-fn scan_syscall_prologue(
-    _ntdll_base: usize,
-    _export_addr: usize,
-) -> Result<(u16, usize), String> {
+fn scan_syscall_prologue(_ntdll_base: usize, _export_addr: usize) -> Result<(u16, usize), String> {
     Err("syscall is Windows-only".to_string())
 }
 
@@ -572,9 +564,7 @@ mod tests {
         {
             let result = resolve_task(&Value::Map(Default::default()));
             assert!(result.is_err());
-            assert!(result
-                .unwrap_err()
-                .contains("Windows-only"));
+            assert!(result.unwrap_err().contains("Windows-only"));
         }
         #[cfg(windows)]
         {
@@ -603,9 +593,7 @@ mod tests {
         {
             let result = indirect_syscall(0x1234, 0x0015, 0, 0, 0, 0);
             assert!(result.is_err());
-            assert!(result
-                .unwrap_err()
-                .contains("Windows-only"));
+            assert!(result.unwrap_err().contains("Windows-only"));
         }
         #[cfg(windows)]
         {
@@ -619,9 +607,7 @@ mod tests {
         {
             let result = syscall_execute_task(&Value::Map(Default::default()));
             assert!(result.is_err());
-            assert!(result
-                .unwrap_err()
-                .contains("Windows-only"));
+            assert!(result.unwrap_err().contains("Windows-only"));
         }
         #[cfg(windows)]
         {
@@ -636,9 +622,7 @@ mod tests {
         {
             let result = syscall_stub_task(&Value::Map(Default::default()));
             assert!(result.is_err());
-            assert!(result
-                .unwrap_err()
-                .contains("Windows-only"));
+            assert!(result.unwrap_err().contains("Windows-only"));
         }
         #[cfg(windows)]
         {
@@ -653,9 +637,6 @@ mod tests {
     #[test]
     fn syscall_cache_task_returns_windows_flag() {
         let result = syscall_cache_task(&Value::Map(Default::default())).unwrap();
-        assert!(result
-            .1
-            .iter()
-            .any(|(k, _)| *k == "windows_only"));
+        assert!(result.1.iter().any(|(k, _)| *k == "windows_only"));
     }
 }

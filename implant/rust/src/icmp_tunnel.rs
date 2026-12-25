@@ -20,9 +20,9 @@
 //! Not: ICMP raw soketler genellikle root/Administrator yetkisi gerektirir
 //! (CAP_NET_RAW on Linux, Administrator on Windows).
 
+use crate::upk::{self, Value};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Duration;
-use crate::upk::{self, Value};
 
 /// ICMP echo request/reply paketi.
 #[derive(Debug, Clone)]
@@ -233,9 +233,9 @@ fn b64_val(b: u8) -> Option<u8> {
 /// Send an ICMP echo request to a target (requires raw socket / root).
 #[cfg(unix)]
 fn send_icmp(target: &str, payload: &[u8]) -> Result<String, String> {
+    use std::ffi::c_void;
     use std::net::SocketAddr;
     use std::os::raw::c_int;
-    use std::ffi::c_void;
 
     const AF_INET: c_int = 2;
     const SOCK_RAW: c_int = 3;
@@ -254,7 +254,9 @@ fn send_icmp(target: &str, payload: &[u8]) -> Result<String, String> {
         fn close(fd: c_int) -> c_int;
     }
 
-    let addr: SocketAddr = target.parse().map_err(|e| format!("bad address {target}: {e}"))?;
+    let addr: SocketAddr = target
+        .parse()
+        .map_err(|e| format!("bad address {target}: {e}"))?;
     let packet = build_icmp_echo(0x1337, 1, payload);
 
     let fd = unsafe { socket(AF_INET, SOCK_RAW, IPPROTO_ICMP) };
@@ -268,15 +270,24 @@ fn send_icmp(target: &str, payload: &[u8]) -> Result<String, String> {
                 sockaddr[2..4].copy_from_slice(&port);
                 sockaddr[4..8].copy_from_slice(&ip);
                 unsafe {
-                    sendto(fd, packet.as_ptr() as *const c_void, packet.len(), 0,
-                           sockaddr.as_ptr() as *const c_void, 16)
+                    sendto(
+                        fd,
+                        packet.as_ptr() as *const c_void,
+                        packet.len(),
+                        0,
+                        sockaddr.as_ptr() as *const c_void,
+                        16,
+                    )
                 }
             }
             SocketAddr::V6(_) => -1,
         };
         let _ = unsafe { close(fd) };
         if sent >= 0 {
-            return Ok(format!("ICMP echo to {target}: {} bytes sent via raw socket", packet.len()));
+            return Ok(format!(
+                "ICMP echo to {target}: {} bytes sent via raw socket",
+                packet.len()
+            ));
         }
     }
 
@@ -291,9 +302,9 @@ fn send_icmp(_target: &str, _payload: &[u8]) -> Result<String, String> {
 /// Receive an ICMP echo reply (raw socket).
 #[cfg(unix)]
 fn receive_icmp() -> Result<String, String> {
+    use std::ffi::c_void;
     use std::net::SocketAddr;
     use std::os::raw::c_int;
-    use std::ffi::c_void;
 
     const AF_INET: c_int = 2;
     const SOCK_RAW: c_int = 3;
@@ -322,8 +333,14 @@ fn receive_icmp() -> Result<String, String> {
     let mut addrlen: c_int = std::mem::size_of::<c_void>() as c_int; // placeholder
 
     let n = unsafe {
-        recvfrom(fd, buf.as_mut_ptr() as *mut c_void, buf.len(), 0,
-                 &mut src_addr as *mut _ as *mut c_void, &mut addrlen)
+        recvfrom(
+            fd,
+            buf.as_mut_ptr() as *mut c_void,
+            buf.len(),
+            0,
+            &mut src_addr as *mut _ as *mut c_void,
+            &mut addrlen,
+        )
     };
     let _ = unsafe { close(fd) };
 
@@ -339,7 +356,10 @@ fn receive_icmp() -> Result<String, String> {
                 src_addr, packet.identifier, packet.sequence, data
             ))
         } else {
-            Ok(format!("ICMP packet type={} (not echo reply)", packet.icmp_type))
+            Ok(format!(
+                "ICMP packet type={} (not echo reply)",
+                packet.icmp_type
+            ))
         }
     } else {
         Err("received malformed ICMP packet".to_string())
@@ -356,7 +376,10 @@ pub fn icmp_heartbeat(args: &Value) -> Result<(String, Vec<(&'static str, Value)
     let target = args.str_or("target", "127.0.0.1");
     let data = b"umbra-hb";
     let result = send_icmp(&target, data)?;
-    Ok((result, vec![("target", upk::s(&target)), ("kind", upk::s("heartbeat"))]))
+    Ok((
+        result,
+        vec![("target", upk::s(&target)), ("kind", upk::s("heartbeat"))],
+    ))
 }
 
 /// Task entry point: `icmp.send` — send data via ICMP echo request.
@@ -365,7 +388,10 @@ pub fn icmp_send_task(args: &Value) -> Result<(String, Vec<(&'static str, Value)
     let data = args.str_or("data", "umbra-ping");
     let encoded = encode_data(data.as_bytes());
     let result = send_icmp(&target, encoded.as_bytes())?;
-    Ok((result, vec![("target", upk::s(&target)), ("encoded", upk::u(1))]))
+    Ok((
+        result,
+        vec![("target", upk::s(&target)), ("encoded", upk::u(1))],
+    ))
 }
 
 /// Task entry point: `icmp.recv` — receive ICMP echo reply.
@@ -400,7 +426,10 @@ pub fn icmp_session_task(args: &Value) -> Result<(String, Vec<(&'static str, Val
     }
     Ok((
         format!("ICMP session created: id={identifier}, active=false"),
-        vec![("identifier", upk::u(identifier as u64)), ("active", upk::u(0))],
+        vec![
+            ("identifier", upk::u(identifier as u64)),
+            ("active", upk::u(0)),
+        ],
     ))
 }
 
@@ -408,7 +437,8 @@ pub fn icmp_session_task(args: &Value) -> Result<(String, Vec<(&'static str, Val
 pub fn icmp_status_task(_args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let out = "ICMP tunnel available (Unix, requires root/CAP_NET_RAW).\n\
         Use icmp.send to send data, icmp.recv to receive replies,\n\
-        icmp.session to create a session, icmp.heartbeat for keepalive.\n".to_string();
+        icmp.session to create a session, icmp.heartbeat for keepalive.\n"
+        .to_string();
     Ok((out, vec![]))
 }
 
@@ -444,7 +474,10 @@ mod tests {
 
     #[test]
     fn compute_checksum_known_data() {
-        let data = vec![0x45, 0x00, 0x00, 0x3c, 0x1c, 0x46, 0x40, 0x00, 0x40, 0x06, 0x00, 0x00, 0xc0, 0xa8, 0x01, 0x01, 0xc0, 0xa8, 0x01, 0x02];
+        let data = vec![
+            0x45, 0x00, 0x00, 0x3c, 0x1c, 0x46, 0x40, 0x00, 0x40, 0x06, 0x00, 0x00, 0xc0, 0xa8,
+            0x01, 0x01, 0xc0, 0xa8, 0x01, 0x02,
+        ];
         let checksum = compute_checksum(&data);
         assert_ne!(checksum, 0);
     }

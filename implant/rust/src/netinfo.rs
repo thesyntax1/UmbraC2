@@ -41,7 +41,10 @@ pub fn report() -> String {
     out.push_str(&format!("source: {}\n", net.source));
     out.push_str("interfaces:\n");
     for iface in &net.interfaces {
-        out.push_str(&format!("  {} {} {}\n", iface.name, iface.address, iface.kind));
+        out.push_str(&format!(
+            "  {} {} {}\n",
+            iface.name, iface.address, iface.kind
+        ));
     }
     out.push_str("routes:\n");
     for route in &net.routes {
@@ -72,7 +75,11 @@ fn from_proc() -> Option<Network> {
             } else {
                 "unknown".to_string()
             };
-            interfaces.push(Interface { name, address, kind });
+            interfaces.push(Interface {
+                name,
+                address,
+                kind,
+            });
         }
     }
     let mut routes: Vec<String> = Vec::new();

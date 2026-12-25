@@ -269,7 +269,10 @@ impl Config {
 
         let mut agent_id = pick("UMBRA_AGENT_ID", COMPILED_AGENT_ID);
         if agent_id.is_empty() {
-            agent_id = format!("agent-{}", crate::config::hex_encode(&crate::crypto::random_bytes(4)));
+            agent_id = format!(
+                "agent-{}",
+                crate::config::hex_encode(&crate::crypto::random_bytes(4))
+            );
         }
 
         let sleep = pick("UMBRA_SLEEP", COMPILED_SLEEP)
@@ -315,9 +318,7 @@ impl Config {
             sleep_obfuscate: env::var("UMBRA_SLEEP_OBFUSCATE")
                 .map(|v| v != "0" && v.to_lowercase() != "false")
                 .unwrap_or(true),
-            sleep_mask: env::var("UMBRA_SLEEP_MASK")
-                .ok()
-                .filter(|v| !v.is_empty()),
+            sleep_mask: env::var("UMBRA_SLEEP_MASK").ok().filter(|v| !v.is_empty()),
             peer_listen: pick("UMBRA_PEER_LISTEN", COMPILED_PEER_LISTEN),
             vpn_addr: pick("UMBRA_VPN_ADDR", COMPILED_VPN_ADDR),
             smtp_addr: pick("UMBRA_SMTP_ADDR", ""),
@@ -339,7 +340,10 @@ impl Config {
     pub fn handover(&self) -> Vec<(String, String)> {
         let mut env: Vec<(String, String)> = vec![
             ("UMBRA_SERVER".to_string(), self.server.clone()),
-            ("UMBRA_TRANSPORT".to_string(), self.transport.name().to_string()),
+            (
+                "UMBRA_TRANSPORT".to_string(),
+                self.transport.name().to_string(),
+            ),
             ("UMBRA_PSK".to_string(), hex_encode(&self.psk)),
             ("UMBRA_AGENT_ID".to_string(), self.agent_id.clone()),
             ("UMBRA_SLEEP".to_string(), self.sleep.to_string()),
@@ -406,10 +410,7 @@ impl Config {
             env.push(("UMBRA_SERVERS".to_string(), self.servers.join(",")));
         }
         if !self.peer_listen.is_empty() {
-            env.push((
-                "UMBRA_PEER_LISTEN".to_string(),
-                self.peer_listen.clone(),
-            ));
+            env.push(("UMBRA_PEER_LISTEN".to_string(), self.peer_listen.clone()));
         }
         if !self.vpn_addr.is_empty() {
             env.push(("UMBRA_VPN_ADDR".to_string(), self.vpn_addr.clone()));

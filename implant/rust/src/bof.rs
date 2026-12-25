@@ -225,9 +225,9 @@ fn find_entry(symbols: &[Symbol]) -> Option<&Symbol> {
         .find(|s| NAMES.contains(&s.name.as_str()) && s.section > 0)
         .or_else(|| {
             // Fall back to the first external function.
-            symbols.iter().find(|s| {
-                s.section > 0 && s.kind & 0x20 == 0x20 && (s.kind & 0x0F00) == 0x0200
-            })
+            symbols
+                .iter()
+                .find(|s| s.section > 0 && s.kind & 0x20 == 0x20 && (s.kind & 0x0F00) == 0x0200)
         })
 }
 
@@ -380,17 +380,13 @@ fn run_windows(object: &[u8], args: &[String]) -> Result<Loaded, String> {
 
     // The arguments are handed over the way Beacon Object Files expect: an
     // array of pointers, terminated by a null pointer.
-    let mut owned: Vec<Vec<u8>> = args
-        .iter()
-        .map(|a| a.as_bytes().to_vec())
-        .collect();
+    let mut owned: Vec<Vec<u8>> = args.iter().map(|a| a.as_bytes().to_vec()).collect();
     let mut pointers: Vec<*const u8> = owned.iter_mut().map(|v| v.as_ptr()).collect();
     pointers.push(std::ptr::null());
     let argv = pointers.as_ptr();
 
-    let code: extern "C" fn(*const *const u8) -> i32 = unsafe {
-        std::mem::transmute(image.base + entry_rva)
-    };
+    let code: extern "C" fn(*const *const u8) -> i32 =
+        unsafe { std::mem::transmute(image.base + entry_rva) };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| code(argv)));
     let code = match result {
         Ok(v) => v,

@@ -60,7 +60,11 @@ fn upk_encoding_matches_vectors() {
         // and the reverse direction must reproduce the same bytes
         let decoded = upk::decode_exact(&got).unwrap();
         let again = upk::encode(&decoded).unwrap();
-        assert_eq!(hex_encode(&again), want, "upk roundtrip mismatch for {name}");
+        assert_eq!(
+            hex_encode(&again),
+            want,
+            "upk roundtrip mismatch for {name}"
+        );
     }
 }
 
@@ -93,8 +97,14 @@ fn bootstrap_keys_match_vectors() {
 
     let c2s = crypto::derive_bootstrap_key(&psk, "c2s", suite).unwrap();
     let s2c = crypto::derive_bootstrap_key(&psk, "s2c", suite).unwrap();
-    assert_eq!(hex_encode(&c2s), v["bootstrap"]["c2s_key"].as_str().unwrap());
-    assert_eq!(hex_encode(&s2c), v["bootstrap"]["s2c_key"].as_str().unwrap());
+    assert_eq!(
+        hex_encode(&c2s),
+        v["bootstrap"]["c2s_key"].as_str().unwrap()
+    );
+    assert_eq!(
+        hex_encode(&s2c),
+        v["bootstrap"]["s2c_key"].as_str().unwrap()
+    );
     assert_eq!(
         hex_encode(&crypto::bootstrap_nonce_prefix(&c2s).unwrap()),
         v["bootstrap"]["c2s_prefix"].as_str().unwrap()
@@ -114,16 +124,38 @@ fn session_and_rekey_keys_match_vectors() {
 
     let (prk, km) = crypto::derive_session(&shared, &cn, &sn).unwrap();
     assert_eq!(hex_encode(&prk), v["session"]["prk"].as_str().unwrap());
-    assert_eq!(hex_encode(&km.c2s_key), v["session"]["c2s_key"].as_str().unwrap());
-    assert_eq!(hex_encode(&km.s2c_key), v["session"]["s2c_key"].as_str().unwrap());
-    assert_eq!(hex_encode(&km.c2s_prefix), v["session"]["c2s_prefix"].as_str().unwrap());
-    assert_eq!(hex_encode(&km.s2c_prefix), v["session"]["s2c_prefix"].as_str().unwrap());
+    assert_eq!(
+        hex_encode(&km.c2s_key),
+        v["session"]["c2s_key"].as_str().unwrap()
+    );
+    assert_eq!(
+        hex_encode(&km.s2c_key),
+        v["session"]["s2c_key"].as_str().unwrap()
+    );
+    assert_eq!(
+        hex_encode(&km.c2s_prefix),
+        v["session"]["c2s_prefix"].as_str().unwrap()
+    );
+    assert_eq!(
+        hex_encode(&km.s2c_prefix),
+        v["session"]["s2c_prefix"].as_str().unwrap()
+    );
 
-    let (prk2, km2) = crypto::derive_rekey(&prk, &unhex(v["rekey"]["seed"].as_str().unwrap())).unwrap();
+    let (prk2, km2) =
+        crypto::derive_rekey(&prk, &unhex(v["rekey"]["seed"].as_str().unwrap())).unwrap();
     assert_eq!(hex_encode(&prk2), v["rekey"]["prk_out"].as_str().unwrap());
-    assert_eq!(hex_encode(&km2.c2s_key), v["rekey"]["c2s_key"].as_str().unwrap());
-    assert_eq!(hex_encode(&km2.s2c_key), v["rekey"]["s2c_key"].as_str().unwrap());
-    assert_eq!(hex_encode(&km2.s2c_prefix), v["rekey"]["s2c_prefix"].as_str().unwrap());
+    assert_eq!(
+        hex_encode(&km2.c2s_key),
+        v["rekey"]["c2s_key"].as_str().unwrap()
+    );
+    assert_eq!(
+        hex_encode(&km2.s2c_key),
+        v["rekey"]["s2c_key"].as_str().unwrap()
+    );
+    assert_eq!(
+        hex_encode(&km2.s2c_prefix),
+        v["rekey"]["s2c_prefix"].as_str().unwrap()
+    );
 }
 
 #[test]

@@ -229,10 +229,7 @@ pub fn scan(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String
     if !report.skipped.is_empty() {
         let mut skipped: Vec<Value> = Vec::new();
         for (id, why) in &report.skipped {
-            skipped.push(upk::map(vec![
-                ("id", upk::s(id)),
-                ("why", upk::s(why)),
-            ]));
+            skipped.push(upk::map(vec![("id", upk::s(id)), ("why", upk::s(why))]));
         }
         extra.push(("hunt_skipped", upk::arr(skipped)));
     }
@@ -278,9 +275,9 @@ fn check_process(report: &mut Report, ind: &Indicator) {
     let processes = match crate::proc::processes() {
         Ok(list) => list,
         Err(_) => {
-            report.limits.push(
-                "the process table of this host could not be read".to_string(),
-            );
+            report
+                .limits
+                .push("the process table of this host could not be read".to_string());
             return;
         }
     };
@@ -311,7 +308,11 @@ fn check_service(report: &mut Report, ind: &Indicator) {
         let name = ind.value.trim();
         let stem = name.strip_suffix(".service").unwrap_or(name);
         let mut found = false;
-        for dir in ["/etc/systemd/system", "/lib/systemd/system", "/run/systemd/system"] {
+        for dir in [
+            "/etc/systemd/system",
+            "/lib/systemd/system",
+            "/run/systemd/system",
+        ] {
             let candidate = Path::new(dir).join(format!("{stem}.service"));
             if candidate.exists() {
                 report.findings.push(Finding {
@@ -346,16 +347,12 @@ fn check_service(report: &mut Report, ind: &Indicator) {
 }
 
 /// Walk a tree and hash the files, looking for the hash indicators.
-fn walk(
-    dir: &Path,
-    depth: usize,
-    report: &mut Report,
-    hashes: &[&Indicator],
-) {
+fn walk(dir: &Path, depth: usize, report: &mut Report, hashes: &[&Indicator]) {
     if depth > MAX_DEPTH {
-        report
-            .limits
-            .push(format!("the tree below {} is deeper than {MAX_DEPTH} levels", dir.display()));
+        report.limits.push(format!(
+            "the tree below {} is deeper than {MAX_DEPTH} levels",
+            dir.display()
+        ));
         return;
     }
     let entries = match fs::read_dir(dir) {
@@ -377,21 +374,21 @@ fn walk(
         }
         report.visited += 1;
         if report.visited > MAX_VISITED_FILES {
-            report.limits.push(format!(
-                "the hunt stopped after {MAX_VISITED_FILES} files"
-            ));
+            report
+                .limits
+                .push(format!("the hunt stopped after {MAX_VISITED_FILES} files"));
             return;
         }
         if report.hashed >= MAX_HASHED_FILES {
-            report
-                .limits
-                .push(format!("the hunt hashed {MAX_HASHED_FILES} files and stopped"));
+            report.limits.push(format!(
+                "the hunt hashed {MAX_HASHED_FILES} files and stopped"
+            ));
             return;
         }
         if report.bytes + meta.len() > MAX_HASHED_BYTES {
-            report
-                .limits
-                .push(format!("the hunt hashed {MAX_HASHED_BYTES} bytes and stopped"));
+            report.limits.push(format!(
+                "the hunt hashed {MAX_HASHED_BYTES} bytes and stopped"
+            ));
             return;
         }
         let data = match fs::read(&path) {

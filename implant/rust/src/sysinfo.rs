@@ -96,6 +96,11 @@ pub fn report() -> String {
     out.push_str(&format!("arch      : {}\n", std::env::consts::ARCH));
     out.push_str(&format!("pid       : {}\n", std::process::id()));
     out.push_str(&format!("integrity : {}\n", integrity()));
-    out.push_str(&format!("cwd       : {}\n", std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_else(|_| "?".into())));
+    out.push_str(&format!(
+        "cwd       : {}\n",
+        std::env::current_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "?".into())
+    ));
     out
 }

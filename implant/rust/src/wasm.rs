@@ -235,8 +235,7 @@ impl<'a> Reader<'a> {
     fn name(&mut self) -> Result<String, String> {
         let len = self.u32()? as usize;
         let raw = self.take(len)?;
-        String::from_utf8(raw.to_vec())
-            .map_err(|_| "wasm: a name is not valid utf-8".to_string())
+        String::from_utf8(raw.to_vec()).map_err(|_| "wasm: a name is not valid utf-8".to_string())
     }
 }
 
@@ -481,7 +480,12 @@ pub fn run(data: &[u8], caps: &[&str], key: &[u8]) -> Result<Outcome, String> {
 /// for real time to pass: a zero budget has already expired when the first
 /// check runs.  Nothing outside this module picks a budget other than the
 /// constant above.
-fn run_within(data: &[u8], caps: &[&str], key: &[u8], budget: Option<Duration>) -> Result<Outcome, String> {
+fn run_within(
+    data: &[u8],
+    caps: &[&str],
+    key: &[u8],
+    budget: Option<Duration>,
+) -> Result<Outcome, String> {
     let module = parse(data)?;
     let mut machine = Machine {
         module,
@@ -540,14 +544,22 @@ impl<'a> Machine<'a> {
     }
 
     fn read_memory(&self, offset: usize, len: usize) -> Result<Vec<u8>, String> {
-        if offset.checked_add(len).map(|end| end > self.memory.len()).unwrap_or(true) {
+        if offset
+            .checked_add(len)
+            .map(|end| end > self.memory.len())
+            .unwrap_or(true)
+        {
             return Err("wasm: the module reads outside its memory".to_string());
         }
         Ok(self.memory[offset..offset + len].to_vec())
     }
 
     fn write_memory(&mut self, offset: usize, bytes: &[u8]) -> Result<(), String> {
-        if offset.checked_add(bytes.len()).map(|end| end > self.memory.len()).unwrap_or(true) {
+        if offset
+            .checked_add(bytes.len())
+            .map(|end| end > self.memory.len())
+            .unwrap_or(true)
+        {
             return Err("wasm: the module writes outside its memory".to_string());
         }
         self.memory[offset..offset + bytes.len()].copy_from_slice(bytes);
@@ -649,14 +661,9 @@ impl<'a> Machine<'a> {
                 }
                 let nonce = &blob[..12];
                 let ciphertext = &blob[12..];
-                let plain = crypto::aead_decrypt(
-                    wire::SUITE_AES256_GCM,
-                    &self.key,
-                    nonce,
-                    b"",
-                    ciphertext,
-                )
-                .map_err(|err| format!("wasm: the decryption failed: {err}"))?;
+                let plain =
+                    crypto::aead_decrypt(wire::SUITE_AES256_GCM, &self.key, nonce, b"", ciphertext)
+                        .map_err(|err| format!("wasm: the decryption failed: {err}"))?;
                 self.write_memory(out, &plain)?;
                 Ok(Vec::new())
             }
@@ -795,9 +802,7 @@ impl<'a> Machine<'a> {
                 }
                 0x20 => {
                     let index = read_index(body, &mut pc)?;
-                    let value = *locals
-                        .get(index as usize)
-                        .ok_or("wasm: unknown local")?;
+                    let value = *locals.get(index as usize).ok_or("wasm: unknown local")?;
                     stack.push(value);
                 }
                 0x21 => {
@@ -988,8 +993,8 @@ impl<'a> Machine<'a> {
                     let value = as_i32(pop(&mut stack)?)?;
                     stack.push(Value::I32(value.count_ones() as i32));
                 }
-                0x6a | 0x6b | 0x6c | 0x6d | 0x6e | 0x6f | 0x70 | 0x71 | 0x72 | 0x73 | 0x74 | 0x75
-                | 0x76 | 0x77 | 0x78 => {
+                0x6a | 0x6b | 0x6c | 0x6d | 0x6e | 0x6f | 0x70 | 0x71 | 0x72 | 0x73 | 0x74
+                | 0x75 | 0x76 | 0x77 | 0x78 => {
                     let second = as_i32(pop(&mut stack)?)?;
                     let first = as_i32(pop(&mut stack)?)?;
                     let value = match opcode {
@@ -1042,7 +1047,9 @@ impl<'a> Machine<'a> {
                     stack.push(Value::I64(value));
                 }
                 other => {
-                    return Err(format!("wasm: the instruction {other:#x} is not one I know"));
+                    return Err(format!(
+                        "wasm: the instruction {other:#x} is not one I know"
+                    ));
                 }
             }
         }
@@ -1097,7 +1104,11 @@ impl<'a> Machine<'a> {
         }
         let index = labels.len() - 1 - depth;
         let target = labels[index].clone();
-        let arity = if target.kind == LabelKind::Loop { 0 } else { target.arity };
+        let arity = if target.kind == LabelKind::Loop {
+            0
+        } else {
+            target.arity
+        };
         if stack.len() < target.height + arity {
             return Err("wasm: the stack does not hold the branch values".to_string());
         }
@@ -1123,7 +1134,9 @@ impl<'a> Machine<'a> {
 
 /// Pop a value off the stack.
 fn pop(stack: &mut Vec<Value>) -> Result<Value, String> {
-    stack.pop().ok_or_else(|| "wasm: the stack is empty".to_string())
+    stack
+        .pop()
+        .ok_or_else(|| "wasm: the stack is empty".to_string())
 }
 
 /// Read a value as a 32 bit integer.
@@ -1231,8 +1244,18 @@ fn instruction_len(body: &[u8], pc: usize) -> Result<usize, String> {
     let opcode = body[pc];
     let mut reader = Reader::new(&body[pc + 1..]);
     match opcode {
-        0x00 | 0x01 | 0x05 | 0x0b | 0x0f | 0x1a | 0x1b | 0x45..=0x4f | 0x50..=0x56 | 0x67..=0x69
-        | 0x6a..=0x78 | 0x7c..=0x7e => {}
+        0x00
+        | 0x01
+        | 0x05
+        | 0x0b
+        | 0x0f
+        | 0x1a
+        | 0x1b
+        | 0x45..=0x4f
+        | 0x50..=0x56
+        | 0x67..=0x69
+        | 0x6a..=0x78
+        | 0x7c..=0x7e => {}
         0x02 | 0x03 | 0x04 => {
             reader.byte()?;
         }
@@ -1253,7 +1276,9 @@ fn instruction_len(body: &[u8], pc: usize) -> Result<usize, String> {
             reader.s64()?;
         }
         other => {
-            return Err(format!("wasm: the instruction {other:#x} is not one I know"));
+            return Err(format!(
+                "wasm: the instruction {other:#x} is not one I know"
+            ));
         }
     }
     Ok(pc + 1 + reader.pos)

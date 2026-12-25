@@ -117,7 +117,11 @@ fn run() -> Result<(), String> {
             }
         }
         println!("agent_id    : {}", cfg.agent_id);
-        println!("psk         : {} bytes (sha256 fingerprint {})", cfg.psk.len(), fingerprint(&cfg.psk));
+        println!(
+            "psk         : {} bytes (sha256 fingerprint {})",
+            cfg.psk.len(),
+            fingerprint(&cfg.psk)
+        );
         println!("sleep/jitter: {}s / {}%", cfg.sleep, cfg.jitter);
         println!(
             "peer listen: {}",
@@ -155,9 +159,9 @@ fn run() -> Result<(), String> {
             // cannot be established, the server carries the traffic.
             loop {
                 let target = umbra_beacon::config::host_port(&host, port);
-                if let Err(e) = umbra_beacon::tunnel::connect_peer(
-                    &host, port, &psk, &agent_id, verbose,
-                ) {
+                if let Err(e) =
+                    umbra_beacon::tunnel::connect_peer(&host, port, &psk, &agent_id, verbose)
+                {
                     if verbose {
                         eprintln!(
                             "[umbra] the peer link to {target} is down ({e}); the server carries the traffic"
@@ -191,11 +195,15 @@ fn selftest() -> Result<(), String> {
         return Err("upk roundtrip mismatch".into());
     }
 
-    let mut client = umbra_beacon::session::Session::from_bootstrap(&[9u8; 32], wire::SUITE_AES256_GCM, false)
+    let mut client =
+        umbra_beacon::session::Session::from_bootstrap(&[9u8; 32], wire::SUITE_AES256_GCM, false)
+            .map_err(|e| e.to_string())?;
+    let mut server =
+        umbra_beacon::session::Session::from_bootstrap(&[9u8; 32], wire::SUITE_AES256_GCM, true)
+            .map_err(|e| e.to_string())?;
+    let frame = client
+        .seal_value(wire::MSG_CHECKIN, &value)
         .map_err(|e| e.to_string())?;
-    let mut server = umbra_beacon::session::Session::from_bootstrap(&[9u8; 32], wire::SUITE_AES256_GCM, true)
-        .map_err(|e| e.to_string())?;
-    let frame = client.seal_value(wire::MSG_CHECKIN, &value).map_err(|e| e.to_string())?;
     let (t, v) = server.open_value(&frame).map_err(|e| e.to_string())?;
     if t != wire::MSG_CHECKIN || v != value {
         return Err("session roundtrip mismatch".into());
@@ -275,7 +283,9 @@ impl Cli {
             let a = args[i].as_str();
             let mut next = |i: &mut usize| -> Result<String, String> {
                 *i += 1;
-                args.get(*i).cloned().ok_or_else(|| format!("{a} needs a value"))
+                args.get(*i)
+                    .cloned()
+                    .ok_or_else(|| format!("{a} needs a value"))
             };
             match a {
                 "--server" | "-s" => cli.server = Some(next(&mut i)?),
@@ -287,9 +297,15 @@ impl Cli {
                 "--http-profile" => cli.http_profile = Some(next(&mut i)?),
                 "--agent-id" | "-i" => cli.agent_id = Some(next(&mut i)?),
                 "--psk" | "-k" => cli.psk = Some(next(&mut i)?),
-                "--sleep" => cli.sleep = Some(next(&mut i)?.parse().map_err(|_| "--sleep: integer")?),
-                "--jitter" => cli.jitter = Some(next(&mut i)?.parse().map_err(|_| "--jitter: integer")?),
-                "--cycles" => cli.cycles = Some(next(&mut i)?.parse().map_err(|_| "--cycles: integer")?),
+                "--sleep" => {
+                    cli.sleep = Some(next(&mut i)?.parse().map_err(|_| "--sleep: integer")?)
+                }
+                "--jitter" => {
+                    cli.jitter = Some(next(&mut i)?.parse().map_err(|_| "--jitter: integer")?)
+                }
+                "--cycles" => {
+                    cli.cycles = Some(next(&mut i)?.parse().map_err(|_| "--cycles: integer")?)
+                }
                 "--peer-listen" => cli.peer_listen = Some(next(&mut i)?),
                 "--vpn" => cli.vpn_addr = Some(next(&mut i)?),
                 "--peer-connect" => cli.peer_connect = Some(next(&mut i)?),

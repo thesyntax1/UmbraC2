@@ -167,12 +167,18 @@ pub fn split_frames(buf: &[u8]) -> io::Result<Vec<Vec<u8>>> {
     let mut pos = 0usize;
     while pos < buf.len() {
         if pos + PRELUDE_LEN > buf.len() {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "truncated prelude"));
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "truncated prelude",
+            ));
         }
         let h = parse_prelude(&buf[pos..pos + PRELUDE_LEN])?;
         let total = frame_len(h.length as usize);
         if pos + total > buf.len() {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "truncated frame"));
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "truncated frame",
+            ));
         }
         out.push(buf[pos..pos + total].to_vec());
         pos += total;

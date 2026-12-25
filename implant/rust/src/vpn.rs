@@ -65,12 +65,7 @@ pub struct Tunnel {
 ///
 /// `server` is the address of the tunnel endpoint ("host:port"), `psk` the
 /// agent key and `ident` the beacon identity.
-pub fn join(
-    server: &str,
-    psk: &[u8],
-    ident: &str,
-    timeout: Duration,
-) -> Result<Tunnel, String> {
+pub fn join(server: &str, psk: &[u8], ident: &str, timeout: Duration) -> Result<Tunnel, String> {
     let socket = UdpSocket::bind("0.0.0.0:0").map_err(|e| format!("vpn: bind: {e}"))?;
     socket
         .set_read_timeout(Some(timeout))
@@ -138,14 +133,8 @@ impl Tunnel {
         let mut nonce = [0u8; 12];
         nonce[..4].copy_from_slice(&self.send_prefix);
         nonce[4..].copy_from_slice(&counter.to_be_bytes());
-        let sealed = crypto::aead_encrypt(
-            wire_suite(),
-            &self.send_key,
-            &nonce,
-            &header,
-            packet,
-        )
-        .map_err(|e| format!("vpn: seal: {e}"))?;
+        let sealed = crypto::aead_encrypt(wire_suite(), &self.send_key, &nonce, &header, packet)
+            .map_err(|e| format!("vpn: seal: {e}"))?;
         let mut out = Vec::with_capacity(header.len() + sealed.len());
         out.extend_from_slice(&header);
         out.extend_from_slice(&sealed);
@@ -205,14 +194,8 @@ impl Tunnel {
         let mut nonce = [0u8; 12];
         nonce[..4].copy_from_slice(&self.send_prefix);
         nonce[4..].copy_from_slice(&counter.to_be_bytes());
-        let sealed = crypto::aead_encrypt(
-            wire_suite(),
-            &self.send_key,
-            &nonce,
-            &header,
-            payload,
-        )
-        .map_err(|e| format!("vpn: seal: {e}"))?;
+        let sealed = crypto::aead_encrypt(wire_suite(), &self.send_key, &nonce, &header, payload)
+            .map_err(|e| format!("vpn: seal: {e}"))?;
         let mut out = Vec::with_capacity(header.len() + sealed.len());
         out.extend_from_slice(&header);
         out.extend_from_slice(&sealed);
@@ -358,12 +341,7 @@ fn now_secs() -> u64 {
 ///
 /// On Linux the packets come from a TUN device; elsewhere the tunnel reports
 /// the assigned address and stays idle.
-pub fn serve(
-    server: &str,
-    psk: &[u8],
-    ident: &str,
-    verbose: bool,
-) -> Result<String, String> {
+pub fn serve(server: &str, psk: &[u8], ident: &str, verbose: bool) -> Result<String, String> {
     let mut tunnel = join(server, psk, ident, Duration::from_secs(15))?;
     let address = format!(
         "{}.{}.{}.{}",
@@ -381,7 +359,9 @@ pub fn serve(
         // A short timeout on the socket keeps the loop responsive: the
         // device is polled on every round, so a packet the host sends is
         // never delayed by a quiet tunnel.
-        let _ = tunnel.socket.set_read_timeout(Some(Duration::from_millis(200)));
+        let _ = tunnel
+            .socket
+            .set_read_timeout(Some(Duration::from_millis(200)));
         let mut buf = [0u8; 2048];
         loop {
             // Device -> tunnel.

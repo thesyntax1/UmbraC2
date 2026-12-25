@@ -65,12 +65,18 @@ impl Stream {
         rx: std::sync::mpsc::Receiver<Vec<u8>>,
         handle: thread::JoinHandle<Result<Outcome, String>>,
     ) -> Self {
-        Stream { rx, handle: Some(handle) }
+        Stream {
+            rx,
+            handle: Some(handle),
+        }
     }
 
     /// Whether the background work is finished.
     pub fn finished(&self) -> bool {
-        self.handle.as_ref().map(|h| h.is_finished()).unwrap_or(true)
+        self.handle
+            .as_ref()
+            .map(|h| h.is_finished())
+            .unwrap_or(true)
     }
 
     /// The result of the background work, once it is finished.
@@ -138,7 +144,10 @@ pub fn open(cmd: &str) -> Result<(String, Stream), String> {
     // that the session has nothing more to say.
     drop(tx);
 
-    let id = format!("s-{}", crate::config::hex_encode(&crate::crypto::random_bytes(6)));
+    let id = format!(
+        "s-{}",
+        crate::config::hex_encode(&crate::crypto::random_bytes(6))
+    );
     let session = Arc::new(Session {
         id: id.clone(),
         stdin: Mutex::new(stdin),
@@ -176,7 +185,13 @@ pub fn open(cmd: &str) -> Result<(String, Stream), String> {
             Err(e) => Err(format!("session: {e}")),
         }
     });
-    Ok((id, Stream { rx, handle: Some(handle) }))
+    Ok((
+        id,
+        Stream {
+            rx,
+            handle: Some(handle),
+        },
+    ))
 }
 
 /// Write to a session.
@@ -191,12 +206,8 @@ pub fn input(id: &str, data: &[u8]) -> Result<(), String> {
         .stdin
         .lock()
         .map_err(|_| "the session is poisoned".to_string())?;
-    let writer = stdin
-        .as_mut()
-        .ok_or("the session has no input any more")?;
-    writer
-        .write_all(data)
-        .map_err(|e| format!("write: {e}"))?;
+    let writer = stdin.as_mut().ok_or("the session has no input any more")?;
+    writer.write_all(data).map_err(|e| format!("write: {e}"))?;
     writer.flush().ok();
     Ok(())
 }

@@ -21,10 +21,10 @@
 //!   9. Task entry points: hardware.ducky, hardware.wifipineapple,
 //!      hardware.generate, hardware.compile, hardware.obfuscate.
 
+use crate::upk::{self, Value};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-use crate::upk::{self, Value};
 
 /// A parsed DuckyScript command.
 #[derive(Debug, Clone, PartialEq)]
@@ -114,7 +114,8 @@ impl DuckyScriptCompiler {
             match cmd {
                 DuckyCmd::Delay(ms) => {
                     // Delay is not a HID report; recorded as a special marker.
-                    self.reports.push(vec![0xFF, 0xFF, (ms >> 8) as u8, (ms & 0xFF) as u8]);
+                    self.reports
+                        .push(vec![0xFF, 0xFF, (ms >> 8) as u8, (ms & 0xFF) as u8]);
                 }
                 DuckyCmd::Keys(key) => {
                     if let Some((usage, modifier)) = key_to_hid(key) {
@@ -188,7 +189,7 @@ pub const HID_REPORT_DESCRIPTOR: &[u8] = &[
     0x19, 0x00, //   Usage Minimum (0)
     0x29, 0x65, //   Usage Maximum (101)
     0x81, 0x00, //   Input (Data, Array, Absolute)
-    0xC0,       // End Collection
+    0xC0, // End Collection
 ];
 
 /// Payload obfuscation methods.
@@ -493,15 +494,18 @@ fn xor_encode(input: &str, key: u8) -> String {
 
 /// ROT13 encode.
 fn rot13_encode(input: &str) -> String {
-    input.chars().map(|c| {
-        if c.is_ascii_alphabetic() {
-            let base = if c.is_ascii_lowercase() { b'a' } else { b'A' };
-            let offset = (c as u8 - base + 13) % 26;
-            (base + offset) as char
-        } else {
-            c
-        }
-    }).collect()
+    input
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphabetic() {
+                let base = if c.is_ascii_lowercase() { b'a' } else { b'A' };
+                let offset = (c as u8 - base + 13) % 26;
+                (base + offset) as char
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 
 /// Base64 encode (standard alphabet, no padding).
@@ -606,7 +610,10 @@ pub fn hardware_ducky(args: &Value) -> Result<(String, Vec<(&'static str, Value)
     let mut compiler = DuckyScriptCompiler::new();
     let _hid_reports = compiler.compile(&cmds);
     Ok((
-        format!("DuckyScript payload ({} commands, obfuscation={obfuscate}):\n{rendered}", cmds.len()),
+        format!(
+            "DuckyScript payload ({} commands, obfuscation={obfuscate}):\n{rendered}",
+            cmds.len()
+        ),
         vec![
             ("command_count", upk::u(cmds.len() as u64)),
             ("payload", upk::s(&payload)),
@@ -623,7 +630,12 @@ pub fn hardware_compile_task(args: &Value) -> Result<(String, Vec<(&'static str,
     let reports = compiler.compile(&cmds);
     let hex: String = reports.iter().map(|b| format!("{:02x}", *b)).collect();
     Ok((
-        format!("Compiled {} commands into {} HID report bytes:\n{}", cmds.len(), reports.len(), hex),
+        format!(
+            "Compiled {} commands into {} HID report bytes:\n{}",
+            cmds.len(),
+            reports.len(),
+            hex
+        ),
         vec![
             ("command_count", upk::u(cmds.len() as u64)),
             ("report_bytes", upk::u(reports.len() as u64)),
@@ -633,7 +645,9 @@ pub fn hardware_compile_task(args: &Value) -> Result<(String, Vec<(&'static str,
 }
 
 /// Task entry point: `hardware.obfuscate` — obfuscate a payload script.
-pub fn hardware_obfuscate_task(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
+pub fn hardware_obfuscate_task(
+    args: &Value,
+) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let script = args.str_or("script", "DELAY 1000\nSTRING test\n");
     let method = args.str_or("method", "xor");
     let obf = match method.as_str() {
@@ -645,12 +659,17 @@ pub fn hardware_obfuscate_task(args: &Value) -> Result<(String, Vec<(&'static st
     let obfuscated = obf.apply(&script);
     Ok((
         format!("Obfuscated ({method}):\n{obfuscated}"),
-        vec![("method", upk::s(&method)), ("length", upk::u(obfuscated.len() as u64))],
+        vec![
+            ("method", upk::s(&method)),
+            ("length", upk::u(obfuscated.len() as u64)),
+        ],
     ))
 }
 
 /// Task entry point: `hardware.wifipineapple` — generate Pineapple karma config.
-pub fn hardware_wifipineapple(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
+pub fn hardware_wifipineapple(
+    args: &Value,
+) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let ap_name = args.str_or("ap_name", "Free_WiFi");
     let variant = match ap_name.as_str() {
         "corporate" => PineappleVariant::corporate(),
@@ -693,7 +712,10 @@ pub fn hardware_generate(args: &Value) -> Result<(String, Vec<(&'static str, Val
         _ => PayloadObfuscation::None,
     };
     let obfuscated = obf.apply(&out);
-    Ok((obfuscated, vec![("kind", upk::s(&kind)), ("obfuscate", upk::s(&obfuscate))]))
+    Ok((
+        obfuscated,
+        vec![("kind", upk::s(&kind)), ("obfuscate", upk::s(&obfuscate))],
+    ))
 }
 
 #[cfg(test)]
@@ -791,7 +813,8 @@ mod tests {
 
     #[test]
     fn parse_ducky_script_ignore_comments() {
-        let cmds = parse_ducky_script("REM this is a comment\nDELAY 500\n// another comment\nSTRING test");
+        let cmds =
+            parse_ducky_script("REM this is a comment\nDELAY 500\n// another comment\nSTRING test");
         assert_eq!(cmds.len(), 2);
         assert!(matches!(&cmds[0], DuckyCmd::Delay(500)));
         assert!(matches!(&cmds[1], DuckyCmd::String(s) if s == "test"));
@@ -1058,7 +1081,10 @@ mod tests {
     #[test]
     fn hardware_compile_task_returns_reports() {
         let mut fields = BTreeMap::new();
-        fields.insert("script".to_string(), upk::s("DELAY 100\nSTRING hi\nENTER\n"));
+        fields.insert(
+            "script".to_string(),
+            upk::s("DELAY 100\nSTRING hi\nENTER\n"),
+        );
         let args = Value::Map(fields);
         let result = hardware_compile_task(&args).unwrap();
         let (_, extra) = result;

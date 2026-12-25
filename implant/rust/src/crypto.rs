@@ -371,10 +371,7 @@ pub fn x25519_keypair() -> (x25519_dalek::EphemeralSecret, [u8; 32]) {
 /// consumes it: a key that was used once cannot be used twice, and that is
 /// the property the type is built around.  A signature that borrowed it
 /// would have to clone it first, which is exactly what the type forbids.
-pub fn x25519_shared(
-    secret: x25519_dalek::EphemeralSecret,
-    peer_pub: &[u8],
-) -> Result<[u8; 32]> {
+pub fn x25519_shared(secret: x25519_dalek::EphemeralSecret, peer_pub: &[u8]) -> Result<[u8; 32]> {
     if peer_pub.len() != 32 {
         return Err(CryptoError::Exchange);
     }
@@ -475,7 +472,8 @@ mod tests {
         let salt = (0u8..=0x0c).collect::<Vec<u8>>();
         let info = (0xf0u8..=0xf9).collect::<Vec<u8>>();
         let okm = hkdf_sha256(&ikm, &salt, &info, 42).unwrap();
-        let want = "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865";
+        let want =
+            "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865";
         assert_eq!(hex_encode(&okm), want);
     }
 

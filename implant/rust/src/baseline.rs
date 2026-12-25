@@ -44,7 +44,10 @@ pub fn look(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String
             gone += 1;
             "the file is gone".to_string()
         };
-        lines.push(format!("  {path:<48} {}", if snap.exists { "present" } else { "missing" }));
+        lines.push(format!(
+            "  {path:<48} {}",
+            if snap.exists { "present" } else { "missing" }
+        ));
         lines.push(format!("    {note}"));
         snaps.push(snap);
     }

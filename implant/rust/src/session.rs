@@ -106,13 +106,33 @@ impl Session {
         };
         let (send, recv) = if is_server {
             (
-                Direction { key: km.s2c_key, prefix: s2c_prefix, counter: 0, frames: 0 },
-                Direction { key: km.c2s_key, prefix: c2s_prefix, counter: 0, frames: 0 },
+                Direction {
+                    key: km.s2c_key,
+                    prefix: s2c_prefix,
+                    counter: 0,
+                    frames: 0,
+                },
+                Direction {
+                    key: km.c2s_key,
+                    prefix: c2s_prefix,
+                    counter: 0,
+                    frames: 0,
+                },
             )
         } else {
             (
-                Direction { key: km.c2s_key, prefix: c2s_prefix, counter: 0, frames: 0 },
-                Direction { key: km.s2c_key, prefix: s2c_prefix, counter: 0, frames: 0 },
+                Direction {
+                    key: km.c2s_key,
+                    prefix: c2s_prefix,
+                    counter: 0,
+                    frames: 0,
+                },
+                Direction {
+                    key: km.s2c_key,
+                    prefix: s2c_prefix,
+                    counter: 0,
+                    frames: 0,
+                },
             )
         };
         Ok(Session {
@@ -239,7 +259,9 @@ mod tests {
     #[test]
     fn roundtrip() {
         let (mut server, mut client) = pair();
-        let frame = client.seal_value(wire::MSG_CHECKIN, &upk::map(vec![("ts", upk::u(5))])).unwrap();
+        let frame = client
+            .seal_value(wire::MSG_CHECKIN, &upk::map(vec![("ts", upk::u(5))]))
+            .unwrap();
         let (t, v) = server.open_value(&frame).unwrap();
         assert_eq!(t, wire::MSG_CHECKIN);
         assert_eq!(v.get("ts").and_then(|x| x.as_u64()), Some(5));

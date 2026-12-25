@@ -151,7 +151,10 @@ pub fn open_callback(
             meta,
             &link::Hello {
                 version: wire::HELLO_VERSION,
-                caps: crate::task::capabilities().into_iter().map(upk::s).collect(),
+                caps: crate::task::capabilities()
+                    .into_iter()
+                    .map(upk::s)
+                    .collect(),
                 implant_version: crate::beacon::VERSION.to_string(),
                 abi: wire::ABI_VERSION,
                 platform: crate::beacon::hello_platform(),
@@ -163,10 +166,7 @@ pub fn open_callback(
         session: hs.session,
         stream,
     };
-    let ready = upk::map(vec![
-        ("stream", upk::s(stream_id)),
-        ("op", upk::s("ready")),
-    ]);
+    let ready = upk::map(vec![("stream", upk::s(stream_id)), ("op", upk::s("ready"))]);
     link.send(wire::MSG_TUNNEL_OPEN, &ready)?;
     if verbose {
         eprintln!("[umbra] tunnel callback open ({stream_id})");
@@ -347,7 +347,10 @@ fn serve_stream(
                 ("stream", upk::s(&id)),
                 ("op", upk::s("result")),
                 ("ok", upk::bool_(false)),
-                ("err", upk::s(&format!("the stream could not be duplicated: {e}"))),
+                (
+                    "err",
+                    upk::s(&format!("the stream could not be duplicated: {e}")),
+                ),
             ]);
             let _ = tx.send((wire::MSG_TUNNEL_OPEN, value));
             return;
@@ -453,7 +456,10 @@ fn client_handshake<S: crate::pipe::ReadWrite>(
         ("id", upk::s(agent_id)),
         ("pub", upk::bin(&pubkey)),
         ("nonce", upk::bin(&nonce)),
-        ("mac", upk::bin(&peer_hello_mac(psk, agent_id, &pubkey, &nonce))),
+        (
+            "mac",
+            upk::bin(&peer_hello_mac(psk, agent_id, &pubkey, &nonce)),
+        ),
     ]);
     let payload = upk::encode(&hello).map_err(|e| format!("encode peer hello: {e}"))?;
     write_frame(&mut stream, &payload)?;
@@ -479,20 +485,13 @@ fn client_handshake<S: crate::pipe::ReadWrite>(
     if !link::ct_eq(&want, &ack.mac) {
         return Err("peer authentication failed".to_string());
     }
-    let shared = crypto::x25519_shared(secret, &peer_pub)
-        .map_err(|e| format!("x25519: {e}"))?;
+    let shared = crypto::x25519_shared(secret, &peer_pub).map_err(|e| format!("x25519: {e}"))?;
     let mixed = crypto::hmac_sha256(psk, &shared);
     let (prk, km) = crypto::derive_session(&mixed, &nonce, &peer_nonce)
         .map_err(|e| format!("derive peer session: {e}"))?;
     let session = Session::new(wire::SUITE_AES256_GCM, km, false, false, Some(prk))
         .map_err(|e| format!("peer session: {e}"))?;
-    serve(
-        Link {
-            session,
-            stream,
-        },
-        verbose,
-    )
+    serve(Link { session, stream }, verbose)
 }
 
 /// The address of the peer listener, once it is bound.
@@ -558,12 +557,7 @@ pub fn serve_peer_listener(listener: TcpListener, psk: Vec<u8>, agent_id: String
 }
 
 /// Listen for a peer connection and serve pivot streams over it.
-pub fn listen_peer(
-    bind: &str,
-    psk: &[u8],
-    agent_id: &str,
-    verbose: bool,
-) -> Result<(), String> {
+pub fn listen_peer(bind: &str, psk: &[u8], agent_id: &str, verbose: bool) -> Result<(), String> {
     let (listener, addr) = bind_peer(bind)?;
     if verbose {
         eprintln!("[umbra] p2p listener on {addr}");
@@ -618,20 +612,13 @@ fn serve_peer<S: crate::pipe::ReadWrite>(
     ]);
     let payload = upk::encode(&ack).map_err(|e| format!("encode peer ack: {e}"))?;
     write_frame(&mut stream, &payload)?;
-    let shared = crypto::x25519_shared(secret, &peer_pub)
-        .map_err(|e| format!("x25519: {e}"))?;
+    let shared = crypto::x25519_shared(secret, &peer_pub).map_err(|e| format!("x25519: {e}"))?;
     let mixed = crypto::hmac_sha256(psk, &shared);
     let (prk, km) = crypto::derive_session(&mixed, &peer_nonce, &nonce)
         .map_err(|e| format!("derive peer session: {e}"))?;
     let session = Session::new(wire::SUITE_AES256_GCM, km, false, false, Some(prk))
         .map_err(|e| format!("peer session: {e}"))?;
-    serve(
-        Link {
-            session,
-            stream,
-        },
-        verbose,
-    )
+    serve(Link { session, stream }, verbose)
 }
 
 /// The authentication tag of a peer hello.
@@ -867,10 +854,17 @@ mod tests {
     fn a_peer_frame_is_bounded_on_both_sides_of_the_link() {
         // Reading: a length prefix over the limit is refused before a byte of
         // the payload is allocated.
-        let mut too_big = std::io::Cursor::new(((MAX_PEER_FRAME + 1) as u32).to_be_bytes().to_vec());
-        assert!(read_frame(&mut too_big).is_err(), "an oversized frame was read");
+        let mut too_big =
+            std::io::Cursor::new(((MAX_PEER_FRAME + 1) as u32).to_be_bytes().to_vec());
+        assert!(
+            read_frame(&mut too_big).is_err(),
+            "an oversized frame was read"
+        );
         let mut zero = std::io::Cursor::new(0u32.to_be_bytes().to_vec());
-        assert!(read_frame(&mut zero).is_err(), "a zero-length frame was read");
+        assert!(
+            read_frame(&mut zero).is_err(),
+            "a zero-length frame was read"
+        );
 
         // Writing: the same limit, so this side cannot send what it refuses.
         let mut out: Vec<u8> = Vec::new();
@@ -905,7 +899,9 @@ mod tests {
         let b = peer_ack_mac(b"psk", "two", b"pub2", b"nonce2", "one", b"pub1", b"nonce1");
         assert_ne!(a, b);
         // Another key does not fit either.
-        let c = peer_ack_mac(b"other", "one", b"pub1", b"nonce1", "two", b"pub2", b"nonce2");
+        let c = peer_ack_mac(
+            b"other", "one", b"pub1", b"nonce1", "two", b"pub2", b"nonce2",
+        );
         assert_ne!(a, c);
     }
 

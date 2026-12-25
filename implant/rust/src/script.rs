@@ -628,9 +628,7 @@ impl<'a> Interpreter<'a> {
     fn step(&mut self) -> Result<(), Fault> {
         self.steps += 1;
         if self.steps > MAX_STEPS {
-            return Err(Fault::Error(
-                "script: the script runs too long".to_string(),
-            ));
+            return Err(Fault::Error("script: the script runs too long".to_string()));
         }
         Ok(())
     }
@@ -733,9 +731,9 @@ impl<'a> Interpreter<'a> {
                     (true, Value::Int(number)) => Ok(Value::Int(if number == 0 { 1 } else { 0 })),
                     (true, Value::Str(text)) => Ok(Value::Int(if text.is_empty() { 1 } else { 0 })),
                     (false, Value::Int(number)) => Ok(Value::Int(-number)),
-                    (false, Value::Str(_)) => Err(Fault::Error(
-                        "script: a text cannot be negated".to_string(),
-                    )),
+                    (false, Value::Str(_)) => {
+                        Err(Fault::Error("script: a text cannot be negated".to_string()))
+                    }
                 }
             }
             Expr::Binary(operator, left, right) => {
@@ -762,9 +760,7 @@ impl<'a> Interpreter<'a> {
         match name {
             "sha256" => {
                 if !self.has_cap(CAP_HASH) {
-                    return Err(Fault::Error(
-                        "script: the script may not hash".to_string(),
-                    ));
+                    return Err(Fault::Error("script: the script may not hash".to_string()));
                 }
                 let text = args.first().map(|value| value.text()).unwrap_or_default();
                 let digest = crate::crypto::sha256(text.as_bytes());

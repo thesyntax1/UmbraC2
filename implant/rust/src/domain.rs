@@ -35,7 +35,11 @@ pub struct Edge {
 
 impl Edge {
     fn new(kind: &'static str, source: impl Into<String>, target: impl Into<String>) -> Self {
-        Edge { kind, source: source.into(), target: target.into() }
+        Edge {
+            kind,
+            source: source.into(),
+            target: target.into(),
+        }
     }
 }
 
@@ -134,10 +138,8 @@ pub fn paths(domain: &Domain, target: &str) -> Vec<Path> {
     };
 
     let mut found: Vec<Path> = Vec::new();
-    let mut queue: Vec<(String, Vec<Step>)> = start
-        .into_iter()
-        .map(|node| (node, Vec::new()))
-        .collect();
+    let mut queue: Vec<(String, Vec<Step>)> =
+        start.into_iter().map(|node| (node, Vec::new())).collect();
     let mut visited: Vec<String> = Vec::new();
     while !queue.is_empty() && found.len() < MAX_PATHS {
         let (node, steps) = queue.remove(0);
@@ -388,11 +390,7 @@ fn edge_kind(kind: &str) -> &'static str {
 }
 
 /// The well known local relative identifiers.
-const LOCAL_RIDS: [(&str, u32); 3] = [
-    ("Administrators", 544),
-    ("Users", 545),
-    ("Guests", 546),
-];
+const LOCAL_RIDS: [(&str, u32); 3] = [("Administrators", 544), ("Users", 545), ("Guests", 546)];
 
 /// Collect the domain facts.
 pub fn collect() -> Domain {
@@ -476,8 +474,7 @@ fn kerberos_realm() -> Option<String> {
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') {
-            in_default = trimmed.starts_with("[libdefaults]")
-                || trimmed.starts_with("[realms]");
+            in_default = trimmed.starts_with("[libdefaults]") || trimmed.starts_with("[realms]");
             continue;
         }
         if !in_default {
@@ -524,29 +521,41 @@ fn collect_windows(domain: &mut Domain) {
     let groups = capture("whoami /groups");
     for (name, sid) in parse_group_table(&groups) {
         let label = group_label(&sid, &name);
-        domain.edges.push(Edge::new("MemberOf", user.clone(), label));
+        domain
+            .edges
+            .push(Edge::new("MemberOf", user.clone(), label));
     }
 
     // Who is logged on to this machine right now?
     let sessions = capture("net session");
     for (console_user, server) in parse_sessions(&sessions) {
-        let target = if server.is_empty() { host.clone() } else { server };
-        domain.edges.push(Edge::new("HasSession", console_user, target));
+        let target = if server.is_empty() {
+            host.clone()
+        } else {
+            server
+        };
+        domain
+            .edges
+            .push(Edge::new("HasSession", console_user, target));
     }
 
     // Who may administer this machine?
     let admins = capture("net localgroup Administrators");
     for member in parse_group_members(&admins) {
-        domain.edges.push(Edge::new("AdminTo", member, host.clone()));
+        domain
+            .edges
+            .push(Edge::new("AdminTo", member, host.clone()));
     }
 
     // The domain controllers of the domain.
     if !domain.name.is_empty() {
         let listing = capture(&format!("nltest /dclist:{}", domain.name));
         for controller in parse_dc_list(&listing) {
-            domain
-                .edges
-                .push(Edge::new("DomainController", domain.name.clone(), controller));
+            domain.edges.push(Edge::new(
+                "DomainController",
+                domain.name.clone(),
+                controller,
+            ));
         }
 
         // The trusts of the domain: where the domain may go, and which way
@@ -606,7 +615,9 @@ fn collect_windows(domain: &mut Domain) {
             for (principal, right) in parse_acl(&capture(&format!("dsacls {object}"))) {
                 // The edge keeps the static word of the graph; the parser
                 // gave the same word back as text for the report.
-                domain.edges.push(Edge::new(edge_kind(&right), principal, object.clone()));
+                domain
+                    .edges
+                    .push(Edge::new(edge_kind(&right), principal, object.clone()));
             }
         }
     }
@@ -627,13 +638,17 @@ fn collect_unix(domain: &mut Domain) {
         if group.is_empty() {
             continue;
         }
-        domain.edges.push(Edge::new("MemberOf", user.clone(), group.to_string()));
+        domain
+            .edges
+            .push(Edge::new("MemberOf", user.clone(), group.to_string()));
     }
 
     // The users that are logged on to this machine.
     for (console_user, seat) in parse_who(&capture("who")) {
         let target = if seat.is_empty() { host.clone() } else { seat };
-        domain.edges.push(Edge::new("HasSession", console_user, target));
+        domain
+            .edges
+            .push(Edge::new("HasSession", console_user, target));
     }
 }
 
@@ -997,8 +1012,14 @@ CORP\\bob:(C)(RP)
 
     #[test]
     fn the_well_known_sids_get_a_name() {
-        assert_eq!(group_label("S-1-5-32-544", "BUILTIN\\Administrators"), "Administrators");
-        assert_eq!(group_label("S-1-5-21-1-2-3-512", "CORP\\Domain Admins"), "Domain Admins");
+        assert_eq!(
+            group_label("S-1-5-32-544", "BUILTIN\\Administrators"),
+            "Administrators"
+        );
+        assert_eq!(
+            group_label("S-1-5-21-1-2-3-512", "CORP\\Domain Admins"),
+            "Domain Admins"
+        );
         assert_eq!(group_label("S-1-5-21-1-2-3-516", "x"), "Domain Controllers");
         // An unknown SID keeps the name the system reported.
         assert_eq!(group_label("S-1-5-21-1-2-3-999", "Custom"), "Custom");
@@ -1007,7 +1028,10 @@ CORP\\bob:(C)(RP)
     #[test]
     fn the_group_members_are_parsed() {
         let members = parse_group_members(NETGROUP);
-        assert_eq!(members, vec!["CORP\\alice".to_string(), "CORP\\bob".to_string()]);
+        assert_eq!(
+            members,
+            vec!["CORP\\alice".to_string(), "CORP\\bob".to_string()]
+        );
     }
 
     #[test]
@@ -1032,7 +1056,10 @@ DC: \\\\dc02.corp.example
 ";
         assert_eq!(
             parse_dc_list(list),
-            vec!["dc01.corp.example".to_string(), "dc02.corp.example".to_string()]
+            vec![
+                "dc01.corp.example".to_string(),
+                "dc02.corp.example".to_string()
+            ]
         );
     }
 
@@ -1080,11 +1107,7 @@ DC: \\\\dc02.corp.example
                     "CORP\\Service Accounts@corp.example",
                     "web01.corp.example",
                 ),
-                Edge::new(
-                    "HasSession",
-                    "CORP\\bob@corp.example",
-                    "dc01.corp.example",
-                ),
+                Edge::new("HasSession", "CORP\\bob@corp.example", "dc01.corp.example"),
                 Edge::new("DomainController", "corp.example", "dc01.corp.example"),
             ],
         }
@@ -1121,7 +1144,10 @@ DC: \\\\dc02.corp.example
     fn the_map_report_reads_like_a_map() {
         let domain = sample_domain();
         let text = map_report(&domain, "");
-        assert!(text.contains("identity  : CORP\\alice@corp.example"), "{text}");
+        assert!(
+            text.contains("identity  : CORP\\alice@corp.example"),
+            "{text}"
+        );
         assert!(text.contains("paths     :"), "{text}");
     }
 }

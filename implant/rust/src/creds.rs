@@ -107,7 +107,11 @@ impl Credential {
     /// The secret is only there when the operator asked for it; otherwise the
     /// record says how long the material is and that it was left out.
     pub fn to_value(&self, raw: bool) -> Value {
-        let secret = if raw { self.secret.clone() } else { String::new() };
+        let secret = if raw {
+            self.secret.clone()
+        } else {
+            String::new()
+        };
         upk::map(vec![
             ("kind", upk::s(&self.kind)),
             ("source", upk::s(&self.source)),
@@ -263,7 +267,9 @@ mod platform {
             Err(e) => out.entries.push(
                 Credential::new(KIND_HASH, "lsass")
                     .with_confidence(0)
-                    .with_note(&format!("the memory of the credential process could not be read: {e}")),
+                    .with_note(&format!(
+                        "the memory of the credential process could not be read: {e}"
+                    )),
             ),
         }
         Ok(())
@@ -377,12 +383,36 @@ mod platform {
 
         // The plain text password files.
         for (path, kind, note) in [
-            (format!("{home}/.netrc"), KIND_PASSWORD, "the login file of the user"),
-            (format!("{home}/.git-credentials"), KIND_PASSWORD, "the git credentials"),
-            (format!("{home}/.aws/credentials"), KIND_KEY, "the cloud credentials"),
-            (format!("{home}/.docker/config.json"), KIND_TOKEN, "the container registry login"),
-            (format!("{home}/.kube/config"), KIND_TOKEN, "the kubernetes configuration"),
-            (format!("{home}/.config/gh/hosts.yml"), KIND_TOKEN, "the github login"),
+            (
+                format!("{home}/.netrc"),
+                KIND_PASSWORD,
+                "the login file of the user",
+            ),
+            (
+                format!("{home}/.git-credentials"),
+                KIND_PASSWORD,
+                "the git credentials",
+            ),
+            (
+                format!("{home}/.aws/credentials"),
+                KIND_KEY,
+                "the cloud credentials",
+            ),
+            (
+                format!("{home}/.docker/config.json"),
+                KIND_TOKEN,
+                "the container registry login",
+            ),
+            (
+                format!("{home}/.kube/config"),
+                KIND_TOKEN,
+                "the kubernetes configuration",
+            ),
+            (
+                format!("{home}/.config/gh/hosts.yml"),
+                KIND_TOKEN,
+                "the github login",
+            ),
         ] {
             if let Ok(bytes) = std::fs::read(&path) {
                 if bytes.is_empty() {
@@ -405,7 +435,11 @@ mod platform {
                 let mut parts = line.split(':');
                 let account = parts.next().unwrap_or("").trim().to_string();
                 let hash = parts.next().unwrap_or("").trim().to_string();
-                if account.is_empty() || hash.is_empty() || hash.starts_with('*') || hash.starts_with('!') {
+                if account.is_empty()
+                    || hash.is_empty()
+                    || hash.starts_with('*')
+                    || hash.starts_with('!')
+                {
                     continue;
                 }
                 out.entries.push(
@@ -468,7 +502,10 @@ fn encode_secret(bytes: &[u8]) -> String {
         );
     }
     if let Ok(text) = std::str::from_utf8(bytes) {
-        if text.chars().all(|c| !c.is_control() || c == '\n' || c == '\t' || c == '\r') {
+        if text
+            .chars()
+            .all(|c| !c.is_control() || c == '\n' || c == '\t' || c == '\r')
+        {
             return text.to_string();
         }
     }

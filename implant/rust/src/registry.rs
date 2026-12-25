@@ -43,17 +43,12 @@ pub fn read(args: &Value) -> Result<String, String> {
     let hive = hive_of(&hive_name).ok_or_else(|| format!("unknown hive {hive_name}"))?;
     let mut handle: sys::HKEY = std::ptr::null_mut();
     let subkey: Vec<u16> = key_path.encode_utf16().chain(std::iter::once(0)).collect();
-    let status = unsafe {
-        sys::RegOpenKeyExW(
-            hive,
-            subkey.as_ptr(),
-            0,
-            sys::KEY_READ,
-            &mut handle,
-        )
-    };
+    let status =
+        unsafe { sys::RegOpenKeyExW(hive, subkey.as_ptr(), 0, sys::KEY_READ, &mut handle) };
     if status != 0 {
-        return Err(format!("registry: {key_path} could not be opened ({status})"));
+        return Err(format!(
+            "registry: {key_path} could not be opened ({status})"
+        ));
     }
     let out = unsafe {
         if value_name.is_empty() {
@@ -111,11 +106,7 @@ unsafe fn describe(handle: sys::HKEY, path: &str) -> Result<String, String> {
             break;
         }
         let text = String::from_utf16_lossy(&name[..length2.saturating_sub(1) as usize]);
-        out.push_str(&format!(
-            "  value  {:<32} {}\n",
-            text,
-            decode(&data, kind)
-        ));
+        out.push_str(&format!("  value  {:<32} {}\n", text, decode(&data, kind)));
         index += 1;
     }
 
@@ -159,7 +150,9 @@ unsafe fn read_value(handle: sys::HKEY, name: &str) -> Result<String, String> {
         &mut size,
     );
     if status != 0 {
-        return Err(format!("registry: the value {name} is not there ({status})"));
+        return Err(format!(
+            "registry: the value {name} is not there ({status})"
+        ));
     }
     let mut data: Vec<u8> = vec![0; size as usize];
     let status = sys::RegQueryValueExW(
@@ -171,7 +164,9 @@ unsafe fn read_value(handle: sys::HKEY, name: &str) -> Result<String, String> {
         &mut size,
     );
     if status != 0 {
-        return Err(format!("registry: the value {name} could not be read ({status})"));
+        return Err(format!(
+            "registry: the value {name} could not be read ({status})"
+        ));
     }
     Ok(format!("{name} = {}\n", decode(&data, kind)))
 }
@@ -196,7 +191,10 @@ fn decode(data: &[u8], kind: u32) -> String {
         4 => {
             // REG_DWORD
             if data.len() >= 4 {
-                format!("{}", u32::from_le_bytes([data[0], data[1], data[2], data[3]]))
+                format!(
+                    "{}",
+                    u32::from_le_bytes([data[0], data[1], data[2], data[3]])
+                )
             } else {
                 String::new()
             }
@@ -360,13 +358,15 @@ pub fn exists(hive_name: &str, key_path: &str, value_name: &str) -> bool {
     };
     let mut handle: sys::HKEY = std::ptr::null_mut();
     let subkey: Vec<u16> = key_path.encode_utf16().chain(std::iter::once(0)).collect();
-    let status = unsafe {
-        sys::RegOpenKeyExW(hive, subkey.as_ptr(), 0, sys::KEY_READ, &mut handle)
-    };
+    let status =
+        unsafe { sys::RegOpenKeyExW(hive, subkey.as_ptr(), 0, sys::KEY_READ, &mut handle) };
     if status != 0 {
         return false;
     }
-    let name: Vec<u16> = value_name.encode_utf16().chain(std::iter::once(0)).collect();
+    let name: Vec<u16> = value_name
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     let mut kind: u32 = 0;
     let mut size: u32 = 0;
     // The first call only asks whether the value is there.

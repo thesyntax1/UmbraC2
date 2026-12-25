@@ -208,10 +208,7 @@ pub fn spoof_parent(parent: u32) -> Result<u32, String> {
 
     let process = unsafe {
         OpenProcess(
-            PROCESS_QUERY_INFORMATION
-                | PROCESS_VM_OPERATION
-                | PROCESS_VM_READ
-                | PROCESS_VM_WRITE,
+            PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE,
             0,
             GetCurrentProcessId(),
         )

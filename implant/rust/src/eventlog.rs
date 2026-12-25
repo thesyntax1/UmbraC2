@@ -70,7 +70,11 @@ impl EventLogManager {
     #[cfg(windows)]
     pub fn list_logs(&mut self) -> Result<Vec<LogInfo>, String> {
         let standard = [
-            "Security", "System", "Application", "Setup", "Windows PowerShell",
+            "Security",
+            "System",
+            "Application",
+            "Setup",
+            "Windows PowerShell",
         ];
         let mut out = Vec::new();
         for name in &standard {
@@ -109,30 +113,25 @@ impl EventLogManager {
 
                 const EVENTLOG_FULL_INFO: DWORD = 2;
 
-                let handle = OpenEventLogA(
-                    std::ptr::null(),
-                    log_name.as_ptr(),
-                );
+                let handle = OpenEventLogA(std::ptr::null(), log_name.as_ptr());
                 if handle.is_null() {
                     return Ok(None);
                 }
 
-                type GetEventLogInfoFn = unsafe extern "system" fn(
-                    HANDLE, DWORD, *mut u8, DWORD, *mut DWORD) -> BOOL;
-                let wevapi = crate::migrate::windows::LoadLibraryA(
-                    b"wevapi.dll\0".as_ptr());
+                type GetEventLogInfoFn =
+                    unsafe extern "system" fn(HANDLE, DWORD, *mut u8, DWORD, *mut DWORD) -> BOOL;
+                let wevapi = crate::migrate::windows::LoadLibraryA(b"wevapi.dll\0".as_ptr());
                 if wevapi.is_null() {
                     CloseEventLog(handle);
                     return Ok(None);
                 }
-                let info_ptr = crate::migrate::windows::GetProcAddress(
-                    wevapi, b"GetEventLogInfo\0".as_ptr());
+                let info_ptr =
+                    crate::migrate::windows::GetProcAddress(wevapi, b"GetEventLogInfo\0".as_ptr());
                 if info_ptr.is_null() {
                     CloseEventLog(handle);
                     return Ok(None);
                 }
-                let get_info: GetEventLogInfoFn =
-                    unsafe { core::mem::transmute(info_ptr) };
+                let get_info: GetEventLogInfoFn = unsafe { core::mem::transmute(info_ptr) };
 
                 let mut buf = [0u8; 256];
                 let mut bytes_needed = 0u32;
@@ -220,7 +219,13 @@ fn clear_log(log_name: &str) -> Result<String, String> {
 fn clear_all_logs() -> Result<Vec<String>, String> {
     #[cfg(windows)]
     {
-        let logs = ["Security", "System", "Application", "Setup", "Windows PowerShell"];
+        let logs = [
+            "Security",
+            "System",
+            "Application",
+            "Setup",
+            "Windows PowerShell",
+        ];
         let mut results = Vec::new();
         for log in &logs {
             match clear_log(log) {
@@ -245,7 +250,9 @@ fn clear_log_by_source(log_name: &str, source: &str) -> Result<String, String> {
         // ClearEventLogA clears the whole log; source-specific clearing requires
         // reading and deleting individual records. Fall back to full log clear
         // with a note, or return "not implemented at source granularity".
-        Err(format!("source-specific clear not implemented for {source} in {log_name}"))
+        Err(format!(
+            "source-specific clear not implemented for {source} in {log_name}"
+        ))
     }
     #[cfg(not(windows))]
     {
@@ -400,7 +407,9 @@ pub fn eventlog_clear_task(args: &Value) -> Result<(String, Vec<(&'static str, V
 }
 
 /// Task entry point: `eventlog.clear_all` — clear all standard logs.
-pub fn eventlog_clear_all_task(_args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
+pub fn eventlog_clear_all_task(
+    _args: &Value,
+) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let results = clear_all_logs()?;
     let mut out = String::new();
     for r in &results {
@@ -410,31 +419,48 @@ pub fn eventlog_clear_all_task(_args: &Value) -> Result<(String, Vec<(&'static s
 }
 
 /// Task entry point: `eventlog.clear_by_source` — clear events from a source.
-pub fn eventlog_clear_by_source_task(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
+pub fn eventlog_clear_by_source_task(
+    args: &Value,
+) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let log = args.str_or("log", "Security");
     let source = args.str_or("source", "Sysmon");
     let result = clear_log_by_source(&log, &source)?;
-    Ok((result, vec![("log", upk::s(&log)), ("source", upk::s(&source))]))
+    Ok((
+        result,
+        vec![("log", upk::s(&log)), ("source", upk::s(&source))],
+    ))
 }
 
 /// Task entry point: `eventlog.clear_before_time` — clear events before timestamp.
-pub fn eventlog_clear_before_time_task(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
+pub fn eventlog_clear_before_time_task(
+    args: &Value,
+) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let log = args.str_or("log", "Security");
     let before = args.u64_or("before_epoch", 0);
     let result = clear_log_before_time(&log, before)?;
-    Ok((result, vec![("log", upk::s(&log)), ("before_epoch", upk::u(before))]))
+    Ok((
+        result,
+        vec![("log", upk::s(&log)), ("before_epoch", upk::u(before))],
+    ))
 }
 
 /// Task entry point: `eventlog.delete_by_id` — delete events by ID.
-pub fn eventlog_delete_by_id_task(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
+pub fn eventlog_delete_by_id_task(
+    args: &Value,
+) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let log = args.str_or("log", "Security");
     let event_id = args.u64_or("event_id", 4624) as u32;
     let result = delete_events_by_id(&log, event_id)?;
-    Ok((result, vec![("log", upk::s(&log)), ("event_id", upk::u(event_id as u64))]))
+    Ok((
+        result,
+        vec![("log", upk::s(&log)), ("event_id", upk::u(event_id as u64))],
+    ))
 }
 
 /// Task entry point: `eventlog.delete_by_ids` — delete events by multiple IDs.
-pub fn eventlog_delete_by_ids_task(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
+pub fn eventlog_delete_by_ids_task(
+    args: &Value,
+) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let log = args.str_or("log", "Security");
     let ids_str = args.str_or("event_ids", "4624,4625");
     let ids: Vec<u32> = ids_str
@@ -442,10 +468,15 @@ pub fn eventlog_delete_by_ids_task(args: &Value) -> Result<(String, Vec<(&'stati
         .filter_map(|s| s.trim().parse().ok())
         .collect();
     if ids.is_empty() {
-        return Err("eventlog.delete_by_ids needs non-empty args.event_ids (comma-separated)".to_string());
+        return Err(
+            "eventlog.delete_by_ids needs non-empty args.event_ids (comma-separated)".to_string(),
+        );
     }
     let result = delete_events_by_ids(&log, &ids)?;
-    Ok((result, vec![("log", upk::s(&log)), ("event_ids", upk::s(&ids_str))]))
+    Ok((
+        result,
+        vec![("log", upk::s(&log)), ("event_ids", upk::s(&ids_str))],
+    ))
 }
 
 /// Task entry point: `eventlog.list` — list event logs.
@@ -465,11 +496,14 @@ pub fn eventlog_stats_task(args: &Value) -> Result<(String, Vec<(&'static str, V
                 "log={} records={} size={} bytes oldest={} newest={}",
                 info.name, info.record_count, info.size, info.oldest_record, info.newest_record
             );
-            Ok((out, vec![
-                ("log", upk::s(&log)),
-                ("record_count", upk::u(info.record_count as u64)),
-                ("size", upk::u(info.size)),
-            ]))
+            Ok((
+                out,
+                vec![
+                    ("log", upk::s(&log)),
+                    ("record_count", upk::u(info.record_count as u64)),
+                    ("size", upk::u(info.size)),
+                ],
+            ))
         }
         Ok(None) => Err(format!("event log {log} not found")),
         Err(e) => Err(e),
@@ -480,7 +514,8 @@ pub fn eventlog_stats_task(args: &Value) -> Result<(String, Vec<(&'static str, V
 pub fn eventlog_status_task(_args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let out = "Event log manipulation available (Windows).\n\
         Use eventlog.clear, eventlog.clear_all, eventlog.delete_by_id,\n\
-        eventlog.delete_by_ids, eventlog.list, eventlog.stats.\n".to_string();
+        eventlog.delete_by_ids, eventlog.list, eventlog.stats.\n"
+        .to_string();
     Ok((out, vec![]))
 }
 

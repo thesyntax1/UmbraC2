@@ -60,8 +60,7 @@ impl MailBackend {
 
 impl crate::transport::BatchBackend for MailBackend {
     fn exchange(&mut self, frames: &[u8]) -> std::io::Result<Vec<u8>> {
-        exchange(&self.cfg, frames)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
+        exchange(&self.cfg, frames).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
     }
 }
 
@@ -75,8 +74,8 @@ pub fn exchange(cfg: &MailConfig, frames: &[u8]) -> Result<Vec<u8>, String> {
 
 /// send_mail delivers a batch of frames as a mail.
 fn send_mail(cfg: &MailConfig, frames: &[u8]) -> Result<(), String> {
-    let stream = TcpStream::connect(&cfg.smtp)
-        .map_err(|e| format!("mail: connect {}: {e}", cfg.smtp))?;
+    let stream =
+        TcpStream::connect(&cfg.smtp).map_err(|e| format!("mail: connect {}: {e}", cfg.smtp))?;
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
     let mut writer = stream
@@ -89,9 +88,7 @@ fn send_mail(cfg: &MailConfig, frames: &[u8]) -> Result<(), String> {
     read_reply(&mut reader, 250)?;
     // The credentials travel in one AUTH PLAIN line: the server refuses a
     // challenge it does not need.
-    let secret = crate::ws::base64_encode(
-        format!("\0{}\0{}", cfg.user, cfg.password).as_bytes(),
-    );
+    let secret = crate::ws::base64_encode(format!("\0{}\0{}", cfg.user, cfg.password).as_bytes());
     write_line(&mut writer, &format!("AUTH PLAIN {secret}"))?;
     read_reply(&mut reader, 235)?;
     write_line(&mut writer, &format!("MAIL FROM:<{}>", cfg.from))?;

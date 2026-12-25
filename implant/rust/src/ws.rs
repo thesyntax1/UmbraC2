@@ -68,8 +68,8 @@ impl WsChannel {
             .map_err(|e| format!("ws: resolve {addr}: {e}"))?
             .next()
             .ok_or_else(|| format!("ws: {addr} has no address"))?;
-        let mut stream =
-            TcpStream::connect_timeout(&target, CONNECT_TIMEOUT).map_err(|e| format!("ws: connect {addr}: {e}"))?;
+        let mut stream = TcpStream::connect_timeout(&target, CONNECT_TIMEOUT)
+            .map_err(|e| format!("ws: connect {addr}: {e}"))?;
         let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
         let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
         let _ = stream.set_nodelay(true);
@@ -80,7 +80,11 @@ impl WsChannel {
         } else {
             host_header.to_string()
         };
-        let route = if path.is_empty() { "/api/v1/beacon" } else { path };
+        let route = if path.is_empty() {
+            "/api/v1/beacon"
+        } else {
+            path
+        };
         let request = format!(
             "GET {route} HTTP/1.1\r\n\
              Host: {host_line}\r\n\
@@ -94,7 +98,10 @@ impl WsChannel {
             .write_all(request.as_bytes())
             .map_err(|e| format!("ws: write the upgrade request: {e}"))?;
 
-        let mut channel = WsChannel { stream, buf: Vec::new() };
+        let mut channel = WsChannel {
+            stream,
+            buf: Vec::new(),
+        };
         let head = channel.read_handshake()?;
         if !head.starts_with("HTTP/1.1 101") {
             let status = head.lines().next().unwrap_or("").to_string();
@@ -290,13 +297,7 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 /// The WebSocket handshake defines the accept value with SHA-1, so the
 /// beacon needs it even though the umbra protocol never uses SHA-1.
 pub fn sha1(data: &[u8]) -> [u8; 20] {
-    let mut h: [u32; 5] = [
-        0x67452301,
-        0xEFCDAB89,
-        0x98BADCFE,
-        0x10325476,
-        0xC3D2E1F0,
-    ];
+    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
     let mut message = data.to_vec();
     let bit_len = (data.len() as u64).wrapping_mul(8);
     message.push(0x80);
@@ -441,15 +442,15 @@ mod tests {
         assert_eq!(
             sha1(b"abc").to_vec(),
             vec![
-                0xa9, 0x99, 0x3e, 0x36, 0x47, 0x06, 0x81, 0x6a, 0xba, 0x3e, 0x25, 0x71, 0x78, 0x50, 0xc2, 0x6c,
-                0x9c, 0xd0, 0xd8, 0x9d
+                0xa9, 0x99, 0x3e, 0x36, 0x47, 0x06, 0x81, 0x6a, 0xba, 0x3e, 0x25, 0x71, 0x78, 0x50,
+                0xc2, 0x6c, 0x9c, 0xd0, 0xd8, 0x9d
             ]
         );
         assert_eq!(
             sha1(b"").to_vec(),
             vec![
-                0xda, 0x39, 0xa3, 0xee, 0x5e, 0x6b, 0x4b, 0x0d, 0x32, 0x55, 0xbf, 0xef, 0x95, 0x60, 0x18, 0x90,
-                0xaf, 0xd8, 0x07, 0x09
+                0xda, 0x39, 0xa3, 0xee, 0x5e, 0x6b, 0x4b, 0x0d, 0x32, 0x55, 0xbf, 0xef, 0x95, 0x60,
+                0x18, 0x90, 0xaf, 0xd8, 0x07, 0x09
             ]
         );
     }
@@ -480,7 +481,10 @@ mod tests {
 
     #[test]
     fn the_address_is_split() {
-        assert_eq!(split_addr("10.0.0.1:4001").unwrap(), ("10.0.0.1".to_string(), 4001));
+        assert_eq!(
+            split_addr("10.0.0.1:4001").unwrap(),
+            ("10.0.0.1".to_string(), 4001)
+        );
         assert!(split_addr("10.0.0.1").is_err());
     }
 }

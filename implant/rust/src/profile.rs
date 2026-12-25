@@ -84,22 +84,102 @@ pub struct CheckSpec {
 /// machine, then the things that reach outside of it.
 pub fn checks() -> Vec<CheckSpec> {
     vec![
-        CheckSpec { name: "users", group: "host", platforms: "any", run: check_users },
-        CheckSpec { name: "groups", group: "host", platforms: "any", run: check_groups },
-        CheckSpec { name: "shares", group: "host", platforms: "any", run: check_shares },
-        CheckSpec { name: "listeners", group: "host", platforms: "any", run: check_listeners },
-        CheckSpec { name: "scheduled", group: "host", platforms: "any", run: check_scheduled },
-        CheckSpec { name: "services", group: "host", platforms: "any", run: check_services },
-        CheckSpec { name: "software", group: "host", platforms: "any", run: check_software },
-        CheckSpec { name: "browser", group: "host", platforms: "any", run: check_browser },
-        CheckSpec { name: "sshkeys", group: "host", platforms: "any", run: check_ssh_keys },
-        CheckSpec { name: "history", group: "host", platforms: "any", run: check_history },
-        CheckSpec { name: "recent", group: "host", platforms: "any", run: check_recent },
-        CheckSpec { name: "wmi", group: "windows", platforms: "windows", run: check_wmi },
-        CheckSpec { name: "kernel", group: "kernel", platforms: "any", run: check_kernel },
-        CheckSpec { name: "ebpf", group: "kernel", platforms: "unix", run: check_ebpf },
-        CheckSpec { name: "cloud", group: "cloud", platforms: "any", run: check_cloud },
-        CheckSpec { name: "container", group: "container", platforms: "any", run: check_container },
+        CheckSpec {
+            name: "users",
+            group: "host",
+            platforms: "any",
+            run: check_users,
+        },
+        CheckSpec {
+            name: "groups",
+            group: "host",
+            platforms: "any",
+            run: check_groups,
+        },
+        CheckSpec {
+            name: "shares",
+            group: "host",
+            platforms: "any",
+            run: check_shares,
+        },
+        CheckSpec {
+            name: "listeners",
+            group: "host",
+            platforms: "any",
+            run: check_listeners,
+        },
+        CheckSpec {
+            name: "scheduled",
+            group: "host",
+            platforms: "any",
+            run: check_scheduled,
+        },
+        CheckSpec {
+            name: "services",
+            group: "host",
+            platforms: "any",
+            run: check_services,
+        },
+        CheckSpec {
+            name: "software",
+            group: "host",
+            platforms: "any",
+            run: check_software,
+        },
+        CheckSpec {
+            name: "browser",
+            group: "host",
+            platforms: "any",
+            run: check_browser,
+        },
+        CheckSpec {
+            name: "sshkeys",
+            group: "host",
+            platforms: "any",
+            run: check_ssh_keys,
+        },
+        CheckSpec {
+            name: "history",
+            group: "host",
+            platforms: "any",
+            run: check_history,
+        },
+        CheckSpec {
+            name: "recent",
+            group: "host",
+            platforms: "any",
+            run: check_recent,
+        },
+        CheckSpec {
+            name: "wmi",
+            group: "windows",
+            platforms: "windows",
+            run: check_wmi,
+        },
+        CheckSpec {
+            name: "kernel",
+            group: "kernel",
+            platforms: "any",
+            run: check_kernel,
+        },
+        CheckSpec {
+            name: "ebpf",
+            group: "kernel",
+            platforms: "unix",
+            run: check_ebpf,
+        },
+        CheckSpec {
+            name: "cloud",
+            group: "cloud",
+            platforms: "any",
+            run: check_cloud,
+        },
+        CheckSpec {
+            name: "container",
+            group: "container",
+            platforms: "any",
+            run: check_container,
+        },
     ]
 }
 
@@ -183,12 +263,14 @@ impl Report {
             ("profile", crate::upk::s(&self.profile)),
             ("findings", crate::upk::arr(items)),
             ("total", crate::upk::u(self.findings.len() as u64)),
-            ("ran", crate::upk::arr(
-                self.ran.iter().map(|c| crate::upk::s(c)).collect(),
-            )),
-            ("skipped", crate::upk::arr(
-                self.skipped.iter().map(|c| crate::upk::s(c)).collect(),
-            )),
+            (
+                "ran",
+                crate::upk::arr(self.ran.iter().map(|c| crate::upk::s(c)).collect()),
+            ),
+            (
+                "skipped",
+                crate::upk::arr(self.skipped.iter().map(|c| crate::upk::s(c)).collect()),
+            ),
         ])
     }
 }
@@ -202,7 +284,11 @@ pub fn run(profile: &str, wanted: &[String]) -> Result<Report, String> {
     let catalogue = checks();
     let platform = if cfg!(windows) { "windows" } else { "unix" };
     let mut report = Report {
-        profile: if profile.is_empty() { "host".to_string() } else { profile.to_string() },
+        profile: if profile.is_empty() {
+            "host".to_string()
+        } else {
+            profile.to_string()
+        },
         findings: Vec::new(),
         ran: Vec::new(),
         skipped: Vec::new(),
@@ -346,7 +432,11 @@ fn check_groups() -> Vec<Finding> {
                 continue;
             }
             let members: Vec<&str> = fields[3].split(',').filter(|m| !m.is_empty()).collect();
-            let severity = if members.is_empty() { SEV_INFO } else { SEV_LOW };
+            let severity = if members.is_empty() {
+                SEV_INFO
+            } else {
+                SEV_LOW
+            };
             out.push(Finding {
                 kind: "group".to_string(),
                 name: fields[0].to_string(),
@@ -449,12 +539,12 @@ fn check_listeners() -> Vec<Finding> {
                     continue;
                 }
                 let local = fields[1];
-                let detail = if local.starts_with("00000000") || local.starts_with("0000000000000000")
-                {
-                    "listening on every address".to_string()
-                } else {
-                    format!("listening on {}", hex_address(local))
-                };
+                let detail =
+                    if local.starts_with("00000000") || local.starts_with("0000000000000000") {
+                        "listening on every address".to_string()
+                    } else {
+                        format!("listening on {}", hex_address(local))
+                    };
                 out.push(Finding {
                     kind: "listener".to_string(),
                     name: hex_address(local),
@@ -507,7 +597,10 @@ fn hex_address(value: &str) -> String {
         ordered.extend_from_slice(chunk);
     }
     let ip = if ordered.len() == 4 {
-        format!("{}.{}.{}.{}", ordered[0], ordered[1], ordered[2], ordered[3])
+        format!(
+            "{}.{}.{}.{}",
+            ordered[0], ordered[1], ordered[2], ordered[3]
+        )
     } else if ordered.len() == 16 {
         let groups: Vec<String> = ordered
             .chunks(2)
@@ -567,14 +660,21 @@ fn check_scheduled() -> Vec<Finding> {
     let mut out = Vec::new();
     let text = capture("schtasks /query /fo csv /nh");
     for line in text.lines() {
-        let fields: Vec<&str> = line.split(',').map(|f| f.trim().trim_matches('"')).collect();
+        let fields: Vec<&str> = line
+            .split(',')
+            .map(|f| f.trim().trim_matches('"'))
+            .collect();
         if fields.len() < 2 || fields[0].is_empty() {
             continue;
         }
         out.push(Finding {
             kind: "scheduled".to_string(),
             name: fields[0].to_string(),
-            detail: fields.get(3).copied().unwrap_or("a scheduled task").to_string(),
+            detail: fields
+                .get(3)
+                .copied()
+                .unwrap_or("a scheduled task")
+                .to_string(),
             severity: SEV_LOW.to_string(),
             source: "schtasks /query".to_string(),
         });
@@ -596,7 +696,12 @@ fn check_services() -> Vec<Finding> {
         }
     }
     for path in existing(&paths) {
-        out.push(file_finding("service", &path, "a systemd service", SEV_INFO));
+        out.push(file_finding(
+            "service",
+            &path,
+            "a systemd service",
+            SEV_INFO,
+        ));
     }
     out
 }
@@ -655,7 +760,9 @@ fn check_software() -> Vec<Finding> {
 #[cfg(windows)]
 fn check_software() -> Vec<Finding> {
     let mut out = Vec::new();
-    let text = capture("reg query HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall /s /v DisplayName");
+    let text = capture(
+        "reg query HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall /s /v DisplayName",
+    );
     for line in text.lines() {
         let name = match line.split_once("DisplayName    REG_SZ") {
             Some((_, rest)) => rest.trim().to_string(),
@@ -706,7 +813,19 @@ fn check_browser() -> Vec<Finding> {
             continue;
         }
         let mut interesting: Vec<String> = Vec::new();
-        collect_named(&root, 3, &["Login Data", "Cookies", "Local State", "logins.json", "key4.db", "cert9.db"], &mut interesting);
+        collect_named(
+            &root,
+            3,
+            &[
+                "Login Data",
+                "Cookies",
+                "Local State",
+                "logins.json",
+                "key4.db",
+                "cert9.db",
+            ],
+            &mut interesting,
+        );
         for path in interesting {
             let size = size_of(Path::new(&path));
             out.push(file_finding(
@@ -779,7 +898,12 @@ fn check_ssh_keys() -> Vec<Finding> {
             } else {
                 "a public key or a host key"
             };
-            out.push(file_finding("sshkey", &path.to_string_lossy(), detail, severity));
+            out.push(file_finding(
+                "sshkey",
+                &path.to_string_lossy(),
+                detail,
+                severity,
+            ));
         }
     }
     out
@@ -846,7 +970,12 @@ fn check_recent() -> Vec<Finding> {
     }
     rows.sort_by(|a, b| b.0.cmp(&a.0));
     for (_, path) in rows.into_iter().take(20) {
-        out.push(file_finding("recent", &path, "a file that was touched recently", SEV_INFO));
+        out.push(file_finding(
+            "recent",
+            &path,
+            "a file that was touched recently",
+            SEV_INFO,
+        ));
     }
     out
 }
@@ -854,7 +983,9 @@ fn check_recent() -> Vec<Finding> {
 /// The WMI subscriptions: the persistence that survives a reboot.
 fn check_wmi() -> Vec<Finding> {
     let mut out = Vec::new();
-    let text = capture("wmic /namespace:\\\\root\\subscription PATH __EventFilter GET Name,Query /format:list");
+    let text = capture(
+        "wmic /namespace:\\\\root\\subscription PATH __EventFilter GET Name,Query /format:list",
+    );
     let mut name = String::new();
     let mut query = String::new();
     for line in text.lines() {
@@ -911,7 +1042,10 @@ fn check_kernel() -> Vec<Finding> {
     let mut out = Vec::new();
     let text = capture("driverquery /fo csv /nh");
     for line in text.lines() {
-        let fields: Vec<&str> = line.split(',').map(|f| f.trim().trim_matches('"')).collect();
+        let fields: Vec<&str> = line
+            .split(',')
+            .map(|f| f.trim().trim_matches('"'))
+            .collect();
         if fields.is_empty() || fields[0].is_empty() {
             continue;
         }
@@ -939,12 +1073,22 @@ fn check_ebpf() -> Vec<Finding> {
         let mut names: Vec<String> = Vec::new();
         collect_names(root, 2, &mut names);
         for name in names {
-            out.push(file_finding("ebpf", &name, "a pinned eBPF object", SEV_MEDIUM));
+            out.push(file_finding(
+                "ebpf",
+                &name,
+                "a pinned eBPF object",
+                SEV_MEDIUM,
+            ));
         }
         return out;
     }
     for path in paths {
-        out.push(file_finding("ebpf", &path, "a pinned eBPF object", SEV_MEDIUM));
+        out.push(file_finding(
+            "ebpf",
+            &path,
+            "a pinned eBPF object",
+            SEV_MEDIUM,
+        ));
     }
     out
 }
@@ -981,7 +1125,9 @@ fn check_cloud() -> Vec<Finding> {
         paths.push(format!("{home}/.azure/azureProfile.json"));
         paths.push(format!("{home}/.azure/accessTokens.json"));
         paths.push(format!("{home}/.config/gcloud/credentials.db"));
-        paths.push(format!("{home}/.config/gcloud/application_default_credentials.json"));
+        paths.push(format!(
+            "{home}/.config/gcloud/application_default_credentials.json"
+        ));
         paths.push(format!("{home}/.kube/config"));
         paths.push(format!("{home}/.docker/config.json"));
         paths.push(format!("{home}/.config/doctl/config.yaml"));
@@ -1048,7 +1194,12 @@ fn check_container() -> Vec<Finding> {
     // The markers: they say that the implant runs inside a container.
     for marker in ["/.dockerenv", "/run/.containerenv"] {
         if Path::new(marker).exists() {
-            out.push(file_finding("container", marker, "the host runs in a container", SEV_MEDIUM));
+            out.push(file_finding(
+                "container",
+                marker,
+                "the host runs in a container",
+                SEV_MEDIUM,
+            ));
         }
     }
     // The mounted secrets.
@@ -1131,7 +1282,12 @@ impl Suggestion {
         let args: Vec<Value> = self
             .args
             .iter()
-            .map(|(k, v)| crate::upk::map(vec![("name", crate::upk::s(k)), ("value", crate::upk::s(v))]))
+            .map(|(k, v)| {
+                crate::upk::map(vec![
+                    ("name", crate::upk::s(k)),
+                    ("value", crate::upk::s(v)),
+                ])
+            })
             .collect();
         crate::upk::map(vec![
             ("title", crate::upk::s(&self.title)),
@@ -1207,7 +1363,11 @@ pub fn suggest(findings: &[Finding]) -> Vec<Suggestion> {
                 score: 55,
                 action: "read the subscription".to_string(),
                 kind: "shell".to_string(),
-                args: vec![("cmd".to_string(), "wmic /namespace:\\\\root\\subscription path __EventFilter list brief".to_string())],
+                args: vec![(
+                    "cmd".to_string(),
+                    "wmic /namespace:\\\\root\\subscription path __EventFilter list brief"
+                        .to_string(),
+                )],
             }),
             "browser" => Some(Suggestion {
                 title: "the browser holds what the user typed".to_string(),
@@ -1233,7 +1393,10 @@ pub fn suggest(findings: &[Finding]) -> Vec<Suggestion> {
 /// The suggestions as an upk map.
 pub fn suggestions_value(items: &[Suggestion]) -> Value {
     crate::upk::map(vec![
-        ("suggestions", crate::upk::arr(items.iter().map(|s| s.to_value()).collect())),
+        (
+            "suggestions",
+            crate::upk::arr(items.iter().map(|s| s.to_value()).collect()),
+        ),
         ("total", crate::upk::u(items.len() as u64)),
     ])
 }

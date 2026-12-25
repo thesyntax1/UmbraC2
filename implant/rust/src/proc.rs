@@ -40,7 +40,11 @@ pub fn list() -> Result<String, String> {
         } else {
             "-".to_string()
         };
-        let cmd = if p.cmd.is_empty() { p.name.clone() } else { p.cmd.clone() };
+        let cmd = if p.cmd.is_empty() {
+            p.name.clone()
+        } else {
+            p.cmd.clone()
+        };
         out.push_str(&format!(
             "{:<8} {:<8} {:<12} {:<20} {}\n",
             p.pid, p.ppid, p.user, started, cmd
@@ -172,8 +176,14 @@ fn collect() -> Result<Vec<Process>, String> {
             None => continue,
         };
         let rest: Vec<&str> = stat[close + 1..].split_whitespace().collect();
-        let ppid = rest.first().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
-        let ticks = rest.get(19).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+        let ppid = rest
+            .first()
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(0);
+        let ticks = rest
+            .get(19)
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0);
         let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
         let cmd = String::from_utf8_lossy(&cmdline)
             .replace('\0', " ")
@@ -282,11 +292,7 @@ mod sys {
 
     #[link(name = "advapi32")]
     extern "system" {
-        pub fn OpenProcessToken(
-            process: HANDLE,
-            access: DWORD,
-            token: *mut HANDLE,
-        ) -> BOOL;
+        pub fn OpenProcessToken(process: HANDLE, access: DWORD, token: *mut HANDLE) -> BOOL;
         pub fn DuplicateTokenEx(
             token: HANDLE,
             access: DWORD,
@@ -371,7 +377,9 @@ fn terminate(pid: u32) -> Result<bool, String> {
 /// Resolve an ntdll process toggle (NtSuspendProcess /
 /// NtResumeProcess) at load time.
 #[cfg(windows)]
-fn resolve_nt(name: &[u8]) -> Result<unsafe extern "system" fn(*mut std::ffi::c_void) -> i32, String> {
+fn resolve_nt(
+    name: &[u8],
+) -> Result<unsafe extern "system" fn(*mut std::ffi::c_void) -> i32, String> {
     unsafe {
         let ntdll = crate::migrate::windows::LoadLibraryA(b"ntdll.dll\0".as_ptr());
         if ntdll.is_null() {

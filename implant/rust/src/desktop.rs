@@ -139,9 +139,7 @@ pub fn screen() -> Result<Vec<u8>, String> {
             return Err("no bitmap".to_string());
         }
         let old = sys::SelectObject(mem_dc, bitmap as sys::HGDIOBJ);
-        sys::BitBlt(
-            mem_dc, 0, 0, width, height, screen_dc, 0, 0, sys::SRCCOPY,
-        );
+        sys::BitBlt(mem_dc, 0, 0, width, height, screen_dc, 0, 0, sys::SRCCOPY);
 
         let mut info = sys::BITMAPINFO {
             bmiHeader: sys::BITMAPINFOHEADER {
@@ -403,19 +401,26 @@ fn linux_keyboard() -> Result<String, String> {
             if let Some(event) = block
                 .lines()
                 .find(|line| line.starts_with("H: Handlers="))
-                .and_then(|line| line.split_whitespace().find(|word| word.starts_with("event")))
+                .and_then(|line| {
+                    line.split_whitespace()
+                        .find(|word| word.starts_with("event"))
+                })
             {
                 device = format!("/dev/input/{event}");
             }
         }
     }
     if keyboards == 0 {
-        return Err("no keyboard is attached: /proc/bus/input/devices names no kbd handler, \
+        return Err(
+            "no keyboard is attached: /proc/bus/input/devices names no kbd handler, \
                     so there is no device to read"
-            .to_string());
+                .to_string(),
+        );
     }
     if device.is_empty() {
-        return Err("a keyboard is attached and the kernel names no event device for it".to_string());
+        return Err(
+            "a keyboard is attached and the kernel names no event device for it".to_string(),
+        );
     }
     if std::fs::File::open(&device).is_err() {
         return Err(format!(
@@ -434,17 +439,50 @@ fn linux_keyboard() -> Result<String, String> {
 #[cfg(not(any(windows, target_os = "macos")))]
 fn linux_key(code: u16) -> Option<String> {
     let text = match code {
-        2 => "1", 3 => "2", 4 => "3", 5 => "4", 6 => "5",
-        7 => "6", 8 => "7", 9 => "8", 10 => "9", 11 => "0",
-        12 => "-", 13 => "=",
-        16 => "q", 17 => "w", 18 => "e", 19 => "r", 20 => "t",
-        21 => "y", 22 => "u", 23 => "i", 24 => "o", 25 => "p",
-        30 => "a", 31 => "s", 32 => "d", 33 => "f", 34 => "g",
-        35 => "h", 36 => "j", 37 => "k", 38 => "l",
-        44 => "z", 45 => "x", 46 => "c", 47 => "v", 48 => "b",
-        49 => "n", 50 => "m",
-        51 => ",", 52 => ".", 53 => "/", 57 => " ",
-        28 => "\n", 15 => "\t",
+        2 => "1",
+        3 => "2",
+        4 => "3",
+        5 => "4",
+        6 => "5",
+        7 => "6",
+        8 => "7",
+        9 => "8",
+        10 => "9",
+        11 => "0",
+        12 => "-",
+        13 => "=",
+        16 => "q",
+        17 => "w",
+        18 => "e",
+        19 => "r",
+        20 => "t",
+        21 => "y",
+        22 => "u",
+        23 => "i",
+        24 => "o",
+        25 => "p",
+        30 => "a",
+        31 => "s",
+        32 => "d",
+        33 => "f",
+        34 => "g",
+        35 => "h",
+        36 => "j",
+        37 => "k",
+        38 => "l",
+        44 => "z",
+        45 => "x",
+        46 => "c",
+        47 => "v",
+        48 => "b",
+        49 => "n",
+        50 => "m",
+        51 => ",",
+        52 => ".",
+        53 => "/",
+        57 => " ",
+        28 => "\n",
+        15 => "\t",
         _ => return None,
     };
     Some(text.to_string())
@@ -644,15 +682,8 @@ mod quartz {
     #[link(name = "CoreFoundation", kind = "framework")]
     extern "C" {
         pub fn CFRunLoopGetCurrent() -> CFRunLoopRef;
-        pub fn CFRunLoopSourceCreate(
-            allocator: CFTypeRef,
-            source: CFMachPortRef,
-        ) -> *mut c_void;
-        pub fn CFRunLoopAddSource(
-            loop_ref: CFRunLoopRef,
-            source: *mut c_void,
-            mode: CFStringRef,
-        );
+        pub fn CFRunLoopSourceCreate(allocator: CFTypeRef, source: CFMachPortRef) -> *mut c_void;
+        pub fn CFRunLoopAddSource(loop_ref: CFRunLoopRef, source: *mut c_void, mode: CFStringRef);
         pub fn CFRunLoopRunInMode(
             mode: CFStringRef,
             seconds: f64,
@@ -771,9 +802,10 @@ fn run_tap(sink: Sink, seconds: u64) -> Result<(), String> {
                     .to_string(),
             );
         }
-        (*context)
-            .tap
-            .store(tap as *mut std::os::raw::c_void, std::sync::atomic::Ordering::Relaxed);
+        (*context).tap.store(
+            tap as *mut std::os::raw::c_void,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         quartz::CGEventTapEnable(tap, true);
 
         let name = match std::ffi::CString::new("kCFRunLoopDefaultMode") {
@@ -1009,7 +1041,12 @@ mod probe_tests {
     /// the *reporting*, which is pure, and the capability list, which is a
     /// constant.
     fn sample(ran: bool, detail: &str) -> Probe {
-        Probe { what: "clipboard", built: true, ran, detail: detail.to_string() }
+        Probe {
+            what: "clipboard",
+            built: true,
+            ran,
+            detail: detail.to_string(),
+        }
     }
 
     #[test]
@@ -1045,8 +1082,17 @@ mod probe_tests {
         // running any of them: a capability renamed here and asserted in the
         // workflow is a step that greps for a line nothing prints
         for want in ["screen", "clipboard", "keylog"] {
-            let probe = Probe { what: want, built: true, ran: false, detail: String::new() };
-            assert!(probe.line().starts_with(&format!("{want:<12}")), "{}", probe.line());
+            let probe = Probe {
+                what: want,
+                built: true,
+                ran: false,
+                detail: String::new(),
+            };
+            assert!(
+                probe.line().starts_with(&format!("{want:<12}")),
+                "{}",
+                probe.line()
+            );
         }
     }
 }

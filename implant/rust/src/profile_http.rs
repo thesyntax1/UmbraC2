@@ -115,8 +115,7 @@ fn nibble(value: u8) -> char {
 
 /// The standard alphabet, with padding.  No line breaks: a body is one line.
 fn base64_encode(body: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity((body.len() + 2) / 3 * 4);
     for chunk in body.chunks(3) {
         let b0 = chunk[0] as u32;
@@ -158,7 +157,10 @@ fn base64_decode(body: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(clean.len() / 4 * 3);
     for (index, chunk) in clean.chunks(4).enumerate() {
         if chunk.len() < 4 {
-            return Err(format!("base64: block {} is shorter than four characters", index));
+            return Err(format!(
+                "base64: block {} is shorter than four characters",
+                index
+            ));
         }
         let mut triple = 0u32;
         let mut pad = 0;
@@ -168,8 +170,8 @@ fn base64_decode(body: &[u8]) -> Result<Vec<u8>, String> {
                 triple <<= 6;
                 continue;
             }
-            let value = value(*byte)
-                .ok_or_else(|| format!("base64: {byte:?} is not in the alphabet"))?;
+            let value =
+                value(*byte).ok_or_else(|| format!("base64: {byte:?} is not in the alphabet"))?;
             triple = (triple << 6) | value;
             let _ = position;
         }
@@ -198,8 +200,10 @@ fn hex_decode(body: &[u8]) -> Result<Vec<u8>, String> {
     }
     let mut out = Vec::with_capacity(body.len() / 2);
     for (index, pair) in body.chunks(2).enumerate() {
-        let high = value(pair[0]).ok_or_else(|| format!("hex: block {index} has a non-hex digit"))?;
-        let low = value(pair[1]).ok_or_else(|| format!("hex: block {index} has a non-hex digit"))?;
+        let high =
+            value(pair[0]).ok_or_else(|| format!("hex: block {index} has a non-hex digit"))?;
+        let low =
+            value(pair[1]).ok_or_else(|| format!("hex: block {index} has a non-hex digit"))?;
         out.push((high << 4) | low);
     }
     Ok(out)
@@ -306,15 +310,25 @@ impl Profile {
                     ));
                 }
                 if header_value.len() > MAX_HEADER {
-                    return Err(format!("line {}: the value is longer than {MAX_HEADER}", number + 1));
+                    return Err(format!(
+                        "line {}: the value is longer than {MAX_HEADER}",
+                        number + 1
+                    ));
                 }
                 if header_value.contains(['\r', '\n']) {
-                    return Err(format!("line {}: a header value may not break the line", number + 1));
+                    return Err(format!(
+                        "line {}: a header value may not break the line",
+                        number + 1
+                    ));
                 }
                 // a repeated header replaces the earlier one: a profile that
                 // says User-Agent twice means the last one
-                profile.headers.retain(|(existing, _)| !existing.eq_ignore_ascii_case(header));
-                profile.headers.push((header.to_string(), header_value.to_string()));
+                profile
+                    .headers
+                    .retain(|(existing, _)| !existing.eq_ignore_ascii_case(header));
+                profile
+                    .headers
+                    .push((header.to_string(), header_value.to_string()));
                 continue;
             }
             match key.to_ascii_lowercase().as_str() {
@@ -334,7 +348,10 @@ impl Profile {
                         return Err(format!("line {}: the uri must start with /", number + 1));
                     }
                     if value.len() > MAX_HEADER {
-                        return Err(format!("line {}: the uri is longer than {MAX_HEADER}", number + 1));
+                        return Err(format!(
+                            "line {}: the uri is longer than {MAX_HEADER}",
+                            number + 1
+                        ));
                     }
                     profile.uri = value.to_string();
                     seen_uri = true;
@@ -342,7 +359,10 @@ impl Profile {
                 "type" | "content-type" => profile.content_type = value.to_string(),
                 "encode" => {
                     profile.encoding = Encoding::parse(value).ok_or_else(|| {
-                        format!("line {}: {value:?} is not an encoding (raw, base64, hex)", number + 1)
+                        format!(
+                            "line {}: {value:?} is not an encoding (raw, base64, hex)",
+                            number + 1
+                        )
                     })?;
                 }
                 other => {
@@ -357,7 +377,9 @@ impl Profile {
         if profile.method == "GET" && profile.encoding != Encoding::Raw {
             // a GET carries no body, so an encoding would describe bytes that
             // never travel: refuse it instead of silently sending nothing
-            return Err("a GET carries the frames in the query string, so encode must be raw".to_string());
+            return Err(
+                "a GET carries the frames in the query string, so encode must be raw".to_string(),
+            );
         }
         Ok(profile)
     }
@@ -532,7 +554,10 @@ mod tests {
     fn a_profile_puts_the_session_where_it_says() {
         let profile =
             Profile::parse("t", "method POST\nuri /x?action=Get&id={sid}&n={n}\n").unwrap();
-        assert_eq!(profile.target(Some("sid-1"), 42), "/x?action=Get&id=sid-1&n=42");
+        assert_eq!(
+            profile.target(Some("sid-1"), 42),
+            "/x?action=Get&id=sid-1&n=42"
+        );
     }
 
     #[test]
@@ -609,7 +634,11 @@ mod tests {
             .filter(|(n, _)| n == "User-Agent")
             .map(|(_, v)| v.as_str())
             .collect();
-        assert_eq!(agents, ["custom/1.0"], "a repeated header replaces the earlier one");
+        assert_eq!(
+            agents,
+            ["custom/1.0"],
+            "a repeated header replaces the earlier one"
+        );
     }
 
     #[test]

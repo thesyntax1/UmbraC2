@@ -136,7 +136,11 @@ pub fn find(root: &str, name: &str, content: &str, max: usize) -> Result<String,
             }
             scanned += 1;
             if name.is_empty() && content.is_empty() {
-                hits.push(Hit { path: path.to_string_lossy().to_string(), size: meta.len(), content_hit: false });
+                hits.push(Hit {
+                    path: path.to_string_lossy().to_string(),
+                    size: meta.len(),
+                    content_hit: false,
+                });
             } else {
                 let name_hit = name.is_empty() || name_matches(name, &file_name);
                 let content_hit = if content.is_empty() {
@@ -156,8 +160,12 @@ pub fn find(root: &str, name: &str, content: &str, max: usize) -> Result<String,
                 let mut out = String::new();
                 out.push_str(&format!("scanned {scanned} files, {} hits\n", hits.len()));
                 for hit in &hits {
-                    out.push_str(&format!("{}\t{}\t{}\n", hit.size, hit.path,
-                        if hit.content_hit { "content" } else { "name" }));
+                    out.push_str(&format!(
+                        "{}\t{}\t{}\n",
+                        hit.size,
+                        hit.path,
+                        if hit.content_hit { "content" } else { "name" }
+                    ));
                 }
                 return Ok(out);
             }
@@ -166,8 +174,12 @@ pub fn find(root: &str, name: &str, content: &str, max: usize) -> Result<String,
     let mut out = String::new();
     out.push_str(&format!("scanned {scanned} files, {} hits\n", hits.len()));
     for hit in &hits {
-        out.push_str(&format!("{}\t{}\t{}\n", hit.size, hit.path,
-            if hit.content_hit { "content" } else { "name" }));
+        out.push_str(&format!(
+            "{}\t{}\t{}\n",
+            hit.size,
+            hit.path,
+            if hit.content_hit { "content" } else { "name" }
+        ));
     }
     Ok(out)
 }

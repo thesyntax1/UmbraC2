@@ -17,11 +17,11 @@
 //!   5. CI/CD supply chain — environment variable'lar ve package manager
 //!      config dosyaları taranır; her birine risk skoru verilir.
 
+use crate::upk::{self, Value};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
-use crate::upk::{self, Value};
 
 /// Result of one cloud/container probe with risk scoring.
 #[derive(Debug, Clone)]
@@ -63,7 +63,11 @@ impl CloudProbe {
         let cloud_risk: u32 = self
             .results
             .iter()
-            .filter(|r| r.target.starts_with("aws") || r.target.starts_with("azure") || r.target.starts_with("gcp"))
+            .filter(|r| {
+                r.target.starts_with("aws")
+                    || r.target.starts_with("azure")
+                    || r.target.starts_with("gcp")
+            })
             .filter(|r| r.accessible)
             .map(|r| r.risk as u32)
             .sum();
@@ -90,7 +94,9 @@ impl CloudProbe {
         if total == 0 {
             "no cloud or container escape vectors found".to_string()
         } else if cloud_risk > 0 {
-            format!("cloud metadata accessible (risk {cloud_risk}) — SSRF / IMDS exfiltration possible")
+            format!(
+                "cloud metadata accessible (risk {cloud_risk}) — SSRF / IMDS exfiltration possible"
+            )
         } else if container_risk > 0 {
             format!("container escape indicators present (risk {container_risk}) — Docker/K8s vectors available")
         } else {
@@ -103,7 +109,10 @@ impl CloudProbe {
         let mut out = String::new();
         out.push_str(&format!("{}\n\n", self.verdict()));
         for r in &self.results {
-            out.push_str(&format!("[{}] accessible={} risk={}\n", r.target, r.accessible, r.risk));
+            out.push_str(&format!(
+                "[{}] accessible={} risk={}\n",
+                r.target, r.accessible, r.risk
+            ));
             if !r.data.is_empty() {
                 for line in r.data.lines() {
                     out.push_str(&format!("  {line}\n"));
@@ -147,12 +156,19 @@ fn probe_aws_imds() -> ProbeResult {
         vec![
             ("169.254.169.254:80".to_string(), None),
             ("169.254.169.254:80/latest/meta-data/".to_string(), None),
-            ("169.254.169.254:80/latest/dynamic/instance-identity/document".to_string(), None),
+            (
+                "169.254.169.254:80/latest/dynamic/instance-identity/document".to_string(),
+                None,
+            ),
         ]
     };
 
     for (target, token_opt) in targets {
-        match http_get_with_headers(&target, 3, token_opt.map(|t| format!("X-aws-ec2-metadata-token: {t}"))) {
+        match http_get_with_headers(
+            &target,
+            3,
+            token_opt.map(|t| format!("X-aws-ec2-metadata-token: {t}")),
+        ) {
             Ok(body) => {
                 best.accessible = true;
                 best.data.push_str(&format!("[{target}] {body}\n"));
@@ -181,7 +197,8 @@ fn probe_azure_imds() -> ProbeResult {
 ///
 /// Requires the `Metadata-Flavor: Google` header.
 fn probe_gcp_metadata() -> ProbeResult {
-    let target = "metadata.google.internal:80/computeMetadata/v1/instance/service-accounts/default/token";
+    let target =
+        "metadata.google.internal:80/computeMetadata/v1/instance/service-accounts/default/token";
     let r = http_get_with_headers(target, 3, Some("Metadata-Flavor: Google\r\n".to_string()));
     ProbeResult {
         target: "gcp.metadata".to_string(),
@@ -361,7 +378,10 @@ fn probe_k8s_service_account() -> ProbeResult {
     let paths = [
         ("/var/run/secrets/kubernetes.io/serviceaccount/token", 80),
         ("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt", 40),
-        ("/var/run/secrets/kubernetes.io/serviceaccount/namespace", 30),
+        (
+            "/var/run/secrets/kubernetes.io/serviceaccount/namespace",
+            30,
+        ),
     ];
     let mut found = Vec::new();
     let mut risk = 0u8;
@@ -407,9 +427,7 @@ fn http_get_with_headers(
         .map_err(|e| format!("timeout set failed: {e}"))?;
 
     let host = host_port.split(':').next().unwrap_or(host_port);
-    let mut req = format!(
-        "GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n"
-    );
+    let mut req = format!("GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
     if let Some(h) = extra_header {
         req.push_str(&h);
     }
@@ -474,24 +492,59 @@ pub fn scan() -> Result<(String, Vec<(&'static str, Value)>), String> {
     probe.probe(probe_package_manager());
 
     let extra = vec![
-        ("cloud_found", upk::u(
-            probe.results.iter().filter(|r|
-                (r.target.starts_with("aws") || r.target.starts_with("azure") || r.target.starts_with("gcp")) && r.accessible
-            ).count() as u64
-        )),
-        ("container_found", upk::u(
-            probe.results.iter().filter(|r|
-                (r.target == "docker.socket" || r.target == "container.indicators" || r.target == "k8s.serviceaccount") && r.accessible
-            ).count() as u64
-        )),
-        ("cicd_found", upk::u(
-            probe.results.iter().filter(|r|
-                (r.target == "cicd.env" || r.target == "package.manager") && r.accessible
-            ).count() as u64
-        )),
-        ("total_risk", upk::u(
-            probe.results.iter().filter(|r| r.accessible).map(|r| r.risk as u64).sum::<u64>()
-        )),
+        (
+            "cloud_found",
+            upk::u(
+                probe
+                    .results
+                    .iter()
+                    .filter(|r| {
+                        (r.target.starts_with("aws")
+                            || r.target.starts_with("azure")
+                            || r.target.starts_with("gcp"))
+                            && r.accessible
+                    })
+                    .count() as u64,
+            ),
+        ),
+        (
+            "container_found",
+            upk::u(
+                probe
+                    .results
+                    .iter()
+                    .filter(|r| {
+                        (r.target == "docker.socket"
+                            || r.target == "container.indicators"
+                            || r.target == "k8s.serviceaccount")
+                            && r.accessible
+                    })
+                    .count() as u64,
+            ),
+        ),
+        (
+            "cicd_found",
+            upk::u(
+                probe
+                    .results
+                    .iter()
+                    .filter(|r| {
+                        (r.target == "cicd.env" || r.target == "package.manager") && r.accessible
+                    })
+                    .count() as u64,
+            ),
+        ),
+        (
+            "total_risk",
+            upk::u(
+                probe
+                    .results
+                    .iter()
+                    .filter(|r| r.accessible)
+                    .map(|r| r.risk as u64)
+                    .sum::<u64>(),
+            ),
+        ),
     ];
     Ok((probe.report(), extra))
 }
@@ -508,34 +561,63 @@ pub fn cloud_metadata_task(_args: &Value) -> Result<(String, Vec<(&'static str, 
     let azure = probe_azure_imds();
     let gcp = probe_gcp_metadata();
     let mut out = String::new();
-    out.push_str(&format!("AWS IMDS: accessible={} risk={}\n{}\n", aws.accessible, aws.risk, aws.data));
-    out.push_str(&format!("Azure IMDS: accessible={} risk={}\n{}\n", azure.accessible, azure.risk, azure.data));
-    out.push_str(&format!("GCP metadata: accessible={} risk={}\n{}\n", gcp.accessible, gcp.risk, gcp.data));
+    out.push_str(&format!(
+        "AWS IMDS: accessible={} risk={}\n{}\n",
+        aws.accessible, aws.risk, aws.data
+    ));
+    out.push_str(&format!(
+        "Azure IMDS: accessible={} risk={}\n{}\n",
+        azure.accessible, azure.risk, azure.data
+    ));
+    out.push_str(&format!(
+        "GCP metadata: accessible={} risk={}\n{}\n",
+        gcp.accessible, gcp.risk, gcp.data
+    ));
     let found = (aws.accessible as u64) + (azure.accessible as u64) + (gcp.accessible as u64);
     Ok((out, vec![("metadata_found", upk::u(found))]))
 }
 
 /// Task entry point: `cicd.supplychain` — detect CI/CD and package manager material.
-pub fn cicd_supplychain_task(_args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
+pub fn cicd_supplychain_task(
+    _args: &Value,
+) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let cicd = probe_cicd_env();
     let pkg = probe_package_manager();
     let mut out = String::new();
-    out.push_str(&format!("CI/CD env: accessible={} risk={}\n{}\n", cicd.accessible, cicd.risk, cicd.data));
-    out.push_str(&format!("Package manager: accessible={} risk={}\n{}\n", pkg.accessible, pkg.risk, pkg.data));
+    out.push_str(&format!(
+        "CI/CD env: accessible={} risk={}\n{}\n",
+        cicd.accessible, cicd.risk, cicd.data
+    ));
+    out.push_str(&format!(
+        "Package manager: accessible={} risk={}\n{}\n",
+        pkg.accessible, pkg.risk, pkg.data
+    ));
     let found = (cicd.accessible as u64) + (pkg.accessible as u64);
     Ok((out, vec![("supplychain_found", upk::u(found))]))
 }
 
 /// Task entry point: `container.escape` — Docker/K8s escape vectors.
-pub fn container_escape_task(_args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
+pub fn container_escape_task(
+    _args: &Value,
+) -> Result<(String, Vec<(&'static str, Value)>), String> {
     let docker = probe_docker_socket();
     let indicators = probe_container_indicators();
     let k8s = probe_k8s_service_account();
     let mut out = String::new();
-    out.push_str(&format!("Docker: accessible={} risk={}\n{}\n", docker.accessible, docker.risk, docker.data));
-    out.push_str(&format!("Indicators: accessible={} risk={}\n{}\n", indicators.accessible, indicators.risk, indicators.data));
-    out.push_str(&format!("K8s SA: accessible={} risk={}\n{}\n", k8s.accessible, k8s.risk, k8s.data));
-    let found = (docker.accessible as u64) + (indicators.accessible as u64) + (k8s.accessible as u64);
+    out.push_str(&format!(
+        "Docker: accessible={} risk={}\n{}\n",
+        docker.accessible, docker.risk, docker.data
+    ));
+    out.push_str(&format!(
+        "Indicators: accessible={} risk={}\n{}\n",
+        indicators.accessible, indicators.risk, indicators.data
+    ));
+    out.push_str(&format!(
+        "K8s SA: accessible={} risk={}\n{}\n",
+        k8s.accessible, k8s.risk, k8s.data
+    ));
+    let found =
+        (docker.accessible as u64) + (indicators.accessible as u64) + (k8s.accessible as u64);
     Ok((out, vec![("escape_found", upk::u(found))]))
 }
 
@@ -557,7 +639,10 @@ mod tests {
     #[test]
     fn cloud_probe_verdict_empty() {
         let probe = CloudProbe::new();
-        assert_eq!(probe.verdict(), "no cloud or container escape vectors found");
+        assert_eq!(
+            probe.verdict(),
+            "no cloud or container escape vectors found"
+        );
     }
 
     #[test]
@@ -699,7 +784,11 @@ mod tests {
     fn scan_returns_verdict_and_risk() {
         let (out, extra) = scan().unwrap();
         assert!(!out.is_empty());
-        assert!(extra.iter().any(|(k, _)| *k == "verdict" || *k == "total_risk" || *k == "cloud_found" || *k == "container_found" || *k == "cicd_found"));
+        assert!(extra.iter().any(|(k, _)| *k == "verdict"
+            || *k == "total_risk"
+            || *k == "cloud_found"
+            || *k == "container_found"
+            || *k == "cicd_found"));
     }
 
     #[test]

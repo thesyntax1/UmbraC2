@@ -166,13 +166,23 @@ pub fn collect() -> HostContext {
 pub fn render_prompt(ctx: &HostContext, template: &PromptTemplate) -> String {
     let mut out = String::new();
     out.push_str("You are a post-exploitation assistant for an authorized red-team engagement.\n");
-    out.push_str("The target host context is below. Suggest the next logical lateral movement step,\n");
-    out.push_str("possible vulnerabilities, and privilege escalation paths. Be concise and actionable.\n\n");
-    out.push_str(&format!("Host: {}\nUser: {}\nPrivilege: {:?}\n\n", ctx.hostname, ctx.username, ctx.privilege_level));
+    out.push_str(
+        "The target host context is below. Suggest the next logical lateral movement step,\n",
+    );
+    out.push_str(
+        "possible vulnerabilities, and privilege escalation paths. Be concise and actionable.\n\n",
+    );
+    out.push_str(&format!(
+        "Host: {}\nUser: {}\nPrivilege: {:?}\n\n",
+        ctx.hostname, ctx.username, ctx.privilege_level
+    ));
     out.push_str("Top processes:\n");
     let limit = ctx.processes.len().min(template.max_processes);
     for p in &ctx.processes[..limit] {
-        out.push_str(&format!("  pid={} user={} name={}\n", p.pid, p.user, p.name));
+        out.push_str(&format!(
+            "  pid={} user={} name={}\n",
+            p.pid, p.user, p.name
+        ));
     }
     if template.include_network {
         out.push_str("\nNetwork:\n");
@@ -190,7 +200,9 @@ pub fn render_prompt(ctx: &HostContext, template: &PromptTemplate) -> String {
     } else {
         out.push_str("  (none)\n");
     }
-    out.push_str("\nRespond with: NEXT_STEP, VULNERABILITIES, PRIVILEGE_ESCALATION, COMMANDS, CONFIDENCE.\n");
+    out.push_str(
+        "\nRespond with: NEXT_STEP, VULNERABILITIES, PRIVILEGE_ESCALATION, COMMANDS, CONFIDENCE.\n",
+    );
     out
 }
 
@@ -213,7 +225,9 @@ fn local_suggestions(ctx: &HostContext) -> String {
         }
     }
     out.push_str("VULNERABILITIES: ");
-    out.push_str("Unquoted service paths, writable /etc/passwd, weak file permissions, kerberoasting.\n");
+    out.push_str(
+        "Unquoted service paths, writable /etc/passwd, weak file permissions, kerberoasting.\n",
+    );
     out.push_str("PRIVILEGE_ESCALATION: ");
     if cfg!(target_os = "linux") {
         out.push_str("Check cron jobs, SUID binaries, Docker socket, /etc/sudoers.\n");
@@ -254,12 +268,18 @@ fn compute_confidence(ctx: &HostContext, has_endpoint: bool) -> ConfidenceScore 
         factors.push("LLM endpoint configured".to_string());
     }
 
-    ConfidenceScore { score: score.min(100), factors }
+    ConfidenceScore {
+        score: score.min(100),
+        factors,
+    }
 }
 
 /// Send the context to the LLM endpoint and get suggestions.
 /// If no endpoint is configured, falls back to local heuristic suggestions.
-pub fn analyze(ctx: &HostContext, endpoint: Option<&str>) -> Result<(String, ConfidenceScore), String> {
+pub fn analyze(
+    ctx: &HostContext,
+    endpoint: Option<&str>,
+) -> Result<(String, ConfidenceScore), String> {
     let confidence = compute_confidence(ctx, endpoint.is_some());
     match endpoint {
         Some(url) => {
@@ -291,7 +311,10 @@ fn ask_llm(endpoint: &str, ctx: &HostContext) -> Result<String, String> {
 
 /// Escape a string for safe inclusion in a JSON string value.
 fn escape_json(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "\\r")
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
 }
 
 /// Task entry point: `ai.analyze` — collect context and produce suggestions.
@@ -299,9 +322,19 @@ pub fn analyze_task(args: &Value) -> Result<(String, Vec<(&'static str, Value)>)
     let endpoint = args.str_or("endpoint", "");
     let mask_creds = args.str_or("mask_creds", "true") == "true";
     let ctx = collect();
-    let template = PromptTemplate { mask_creds, ..Default::default() };
+    let template = PromptTemplate {
+        mask_creds,
+        ..Default::default()
+    };
     let _prompt = render_prompt(&ctx, &template);
-    let (result, confidence) = analyze(&ctx, if endpoint.is_empty() { None } else { Some(&endpoint) })?;
+    let (result, confidence) = analyze(
+        &ctx,
+        if endpoint.is_empty() {
+            None
+        } else {
+            Some(&endpoint)
+        },
+    )?;
     let extra = vec![
         ("hostname", upk::s(&ctx.hostname)),
         ("username", upk::s(&ctx.username)),
@@ -336,11 +369,14 @@ pub fn ai_session_task(_args: &Value) -> Result<(String, Vec<(&'static str, Valu
         session.task_chain.len(),
         session.avg_confidence
     );
-    Ok((out, vec![
-        ("turn", upk::u(session.turn as u64)),
-        ("suggestion_count", upk::u(session.suggestions.len() as u64)),
-        ("task_chain_count", upk::u(session.task_chain.len() as u64)),
-    ]))
+    Ok((
+        out,
+        vec![
+            ("turn", upk::u(session.turn as u64)),
+            ("suggestion_count", upk::u(session.suggestions.len() as u64)),
+            ("task_chain_count", upk::u(session.task_chain.len() as u64)),
+        ],
+    ))
 }
 
 #[cfg(test)]
@@ -353,8 +389,16 @@ mod tests {
             username: "test-user".to_string(),
             euid: Some(0),
             processes: vec![
-                ProcessInfo { pid: 1, name: "init".to_string(), user: "root".to_string() },
-                ProcessInfo { pid: 1234, name: "explorer.exe".to_string(), user: "USER".to_string() },
+                ProcessInfo {
+                    pid: 1,
+                    name: "init".to_string(),
+                    user: "root".to_string(),
+                },
+                ProcessInfo {
+                    pid: 1234,
+                    name: "explorer.exe".to_string(),
+                    user: "USER".to_string(),
+                },
             ],
             network: "192.168.1.0/24 via eth0".to_string(),
             creds: vec!["cred1".to_string(), "cred2".to_string()],
@@ -380,7 +424,10 @@ mod tests {
     #[test]
     fn render_prompt_masks_creds() {
         let ctx = test_ctx();
-        let template = PromptTemplate { mask_creds: true, ..Default::default() };
+        let template = PromptTemplate {
+            mask_creds: true,
+            ..Default::default()
+        };
         let prompt = render_prompt(&ctx, &template);
         assert!(prompt.contains("CREDENTIALS MASKED"));
         assert!(!prompt.contains("cred1"));
@@ -389,7 +436,10 @@ mod tests {
     #[test]
     fn render_prompt_shows_creds() {
         let ctx = test_ctx();
-        let template = PromptTemplate { mask_creds: false, ..Default::default() };
+        let template = PromptTemplate {
+            mask_creds: false,
+            ..Default::default()
+        };
         let prompt = render_prompt(&ctx, &template);
         assert!(prompt.contains("cred1"));
         assert!(prompt.contains("cred2"));
@@ -420,7 +470,11 @@ mod tests {
         let mut ctx = test_ctx();
         ctx.privilege_level = PrivilegeLevel::Unprivileged;
         let result = local_suggestions(&ctx);
-        assert!(result.contains("kernel exploits") || result.contains("sudo") || result.contains("writable"));
+        assert!(
+            result.contains("kernel exploits")
+                || result.contains("sudo")
+                || result.contains("writable")
+        );
     }
 
     #[test]

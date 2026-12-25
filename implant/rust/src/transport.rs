@@ -68,7 +68,11 @@ pub struct TcpChannel {
 
 impl TcpChannel {
     pub fn new(addr: &str) -> Self {
-        TcpChannel { addr: addr.to_string(), proxy: String::new(), stream: None }
+        TcpChannel {
+            addr: addr.to_string(),
+            proxy: String::new(),
+            stream: None,
+        }
     }
 
     /// Route the connection through a SOCKS5 proxy.
@@ -156,7 +160,10 @@ fn socks5_connect(stream: &mut TcpStream, target: &str) -> io::Result<()> {
         request.extend_from_slice(&ip.octets());
     } else {
         if host.len() > 255 {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "the host is too long"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the host is too long",
+            ));
         }
         request.push(0x03);
         request.push(host.len() as u8);
@@ -274,12 +281,21 @@ impl HttpChannel {
                 p.parse::<u16>()
                     .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "bad port"))?,
             ),
-            None => return Err(io::Error::new(io::ErrorKind::InvalidInput, "addr must be host:port")),
+            None => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "addr must be host:port",
+                ))
+            }
         };
         Ok(HttpChannel {
             host,
             port,
-            path: if path.is_empty() { "/api/v1/beacon".to_string() } else { path.to_string() },
+            path: if path.is_empty() {
+                "/api/v1/beacon".to_string()
+            } else {
+                path.to_string()
+            },
             host_header: host_header.to_string(),
             sid: None,
             out: Vec::new(),
@@ -383,7 +399,10 @@ impl HttpChannel {
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         let frames = crate::wire::split_frames(&payload)?;
         if frames.is_empty() && !allow_empty {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "empty response body"));
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "empty response body",
+            ));
         }
         for f in frames {
             self.pending.push_back(f);
@@ -403,7 +422,10 @@ impl Channel for HttpChannel {
             if self.out.is_empty() {
                 // Nothing to send and nothing buffered: the server never
                 // answers an empty POST, so fail instead of stalling.
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "no frames to exchange"));
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "no frames to exchange",
+                ));
             }
             self.post(false)?;
         }
@@ -613,13 +635,19 @@ fn read_http_response<R: Read>(r: &mut R) -> io::Result<(u16, Vec<u8>, bool)> {
         // The room is checked before the read is appended, so the buffer never
         // holds more than the limit even for the moment it takes to notice.
         if buf.len() >= MAX_HEADER_BYTES {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "http headers too large"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "http headers too large",
+            ));
         }
         let room = MAX_HEADER_BYTES - buf.len();
         let want = room.min(chunk.len());
         let n = r.read(&mut chunk[..want])?;
         if n == 0 {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "no http headers"));
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "no http headers",
+            ));
         }
         buf.extend_from_slice(&chunk[..n]);
     }
@@ -916,7 +944,10 @@ mod tests {
         let raw = b"HTTP/1.1 200 OK\r\n\x80content-length: 3\r\nContent-Length: 5\r\n\r\nabcde";
         let (status, body, reusable) = parse(raw);
         assert_eq!(status, 200);
-        assert_eq!(body, b"abcde", "the field with the high byte framed the body");
+        assert_eq!(
+            body, b"abcde",
+            "the field with the high byte framed the body"
+        );
         assert!(reusable);
     }
 
@@ -954,9 +985,8 @@ mod tests {
 
     #[test]
     fn two_lengths_that_disagree_are_refused() {
-        let (kind, message) = refuse(
-            b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nContent-Length: 5\r\n\r\nabcde",
-        );
+        let (kind, message) =
+            refuse(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nContent-Length: 5\r\n\r\nabcde");
         assert_eq!(kind, io::ErrorKind::InvalidData);
         assert!(message.contains("disagree"), "{message}");
     }
@@ -994,8 +1024,7 @@ mod tests {
     #[test]
     fn a_close_token_in_a_list_is_seen() {
         // "keep-alive, close" means the peer is done after this response.
-        let raw =
-            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: keep-alive, close\r\n\r\n";
+        let raw = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: keep-alive, close\r\n\r\n";
         let (_, body, reusable) = parse(raw);
         assert!(body.is_empty());
         assert!(!reusable, "a socket the peer will close was reused");
@@ -1097,7 +1126,11 @@ mod tests {
         let mut raw = prefix.to_vec();
         raw.extend(std::iter::repeat(b'a').take(filler));
         raw.extend_from_slice(b"\r\n\r\n");
-        assert_eq!(raw.len(), MAX_HEADER_BYTES, "the test is not on the boundary");
+        assert_eq!(
+            raw.len(),
+            MAX_HEADER_BYTES,
+            "the test is not on the boundary"
+        );
 
         let (status, body, reusable) = parse(&raw);
         assert_eq!(status, 200);

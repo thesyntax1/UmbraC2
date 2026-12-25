@@ -48,30 +48,55 @@ pub struct Finding {
 
 impl Finding {
     fn new(kind: &'static str, detail: impl Into<String>) -> Self {
-        Finding { kind, detail: detail.into() }
+        Finding {
+            kind,
+            detail: detail.into(),
+        }
     }
 }
 
 /// User names that are hardly ever used on a production machine.
 const SANDBOX_USERS: [&str; 11] = [
-    "sandbox", "malware", "virus", "sample", "test", "cuckoo", "analyst", "john",
-    "tequila", "infected", "virususer",
+    "sandbox",
+    "malware",
+    "virus",
+    "sample",
+    "test",
+    "cuckoo",
+    "analyst",
+    "john",
+    "tequila",
+    "infected",
+    "virususer",
 ];
 
 /// Host names that are hardly ever used on a production machine.
 const SANDBOX_HOSTS: [&str; 11] = [
-    "sandbox", "virus", "maltest", "tequila", "john-pc", "vbox", "teest", "crypto",
-    "cuckoo", "analysis", "malware",
+    "sandbox", "virus", "maltest", "tequila", "john-pc", "vbox", "teest", "crypto", "cuckoo",
+    "analysis", "malware",
 ];
 
 /// Virtual machine vendors and hypervisors, as they appear in the DMI data.
 const VENDORS: [&str; 8] = [
-    "vmware", "virtualbox", "innotek", "kvm", "qemu", "xen", "parallels", "bhyve",
+    "vmware",
+    "virtualbox",
+    "innotek",
+    "kvm",
+    "qemu",
+    "xen",
+    "parallels",
+    "bhyve",
 ];
 
 /// Environment variables that only analysis environments set.
 const SANDBOX_ENV: [&str; 8] = [
-    "CUCKOO_ROOT", "SANDBOX", "MALWARE", "VIRUS", "SAMPLE", "ANALYSIS", "DETONATE",
+    "CUCKOO_ROOT",
+    "SANDBOX",
+    "MALWARE",
+    "VIRUS",
+    "SAMPLE",
+    "ANALYSIS",
+    "DETONATE",
     "TCMOCK",
 ];
 
@@ -117,9 +142,7 @@ fn windows_debugger() -> Option<String> {
         return Some("IsDebuggerPresent".to_string());
     }
     let mut present: i32 = 0;
-    let ok = unsafe {
-        CheckRemoteDebuggerPresent(GetCurrentProcess(), &mut present)
-    };
+    let ok = unsafe { CheckRemoteDebuggerPresent(GetCurrentProcess(), &mut present) };
     if ok != 0 && present != 0 {
         return Some("CheckRemoteDebuggerPresent".to_string());
     }
@@ -169,9 +192,10 @@ fn matches_name(text: &str, names: &[&str]) -> Option<String> {
             if parts.iter().any(|part| *part == wanted[0]) {
                 return Some(lower);
             }
-        } else if parts.windows(wanted.len()).any(|window| {
-            window.iter().map(|part| *part).eq(wanted.iter().copied())
-        }) {
+        } else if parts
+            .windows(wanted.len())
+            .any(|window| window.iter().map(|part| *part).eq(wanted.iter().copied()))
+        {
             return Some(lower);
         }
     }
@@ -205,9 +229,10 @@ pub fn sandbox() -> Vec<String> {
     #[cfg(target_os = "linux")]
     {
         if let Ok(cpuinfo) = std::fs::read_to_string("/proc/cpuinfo") {
-            if cpuinfo.lines().any(|line| {
-                line.starts_with("flags") && line.contains("hypervisor")
-            }) {
+            if cpuinfo
+                .lines()
+                .any(|line| line.starts_with("flags") && line.contains("hypervisor"))
+            {
                 out.push("the cpu reports a hypervisor flag".to_string());
             }
         }
@@ -600,7 +625,11 @@ impl Posture {
         for artefact in &self.artefacts {
             out.push_str(&format!(
                 "posture: artefact {} [{}] severity {} confidence {}: {}\n",
-                artefact.name, artefact.class, artefact.severity, artefact.confidence, artefact.detail
+                artefact.name,
+                artefact.class,
+                artefact.severity,
+                artefact.confidence,
+                artefact.detail
             ));
         }
         for reason in &self.reasons {
@@ -633,9 +662,10 @@ impl Posture {
             ("sandbox", upk::bool_(self.sandbox)),
             ("confidence", upk::u(self.confidence as u64)),
             ("severity", upk::u(self.severity() as u64)),
-            ("reasons", upk::arr(
-                self.reasons.iter().map(|r| upk::s(r)).collect(),
-            )),
+            (
+                "reasons",
+                upk::arr(self.reasons.iter().map(|r| upk::s(r)).collect()),
+            ),
             ("artefacts", upk::arr(artefacts)),
         ])
     }
@@ -647,9 +677,10 @@ fn hypervisor_signals() -> Vec<String> {
     #[cfg(target_os = "linux")]
     {
         if let Ok(cpuinfo) = fs::read_to_string("/proc/cpuinfo") {
-            if cpuinfo.lines().any(|line| {
-                line.starts_with("flags") && line.contains("hypervisor")
-            }) {
+            if cpuinfo
+                .lines()
+                .any(|line| line.starts_with("flags") && line.contains("hypervisor"))
+            {
                 out.push("the cpu reports a hypervisor flag".to_string());
             }
         }
@@ -715,14 +746,25 @@ const DESKTOP_PROCESSES: [&str; 11] = [
 
 /// The markers of a developer's box.
 const DEVELOPER_MARKERS: [&str; 14] = [
-    ".gitconfig", ".cargo", ".rustup", ".nvm", ".sdkman", ".m2", ".gradle",
-    ".nuget", ".pyenv", ".rbenv", ".kube", "go/src", ".git", ".viminfo",
+    ".gitconfig",
+    ".cargo",
+    ".rustup",
+    ".nvm",
+    ".sdkman",
+    ".m2",
+    ".gradle",
+    ".nuget",
+    ".pyenv",
+    ".rbenv",
+    ".kube",
+    "go/src",
+    ".git",
+    ".viminfo",
 ];
 
 /// The processes of the tools a developer runs.
 const DEVELOPER_PROCESSES: [&str; 10] = [
-    "code", "pycharm", "idea", "rider", "devenv", "emacs", "vim", "gdb",
-    "lldb", "node",
+    "code", "pycharm", "idea", "rider", "devenv", "emacs", "vim", "gdb", "lldb", "node",
 ];
 
 /// The markers of a build agent.
@@ -768,7 +810,9 @@ fn developer_signals() -> Vec<String> {
 fn lab_signals() -> Vec<String> {
     let mut out = Vec::new();
     let host = crate::sysinfo::hostname().to_uppercase();
-    for prefix in ["DESKTOP-", "WIN-", "PC-", "TEST-", "TEMP-", "LAB-", "SANDBOX"] {
+    for prefix in [
+        "DESKTOP-", "WIN-", "PC-", "TEST-", "TEMP-", "LAB-", "SANDBOX",
+    ] {
         if host.starts_with(prefix) {
             out.push(format!("the host name {host} is a default one"));
             break;
@@ -898,10 +942,10 @@ impl Settings {
         settings.silence_on_sandbox =
             value.bool_or("silence_on_sandbox", settings.silence_on_sandbox);
         settings.slow_on_sandbox = value.bool_or("slow_on_sandbox", settings.slow_on_sandbox);
-        settings.virtual_factor = value.u64_or("virtual_factor", settings.virtual_factor as u64)
-            as u32;
-        settings.sandbox_factor = value.u64_or("sandbox_factor", settings.sandbox_factor as u64)
-            as u32;
+        settings.virtual_factor =
+            value.u64_or("virtual_factor", settings.virtual_factor as u64) as u32;
+        settings.sandbox_factor =
+            value.u64_or("sandbox_factor", settings.sandbox_factor as u64) as u32;
         settings.lab_factor = value.u64_or("lab_factor", settings.lab_factor as u64) as u32;
         settings.developer_factor =
             value.u64_or("developer_factor", settings.developer_factor as u64) as u32;
@@ -1001,7 +1045,11 @@ fn unix_local_time() -> LocalTime {
             let weekday = parts[0].parse::<u8>().unwrap_or(1).clamp(1, 7);
             let hour = parts[1].parse::<u8>().unwrap_or(0) % 24;
             let minute = parts[2].parse::<u8>().unwrap_or(0) % 60;
-            return LocalTime { weekday, hour, minute };
+            return LocalTime {
+                weekday,
+                hour,
+                minute,
+            };
         }
     }
     utc_time()
@@ -1036,7 +1084,11 @@ fn windows_local_time() -> LocalTime {
     };
     unsafe { GetLocalTime(&mut time) };
     // Windows counts the week from Sunday, the profile from Monday.
-    let weekday = if time.day_of_week == 0 { 7 } else { time.day_of_week as u8 };
+    let weekday = if time.day_of_week == 0 {
+        7
+    } else {
+        time.day_of_week as u8
+    };
     LocalTime {
         weekday,
         hour: time.hour as u8,
@@ -1052,7 +1104,11 @@ fn utc_time() -> LocalTime {
     let days = epoch / 86400;
     // The first of January 1970 was a Thursday.
     let weekday = ((days + 3) % 7 + 1) as u8;
-    LocalTime { weekday, hour, minute }
+    LocalTime {
+        weekday,
+        hour,
+        minute,
+    }
 }
 
 /// The schedule the beacon sleeps by.
@@ -1358,7 +1414,11 @@ pub enum Trigger {
     /// A file appears at this path.
     File { path: String },
     /// A registry value appears (Windows).
-    Registry { hive: String, key: String, value: String },
+    Registry {
+        hive: String,
+        key: String,
+        value: String,
+    },
     /// The wall clock reaches this moment (a Unix timestamp).
     At { epoch: i64 },
     /// The machine has been up for this many hours.
@@ -1371,43 +1431,47 @@ impl Trigger {
     /// The upk value of the trigger.
     pub fn to_value(&self) -> Value {
         match self {
-            Trigger::File { path } => upk::map(vec![
-                ("kind", upk::s("file")),
-                ("path", upk::s(path)),
-            ]),
+            Trigger::File { path } => {
+                upk::map(vec![("kind", upk::s("file")), ("path", upk::s(path))])
+            }
             Trigger::Registry { hive, key, value } => upk::map(vec![
                 ("kind", upk::s("registry")),
                 ("hive", upk::s(hive)),
                 ("key", upk::s(key)),
                 ("value", upk::s(value)),
             ]),
-            Trigger::At { epoch } => upk::map(vec![
-                ("kind", upk::s("at")),
-                ("epoch", upk::i(*epoch)),
-            ]),
-            Trigger::Uptime { hours } => upk::map(vec![
-                ("kind", upk::s("uptime")),
-                ("hours", upk::u(*hours)),
-            ]),
-            Trigger::Marker { text } => upk::map(vec![
-                ("kind", upk::s("marker")),
-                ("text", upk::s(text)),
-            ]),
+            Trigger::At { epoch } => {
+                upk::map(vec![("kind", upk::s("at")), ("epoch", upk::i(*epoch))])
+            }
+            Trigger::Uptime { hours } => {
+                upk::map(vec![("kind", upk::s("uptime")), ("hours", upk::u(*hours))])
+            }
+            Trigger::Marker { text } => {
+                upk::map(vec![("kind", upk::s("marker")), ("text", upk::s(text))])
+            }
         }
     }
 
     /// Read the trigger out of an upk value.
     pub fn from_value(value: &Value) -> Option<Trigger> {
         match value.str_or("kind", "").as_str() {
-            "file" => Some(Trigger::File { path: value.str_or("path", "") }),
+            "file" => Some(Trigger::File {
+                path: value.str_or("path", ""),
+            }),
             "registry" => Some(Trigger::Registry {
                 hive: value.str_or("hive", "HKLM"),
                 key: value.str_or("key", ""),
                 value: value.str_or("value", ""),
             }),
-            "at" => Some(Trigger::At { epoch: value.i64_or("epoch", 0) }),
-            "uptime" => Some(Trigger::Uptime { hours: value.u64_or("hours", 0) }),
-            "marker" => Some(Trigger::Marker { text: value.str_or("text", "") }),
+            "at" => Some(Trigger::At {
+                epoch: value.i64_or("epoch", 0),
+            }),
+            "uptime" => Some(Trigger::Uptime {
+                hours: value.u64_or("hours", 0),
+            }),
+            "marker" => Some(Trigger::Marker {
+                text: value.str_or("text", ""),
+            }),
             _ => None,
         }
     }
@@ -1446,9 +1510,7 @@ impl KillSwitch {
         for trigger in &self.triggers {
             let fired = match trigger {
                 Trigger::File { path } => Path::new(path).exists(),
-                Trigger::Registry { hive, key, value } => {
-                    crate::registry::exists(hive, key, value)
-                }
+                Trigger::Registry { hive, key, value } => crate::registry::exists(hive, key, value),
                 Trigger::At { epoch } => now_epoch() as i64 >= *epoch,
                 Trigger::Uptime { hours } => uptime_hours() >= *hours as f64,
                 // The marker is checked when a task arrives, because it is
@@ -1619,14 +1681,18 @@ pub fn posture_report() -> (String, Vec<(&'static str, Value)>) {
     let mut text = posture.report();
     text.push_str(&format!(
         "posture: the sleep is multiplied with {:.0}%, the jitter is raised by {} points\n",
-        policy.sleep_factor * 100.0, policy.jitter_bonus
+        policy.sleep_factor * 100.0,
+        policy.jitter_bonus
     ));
     if policy.silence {
         text.push_str("posture: the beacon is silent on this host\n");
     }
     let extra = vec![
         ("posture", posture.to_value()),
-        ("posture_sleep_factor", upk::u((policy.sleep_factor * 100.0) as u64)),
+        (
+            "posture_sleep_factor",
+            upk::u((policy.sleep_factor * 100.0) as u64),
+        ),
         ("posture_jitter_bonus", upk::u(policy.jitter_bonus as u64)),
         ("posture_silent", upk::bool_(policy.silence)),
     ];
@@ -1638,18 +1704,19 @@ pub fn set_posture(args: &Value) -> Result<(String, Vec<(&'static str, Value)>),
     let mut state = load_state();
     let mut settings = state.settings.clone();
     if args.get("silence_on_sandbox").is_some() {
-        settings.silence_on_sandbox = args.bool_or("silence_on_sandbox", settings.silence_on_sandbox);
+        settings.silence_on_sandbox =
+            args.bool_or("silence_on_sandbox", settings.silence_on_sandbox);
     }
     if args.get("slow_on_sandbox").is_some() {
         settings.slow_on_sandbox = args.bool_or("slow_on_sandbox", settings.slow_on_sandbox);
     }
     if args.get("virtual_factor").is_some() {
-        settings.virtual_factor = args.u64_or("virtual_factor", settings.virtual_factor as u64)
-            as u32;
+        settings.virtual_factor =
+            args.u64_or("virtual_factor", settings.virtual_factor as u64) as u32;
     }
     if args.get("sandbox_factor").is_some() {
-        settings.sandbox_factor = args.u64_or("sandbox_factor", settings.sandbox_factor as u64)
-            as u32;
+        settings.sandbox_factor =
+            args.u64_or("sandbox_factor", settings.sandbox_factor as u64) as u32;
     }
     if args.get("lab_factor").is_some() {
         settings.lab_factor = args.u64_or("lab_factor", settings.lab_factor as u64) as u32;
@@ -1681,7 +1748,10 @@ pub fn set_posture(args: &Value) -> Result<(String, Vec<(&'static str, Value)>),
     ));
     let extra = vec![
         ("posture", posture.to_value()),
-        ("posture_sleep_factor", upk::u((policy.sleep_factor * 100.0) as u64)),
+        (
+            "posture_sleep_factor",
+            upk::u((policy.sleep_factor * 100.0) as u64),
+        ),
         ("posture_jitter_bonus", upk::u(policy.jitter_bonus as u64)),
         ("posture_silent", upk::bool_(policy.silence)),
     ];
@@ -1734,7 +1804,10 @@ pub fn set_profile(args: &Value) -> Result<(String, Vec<(&'static str, Value)>),
     ));
     let extra = vec![
         ("schedule", profile.to_value()),
-        ("schedule_factor", upk::u((profile.factor(now) * 100.0) as u64)),
+        (
+            "schedule_factor",
+            upk::u((profile.factor(now) * 100.0) as u64),
+        ),
     ];
     Ok((text, extra))
 }
@@ -1833,7 +1906,10 @@ pub fn set_killswitch(args: &Value) -> Result<(String, Vec<(&'static str, Value)
     let mut text = String::new();
     text.push_str("killswitch: it is armed\n");
     for trigger in &switch.triggers {
-        text.push_str(&format!("killswitch: it fires when {}\n", trigger.describe()));
+        text.push_str(&format!(
+            "killswitch: it fires when {}\n",
+            trigger.describe()
+        ));
     }
     let extra = vec![("killswitch", switch.to_value())];
     Ok((text, extra))
@@ -1849,7 +1925,10 @@ pub fn killswitch_report() -> (String, Vec<(&'static str, Value)>) {
     } else {
         text.push_str("killswitch: it is armed\n");
         for trigger in &switch.triggers {
-            text.push_str(&format!("killswitch: it fires when {}\n", trigger.describe()));
+            text.push_str(&format!(
+                "killswitch: it fires when {}\n",
+                trigger.describe()
+            ));
         }
     }
     let extra = vec![("killswitch", switch.to_value())];
@@ -1992,9 +2071,9 @@ pub fn guide() -> String {
                 "guide: the machine has been idle for {seconds} seconds\n"
             ));
         }
-        None => out.push_str(
-            "guide: this platform cannot tell how long the machine has been idle\n",
-        ),
+        None => {
+            out.push_str("guide: this platform cannot tell how long the machine has been idle\n")
+        }
     }
     match presence.power.as_deref() {
         Some("mains") => out.push_str("guide: the machine runs on the mains\n"),
@@ -2135,10 +2214,22 @@ mod tests {
 
     #[test]
     fn the_name_matcher_is_strict() {
-        assert_eq!(matches_name("malware", &SANDBOX_USERS), Some("malware".into()));
-        assert_eq!(matches_name("MALWARE", &SANDBOX_USERS), Some("malware".into()));
-        assert_eq!(matches_name("analyst-pc", &SANDBOX_USERS), Some("analyst-pc".into()));
-        assert_eq!(matches_name("JOHN-PC", &SANDBOX_HOSTS), Some("john-pc".into()));
+        assert_eq!(
+            matches_name("malware", &SANDBOX_USERS),
+            Some("malware".into())
+        );
+        assert_eq!(
+            matches_name("MALWARE", &SANDBOX_USERS),
+            Some("malware".into())
+        );
+        assert_eq!(
+            matches_name("analyst-pc", &SANDBOX_USERS),
+            Some("analyst-pc".into())
+        );
+        assert_eq!(
+            matches_name("JOHN-PC", &SANDBOX_HOSTS),
+            Some("john-pc".into())
+        );
         // A production machine must not be reported.
         assert_eq!(matches_name("mail.example.com", &SANDBOX_USERS), None);
         assert_eq!(matches_name("web-01", &SANDBOX_HOSTS), None);
@@ -2187,9 +2278,21 @@ mod tests {
     #[test]
     fn the_schedule_depends_on_the_hour() {
         let profile = SleepProfile::default();
-        let morning = LocalTime { weekday: 2, hour: 9, minute: 0 };
-        let night = LocalTime { weekday: 2, hour: 3, minute: 0 };
-        let weekend = LocalTime { weekday: 6, hour: 3, minute: 0 };
+        let morning = LocalTime {
+            weekday: 2,
+            hour: 9,
+            minute: 0,
+        };
+        let night = LocalTime {
+            weekday: 2,
+            hour: 3,
+            minute: 0,
+        };
+        let weekend = LocalTime {
+            weekday: 6,
+            hour: 3,
+            minute: 0,
+        };
         assert!(profile.factor(night) > profile.factor(morning));
         assert!(profile.factor(weekend) > profile.factor(night));
     }
@@ -2209,7 +2312,9 @@ mod tests {
     fn the_kill_switch_stays_quiet_until_it_is_armed() {
         let switch = KillSwitch {
             armed: false,
-            triggers: vec![Trigger::File { path: "/definitely/not/here".into() }],
+            triggers: vec![Trigger::File {
+                path: "/definitely/not/here".into(),
+            }],
             note: String::new(),
         };
         assert!(switch.check().is_none());
@@ -2221,7 +2326,9 @@ mod tests {
         let _ = fs::write(&path, b"x");
         let switch = KillSwitch {
             armed: true,
-            triggers: vec![Trigger::File { path: path.to_string_lossy().to_string() }],
+            triggers: vec![Trigger::File {
+                path: path.to_string_lossy().to_string(),
+            }],
             note: String::new(),
         };
         assert!(switch.check().is_some());
@@ -2232,7 +2339,9 @@ mod tests {
     fn the_marker_is_found_in_the_arguments() {
         let switch = KillSwitch {
             armed: true,
-            triggers: vec![Trigger::Marker { text: "stand-down".into() }],
+            triggers: vec![Trigger::Marker {
+                text: "stand-down".into(),
+            }],
             note: String::new(),
         };
         let args = upk::map(vec![("cmd", upk::s("stand-down now"))]);

@@ -92,7 +92,11 @@ impl DnsChannel {
         let query = build_query(self.seq as u16, &name);
         self.seq = self.seq.wrapping_add(1);
 
-        let bind = if self.resolver.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
+        let bind = if self.resolver.is_ipv6() {
+            "[::]:0"
+        } else {
+            "0.0.0.0:0"
+        };
         let socket = UdpSocket::bind(bind).map_err(|e| format!("dns: bind: {e}"))?;
         socket
             .set_read_timeout(Some(self.timeout))

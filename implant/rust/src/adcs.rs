@@ -31,11 +31,11 @@
 //!   ESC10: Any Purpose + enrollment + no security (subset of ESC4)
 //!   ESC11: Enrollment Agent + Any Purpose
 
-use std::collections::BTreeMap;
-use std::net::TcpStream;
-use std::io::{Read, Write};
-use std::time::Duration;
 use crate::upk::{self, Value};
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::time::Duration;
 
 /// Sonuç: bir ADCS şablonunda tespit edilen zafiyet.
 #[derive(Debug, Clone)]
@@ -117,9 +117,17 @@ impl AdcsScanner {
 
     /// Ciddiyet bazlı özet string'i.
     pub fn summary(&self) -> String {
-        let critical = self.results.iter().filter(|r| r.severity == "critical").count();
+        let critical = self
+            .results
+            .iter()
+            .filter(|r| r.severity == "critical")
+            .count();
         let high = self.results.iter().filter(|r| r.severity == "high").count();
-        let medium = self.results.iter().filter(|r| r.severity == "medium").count();
+        let medium = self
+            .results
+            .iter()
+            .filter(|r| r.severity == "medium")
+            .count();
         let low = self.results.iter().filter(|r| r.severity == "low").count();
         format!(
             "ADCS scan: {} templates, {} vulnerabilities (critical={critical}, high={high}, medium={medium}, low={low}), total_risk={}",
@@ -138,7 +146,9 @@ fn check_esc1(templates: &[CertTemplate]) -> Vec<EscResult> {
         let has_client_auth = t.eku.iter().any(|e| e == "1.3.6.1.5.5.7.3.2"); // Client Auth
         let has_any_eku = t.eku.iter().any(|e| e == "1.3.6.1.4.1.311.10.1.21"); // Any Purpose
         let enrollment = t.enrollment_rights.iter().any(|e| e == "Everyone")
-            || t.enrollment_rights.iter().any(|e| e == "Authenticated Users");
+            || t.enrollment_rights
+                .iter()
+                .any(|e| e == "Authenticated Users");
         if (has_client_auth || has_any_eku) && enrollment {
             out.push(EscResult {
                 esc: "ESC1",
@@ -146,7 +156,9 @@ fn check_esc1(templates: &[CertTemplate]) -> Vec<EscResult> {
                 vulnerable: true,
                 risk: 85,
                 severity: "critical",
-                detail: "Any Purpose / Client Auth + enrollment right (Everyone or Authenticated Users)".to_string(),
+                detail:
+                    "Any Purpose / Client Auth + enrollment right (Everyone or Authenticated Users)"
+                        .to_string(),
             });
         }
     }
@@ -159,7 +171,10 @@ fn check_esc2(templates: &[CertTemplate]) -> Vec<EscResult> {
     let mut out = Vec::new();
     for t in templates {
         let has_client_auth = t.eku.iter().any(|e| e == "1.3.6.1.5.5.7.3.2");
-        let no_approval = !t.enrollment_rights.iter().any(|e| e == "Certificate Approval")
+        let no_approval = !t
+            .enrollment_rights
+            .iter()
+            .any(|e| e == "Certificate Approval")
             && !t.enrollment_rights.iter().any(|e| e == "Admin Approval");
         if has_client_auth && no_approval {
             out.push(EscResult {
@@ -181,9 +196,14 @@ fn check_esc3(templates: &[CertTemplate]) -> Vec<EscResult> {
     let mut out = Vec::new();
     for t in templates {
         let has_client_auth = t.eku.iter().any(|e| e == "1.3.6.1.5.5.7.3.2");
-        let can_set_san = t.flags.iter().any(|e| e == "EDITF_ATTRIBUTESUBJECTALTNAME2");
+        let can_set_san = t
+            .flags
+            .iter()
+            .any(|e| e == "EDITF_ATTRIBUTESUBJECTALTNAME2");
         let enrollment = t.enrollment_rights.iter().any(|e| e == "Everyone")
-            || t.enrollment_rights.iter().any(|e| e == "Authenticated Users");
+            || t.enrollment_rights
+                .iter()
+                .any(|e| e == "Authenticated Users");
         if has_client_auth && can_set_san && enrollment {
             out.push(EscResult {
                 esc: "ESC3",
@@ -205,7 +225,9 @@ fn check_esc4(templates: &[CertTemplate]) -> Vec<EscResult> {
     for t in templates {
         let has_any_eku = t.eku.iter().any(|e| e == "1.3.6.1.4.1.311.10.1.21");
         let enrollment = t.enrollment_rights.iter().any(|e| e == "Everyone")
-            || t.enrollment_rights.iter().any(|e| e == "Authenticated Users");
+            || t.enrollment_rights
+                .iter()
+                .any(|e| e == "Authenticated Users");
         if has_any_eku && enrollment {
             out.push(EscResult {
                 esc: "ESC4",
@@ -245,7 +267,10 @@ fn check_esc5(templates: &[CertTemplate]) -> Vec<EscResult> {
 fn check_esc6(templates: &[CertTemplate]) -> Vec<EscResult> {
     let mut out = Vec::new();
     for t in templates {
-        let requires_approval = t.enrollment_rights.iter().any(|e| e == "Certificate Approval")
+        let requires_approval = t
+            .enrollment_rights
+            .iter()
+            .any(|e| e == "Certificate Approval")
             || t.enrollment_rights.iter().any(|e| e == "Admin Approval");
         if requires_approval {
             out.push(EscResult {
@@ -265,9 +290,14 @@ fn check_esc6(templates: &[CertTemplate]) -> Vec<EscResult> {
 fn check_esc7(templates: &[CertTemplate]) -> Vec<EscResult> {
     let mut out = Vec::new();
     for t in templates {
-        let can_set_san = t.flags.iter().any(|e| e == "EDITF_ATTRIBUTESUBJECTALTNAME2");
+        let can_set_san = t
+            .flags
+            .iter()
+            .any(|e| e == "EDITF_ATTRIBUTESUBJECTALTNAME2");
         let enrollment = t.enrollment_rights.iter().any(|e| e == "Everyone")
-            || t.enrollment_rights.iter().any(|e| e == "Authenticated Users");
+            || t.enrollment_rights
+                .iter()
+                .any(|e| e == "Authenticated Users");
         if can_set_san && enrollment {
             out.push(EscResult {
                 esc: "ESC7",
@@ -329,7 +359,9 @@ fn check_esc10(templates: &[CertTemplate]) -> Vec<EscResult> {
     for t in templates {
         let has_any_eku = t.eku.iter().any(|e| e == "1.3.6.1.4.1.311.10.1.21");
         let enrollment = t.enrollment_rights.iter().any(|e| e == "Everyone")
-            || t.enrollment_rights.iter().any(|e| e == "Authenticated Users");
+            || t.enrollment_rights
+                .iter()
+                .any(|e| e == "Authenticated Users");
         let no_security = !t.enrollment_rights.iter().any(|e| e == "Domain Admins")
             && !t.enrollment_rights.iter().any(|e| e == "Enterprise Admins");
         if has_any_eku && enrollment && no_security {
@@ -368,11 +400,14 @@ fn check_esc11(templates: &[CertTemplate]) -> Vec<EscResult> {
 
 /// LDAP URL'ini ayrıştırır: ldap://<host>:<port> veya ldaps://<host>:<port>.
 fn parse_ldap_url(url: &str) -> Result<(String, u16), String> {
-    let url = url.strip_prefix("ldap://").or(url.strip_prefix("ldaps://"))
+    let url = url
+        .strip_prefix("ldap://")
+        .or(url.strip_prefix("ldaps://"))
         .ok_or_else(|| "LDAP URL must start with ldap:// or ldaps://".to_string())?;
     let parts: Vec<&str> = url.split(':').collect();
     let host = parts[0].to_string();
-    let port = parts.get(1)
+    let port = parts
+        .get(1)
         .and_then(|p| p.parse::<u16>().ok())
         .unwrap_or(389);
     Ok((host, port))
@@ -388,34 +423,53 @@ fn build_ldap_search(base_dn: &str, filter: &str) -> Result<Vec<u8>, String> {
     inner.push(base_bytes.len() as u8);
     inner.extend_from_slice(base_bytes);
     // scope (wholeSubtree=2)
-    inner.push(0x0a); inner.push(0x01); inner.push(0x02);
+    inner.push(0x0a);
+    inner.push(0x01);
+    inner.push(0x02);
     // derefAliases
-    inner.push(0x0a); inner.push(0x01); inner.push(0x00);
+    inner.push(0x0a);
+    inner.push(0x01);
+    inner.push(0x00);
     // sizeLimit
-    inner.push(0x0a); inner.push(0x01); inner.push(0x00);
+    inner.push(0x0a);
+    inner.push(0x01);
+    inner.push(0x00);
     // timeLimit
-    inner.push(0x0a); inner.push(0x01); inner.push(0x00);
+    inner.push(0x0a);
+    inner.push(0x01);
+    inner.push(0x00);
     // typesOnly
-    inner.push(0x01); inner.push(0x01); inner.push(0x00);
+    inner.push(0x01);
+    inner.push(0x01);
+    inner.push(0x00);
     // filter (equalityMatch)
     inner.push(0xa3);
     let filter_len = 2 + 2 + filter_bytes.len();
     inner.push(filter_len as u8);
-    inner.push(0x0a); inner.push(0x01); inner.push(0x03); // equalityMatch
-    // attributeDesc + assertionValue
-    inner.push(0x04); inner.push((filter.len() + 2) as u8);
-    inner.push(0x04); inner.push(filter_bytes.len() as u8);
+    inner.push(0x0a);
+    inner.push(0x01);
+    inner.push(0x03); // equalityMatch
+                      // attributeDesc + assertionValue
+    inner.push(0x04);
+    inner.push((filter.len() + 2) as u8);
+    inner.push(0x04);
+    inner.push(filter_bytes.len() as u8);
     inner.extend_from_slice(filter_bytes);
     // attributes (empty = all)
-    inner.push(0x30); inner.push(0x00);
+    inner.push(0x30);
+    inner.push(0x00);
 
     let mut msg = Vec::new();
     // Message ID (integer 1)
-    msg.push(0x02); msg.push(0x01); msg.push(0x01);
+    msg.push(0x02);
+    msg.push(0x01);
+    msg.push(0x01);
     // SearchRequest (application 3 = 0x60)
     msg.push(0x60);
     msg.push((inner.len() + 2) as u8); // +2 for tag+len
-    msg.push(0x02); msg.push(0x01); msg.push(0x00); // version
+    msg.push(0x02);
+    msg.push(0x01);
+    msg.push(0x00); // version
     msg.extend_from_slice(&inner);
 
     Ok(msg)
@@ -427,22 +481,27 @@ pub fn scan_adcs(ldap_url: &str) -> Result<(String, Vec<(&'static str, Value)>),
     let (host, port) = parse_ldap_url(ldap_url)?;
 
     let mut stream = TcpStream::connect_timeout(
-        &format!("{host}:{port}").parse::<std::net::SocketAddr>()
+        &format!("{host}:{port}")
+            .parse::<std::net::SocketAddr>()
             .map_err(|e| format!("bad address {host}:{port}: {e}"))?,
         Duration::from_secs(5),
-    ).map_err(|e| format!("LDAP connect failed: {e}"))?;
-    stream.set_read_timeout(Some(Duration::from_secs(5)))
+    )
+    .map_err(|e| format!("LDAP connect failed: {e}"))?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
         .map_err(|e| format!("timeout set failed: {e}"))?;
 
     let search_filter = "(objectClass=pkiCertificateTemplate)";
     let base_dn = "CN=Certificate Templates,CN=Public Key Services,CN=Services,CN=Configuration";
     let ldap_msg = build_ldap_search(base_dn, search_filter)?;
 
-    stream.write_all(&ldap_msg)
+    stream
+        .write_all(&ldap_msg)
         .map_err(|e| format!("LDAP send failed: {e}"))?;
 
     let mut buf = [0u8; 65536];
-    let n = stream.read(&mut buf)
+    let n = stream
+        .read(&mut buf)
         .map_err(|e| format!("LDAP read failed: {e}"))?;
     let response = String::from_utf8_lossy(&buf[..n]);
 
@@ -509,7 +568,8 @@ pub fn adcs_status_task(_args: &Value) -> Result<(String, Vec<(&'static str, Val
         ESC5 Enrollment Agent+Client Auth, ESC6 Approval Required,\n\
         ESC7 SAN Editable+Enrollment, ESC8 Web Enrollment,\n\
         ESC9 Cert Request Agent+Client Auth, ESC10 Any Purpose+No Security,\n\
-        ESC11 Enrollment Agent+Any Purpose.\n".to_string();
+        ESC11 Enrollment Agent+Any Purpose.\n"
+        .to_string();
     Ok((out, vec![("checks", upk::u(11))]))
 }
 
@@ -632,7 +692,7 @@ mod tests {
         let templates = vec![make_template(
             "EnrollmentAgentTemplate",
             vec![
-                "1.3.6.1.5.5.7.3.2",   // Client Auth
+                "1.3.6.1.5.5.7.3.2",      // Client Auth
                 "1.3.6.1.4.1.311.20.2.1", // Enrollment Agent
             ],
             vec![],
@@ -690,7 +750,7 @@ mod tests {
         let templates = vec![make_template(
             "CRATemplate",
             vec![
-                "1.3.6.1.5.5.7.3.2",   // Client Auth
+                "1.3.6.1.5.5.7.3.2",      // Client Auth
                 "1.3.6.1.4.1.311.20.2.1", // Cert Request Agent
             ],
             vec![],
@@ -720,7 +780,7 @@ mod tests {
             "EAAnyPurpose",
             vec![
                 "1.3.6.1.4.1.311.10.1.21", // Any Purpose
-                "1.3.6.1.4.1.311.20.2.1", // Enrollment Agent
+                "1.3.6.1.4.1.311.20.2.1",  // Enrollment Agent
             ],
             vec![],
             vec![],
@@ -735,8 +795,13 @@ mod tests {
     #[test]
     fn scan_adcs_multiple_vulnerabilities() {
         let templates = vec![
-            make_template("T1", vec!["1.3.6.1.4.1.311.10.1.21"], vec![], vec!["Everyone"]), // ESC1, ESC4, ESC10
-            make_template("T2", vec!["1.3.6.1.5.5.7.3.2"], vec![], vec![]),                 // ESC2
+            make_template(
+                "T1",
+                vec!["1.3.6.1.4.1.311.10.1.21"],
+                vec![],
+                vec!["Everyone"],
+            ), // ESC1, ESC4, ESC10
+            make_template("T2", vec!["1.3.6.1.5.5.7.3.2"], vec![], vec![]), // ESC2
         ];
         let mut all = Vec::new();
         all.extend(check_esc1(&templates));
@@ -759,7 +824,10 @@ mod tests {
     fn scanner_summary_format() {
         let mut scanner = AdcsScanner::new();
         scanner.add_template(make_template(
-            "T1", vec!["1.3.6.1.4.1.311.10.1.21"], vec![], vec!["Everyone"]
+            "T1",
+            vec!["1.3.6.1.4.1.311.10.1.21"],
+            vec![],
+            vec!["Everyone"],
         ));
         let results = scanner.scan();
         assert!(!results.is_empty());
@@ -820,7 +888,8 @@ mod tests {
         let msg = build_ldap_search(
             "CN=Certificate Templates,CN=Public Key Services,CN=Services,CN=Configuration",
             "(objectClass=pkiCertificateTemplate)",
-        ).unwrap();
+        )
+        .unwrap();
         // LDAP message starts with message ID (0x02 0x01 0x01)
         assert_eq!(msg[0], 0x02);
         assert_eq!(msg[1], 0x01);
