@@ -275,8 +275,9 @@ mod sys {
 
     #[link(name = "ntdll")]
     extern "system" {
-        pub fn NtSuspendProcess(process: HANDLE) -> LONG;
-        pub fn NtResumeProcess(process: HANDLE) -> LONG;
+        // NtSuspendProcess / NtResumeProcess are resolved at load
+        // time by nt_toggle: libntdll.a is not shipped with every
+        // mingw-w64 toolchain the windows target builds with.
     }
 
     #[link(name = "advapi32")]
@@ -367,6 +368,23 @@ fn terminate(pid: u32) -> Result<bool, String> {
     }
 }
 
+/// Resolve an ntdll process toggle (NtSuspendProcess /
+/// NtResumeProcess) at load time.
+#[cfg(windows)]
+fn resolve_nt(name: &[u8]) -> Result<unsafe extern "system" fn(*mut std::ffi::c_void) -> i32, String> {
+    unsafe {
+        let ntdll = crate::migrate::windows::LoadLibraryA(b"ntdll.dll\0".as_ptr());
+        if ntdll.is_null() {
+            return Err("could not load ntdll.dll".to_string());
+        }
+        let proc = crate::migrate::windows::GetProcAddress(ntdll, name.as_ptr());
+        if proc.is_null() {
+            return Err("ntdll export missing".to_string());
+        }
+        Ok(core::mem::transmute(proc))
+    }
+}
+
 /// Suspend a process: every thread of it is frozen, so it makes no
 /// progress until the operator resumes it.
 #[cfg(windows)]
@@ -376,7 +394,8 @@ pub fn suspend(pid: u32) -> Result<String, String> {
         if handle.is_null() {
             return Err(format!("cannot open process {pid}: access denied"));
         }
-        let done = sys::NtSuspendProcess(handle) == 0;
+        let toggle = resolve_nt(b"NtSuspendProcess\0")?;
+        let done = unsafe { toggle(handle as *mut std::ffi::c_void) } == 0;
         sys::CloseHandle(handle);
         if done {
             Ok(format!("process {pid} suspended"))
@@ -394,7 +413,8 @@ pub fn resume(pid: u32) -> Result<String, String> {
         if handle.is_null() {
             return Err(format!("cannot open process {pid}: access denied"));
         }
-        let done = sys::NtResumeProcess(handle) == 0;
+        let toggle = resolve_nt(b"NtResumeProcess\0")?;
+        let done = unsafe { toggle(handle as *mut std::ffi::c_void) } == 0;
         sys::CloseHandle(handle);
         if done {
             Ok(format!("process {pid} resumed"))
