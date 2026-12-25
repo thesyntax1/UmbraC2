@@ -189,7 +189,7 @@ jobs:
           components: clippy, rustfmt
       # Advisory for the same reason as gofmt above.
       - name: rustfmt
-        run: cargo fmt --all -- --check
+        run: sh ../../scripts/ci_tail.sh cargo fmt --all -- --check
       - name: clippy
         run: cargo clippy --all-targets ${{ matrix.features }}
       # A lock file is the difference between "the tests passed" and "the same

@@ -41,6 +41,12 @@ if [ "$rc" -ne 0 ]; then
         picked=$(strip <"$log" | grep '^e: ' | head -40)
     elif strip <"$log" | grep -qE "^(test .* FAILED|failures:|---- .* stdout ----|thread '.*' panicked)"; then
         picked=$(strip <"$log" | grep -E -A6 "^(test .* FAILED|failures:|---- .* stdout ----|thread '.*' panicked)" | head -40)
+    elif strip <"$log" | grep -qE '^Diff in '; then
+        # rustfmt --check fails without a single "error" in its
+        # output: the "Diff in <file>:<line>:" headers plus the
+        # unified diff are all there is.  Without this branch the
+        # annotation says only that cargo fmt was unhappy.
+        picked=$(strip <"$log" | grep -E '^Diff in ' | head -40)
     elif strip <"$log" | grep -qE '^error|: error|undefined reference|: cannot open|ld returned|cannot find -l|multiple definition|relocation truncated|DSO missing'; then
         # Linker failures lead with the one-line "error: linking with
         # ..." summary; the undefined-reference lines that name the
