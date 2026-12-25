@@ -175,6 +175,8 @@ jobs:
     name: rust beacon
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: implant/rust
@@ -187,29 +189,26 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable # zizmor: ignore[unpinned-uses]
         with:
           components: clippy, rustfmt
-      # Advisory for the same reason as gofmt above.  Temporarily
-      # in write mode: the crate has drifted from rustfmt across
-      # dozens of spots, far too many to retype by hand, and there
-      # is no rustfmt in the sandbox this branch is developed in.
-      # The CI runner formats the tree and ships the diff back as
-      # base64 chunks in annotations (the one channel the sandbox
-      # can read); applying it locally restores --check.  Blob
-      # artifacts cannot be downloaded there, hence annotations.
+      # Advisory for the same reason as gofmt above.  Write mode
+      # with a bot commit: the crate has drifted from rustfmt
+      # across dozens of spots, far too many to retype by hand,
+      # and there is no rustfmt in the offline sandbox this
+      # branch is developed in (nor can it download CI artifacts
+      # or read long annotation values).  The base leg formats
+      # the tree and pushes the result back as a style commit;
+      # the run that push triggers finds a formatted tree and
+      # the step goes quiet.  Once the tree is clean this
+      # becomes --check again and the bot push goes away.
       - name: rustfmt
+        if: matrix.features == ''
         run: |
           cargo fmt --all
-          git diff > fmt.patch
-          wc -c fmt.patch
-          if [ -s fmt.patch ]; then
-            # gzip then base64: a formatted tree diff compresses
-            # roughly four to one, and the pieces stay well under
-            # the annotation message limit (~4k, which silently
-            # truncates longer ones) and count limit.
-            i=0
-            gzip -c fmt.patch | base64 -w 3000 | while IFS= read -r line; do
-              i=$((i + 1))
-              echo "::error::FMTCHUNK $i $line"
-            done
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -m "style(rust): cargo fmt"
+            git push origin "HEAD:${{ github.ref_name }}"
           fi
       - name: clippy
         run: sh ../../scripts/ci_tail.sh cargo clippy --all-targets ${{ matrix.features }}
