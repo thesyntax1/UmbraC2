@@ -201,8 +201,12 @@ jobs:
           git diff > fmt.patch
           wc -c fmt.patch
           if [ -s fmt.patch ]; then
+            # gzip then base64: a formatted tree diff compresses
+            # roughly four to one, and the pieces stay well under
+            # the annotation message limit (~4k, which silently
+            # truncates longer ones) and count limit.
             i=0
-            base64 -w 7000 fmt.patch | while IFS= read -r line; do
+            gzip -c fmt.patch | base64 -w 3000 | while IFS= read -r line; do
               i=$((i + 1))
               echo "::error::FMTCHUNK $i $line"
             done
