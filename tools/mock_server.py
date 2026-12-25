@@ -79,7 +79,7 @@ AGENT_CAPS = [
     # operator the screen and a hand on it.
     "ui.screen", "ui.tap", "ui.text", "ui.scroll", "ui.global", "ui.events",
     "ldap.query", "ssh.exec", "adcs.scan", "adcs.status",
-    "ai.analyze", "ai.suggest",
+    "ai.analyze", "ai.suggest", "evasion.amsi", "evasion.etw",
     # The senses of the phone: the location, the networks around it, the
     # people and the words of it.
     "gps.locate", "wifi.dump", "bluetooth.scan", "contacts.dump",
@@ -10221,6 +10221,15 @@ class FakeAgent(threading.Thread):
             return self._evasion(kind, args)
         if kind == "vpn":
             return self._vpn(args)
+        if kind == "evasion.amsi":
+            # The desktop beacon patches AmsiScanBuffer on Windows and
+            # reports not-applicable elsewhere; the fake host is the
+            # elsewhere.
+            return 0, b"wipe.evasion.amsi: not applicable on this platform\n", "", {}
+        if kind == "evasion.etw":
+            # Shape only: the real beacon locates NtTraceControl and
+            # patches nothing.
+            return 0, b"wipe.evasion.etw: ETW control interface located\n", "", {}
         if kind == "adcs.status":
             report = ("ADCS ESC1-ESC11 detection available.\n"
                       "Use adcs.scan with args.ldap_url (e.g. ldap://dc.corp.local:389).\n"

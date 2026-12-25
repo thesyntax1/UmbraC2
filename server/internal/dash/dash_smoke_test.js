@@ -199,6 +199,9 @@ const CANNED_OUT = {
   "wmi.exec": b64("wmi on dc1.corp.local: whoami\n"),
   "persist": b64("installed: runkey (mock)\n"),
   "unpersist": b64("removed all persistence (mock)\n"),
+  "evade.report": b64("posture: {sleep_factor 100} (mock)\n"),
+  "evade.shape": b64("shaping: mode random (mock)\n"),
+  "wipe.survey": b64("wipe survey: 3 traces present (mock)\n"),
 };
 
 const submissions = []; // {id, kind, args}
@@ -479,6 +482,33 @@ async function main() {
   if (removeBtn) removeBtn.dispatch("click");
   await settle();
   check("remove queues unpersist", !!lastSubmission("unpersist"));
+
+  // Evasion & hygiene section.
+  const postureBtn = findButton(pane, "posture report");
+  check("posture report button exists", !!postureBtn);
+  if (postureBtn) postureBtn.dispatch("click");
+  await settle();
+  check("posture report queues evade.report", !!lastSubmission("evade.report"));
+  check("posture report renders", paneText().indexOf("(mock)") >= 0);
+
+  const shapeSel2 = findAll(pane, (e) => e.tagName === "SELECT"
+    && e.children.some((c) => c.value === "random"))[0] || null;
+  check("shaping picker exists", !!shapeSel2);
+  if (shapeSel2) shapeSel2.value = "random";
+  const shapeBtn = findButton(pane, "apply shaping");
+  check("apply shaping button exists", !!shapeBtn);
+  if (shapeBtn) shapeBtn.dispatch("click");
+  await settle();
+  const shaped = lastSubmission("evade.shape");
+  check("apply shaping queues evade.shape with the mode",
+    !!shaped && shaped.args.mode === "random", shaped ? JSON.stringify(shaped.args) : "none");
+
+  const surveyBtn = findButton(pane, "wipe survey");
+  check("wipe survey button exists", !!surveyBtn);
+  if (surveyBtn) surveyBtn.dispatch("click");
+  await settle();
+  check("wipe survey queues wipe.survey", !!lastSubmission("wipe.survey"));
+  check("wipe survey renders", paneText().indexOf("3 traces present") >= 0);
 
   console.log(failures === 0
     ? "DASH SMOKE PASS (" + checks + " checks, " + submissions.length + " tasks queued)"
