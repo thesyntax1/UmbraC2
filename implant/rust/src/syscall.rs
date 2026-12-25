@@ -109,16 +109,15 @@ pub fn indirect_syscall(
             // bare placeholder would name the full 64-bit register,
             // which mov eax cannot take.
             "mov eax, {num:x}",
-            // Call the `syscall; ret` gadget inside ntdll.
-            // The `ret` at the end of the gadget returns here, with the
-            // syscall result in rax.  The indirect call goes through
-            // r10, a scratch register none of the argument registers
-            // use: the assembler rejects the register-operand form
-            // (`call {gadget}`) on the windows-gnu target.
-            "mov r10, {gadget}",
-            "call r10",
+            // Call the `syscall; ret` gadget inside ntdll through
+            // its address in memory: the windows-gnu assembler
+            // rejects bare register operands on `call` ("invalid
+            // operand for instruction").  The `ret` at the end of
+            // the gadget returns here, with the syscall result in
+            // rax.
+            "call qword ptr [{slot}]",
             num = in(reg) number as u32,
-            gadget = in(reg) gadget_addr,
+            slot = in(reg) &gadget_addr,
             in("rcx") arg1,
             in("rdx") arg2,
             in("r8") arg3,
@@ -166,13 +165,41 @@ pub fn emit_stub(number: u16, gadget_addr: usize) -> Vec<u8> {
 #[cfg(windows)]
 fn get_ntdll_base() -> Result<usize, String> {
     unsafe {
-        // Read the PEB via gs:[0x60] (x64 Windows).
-        let peb: usize;
-        core::arch::asm!(
-            "mov {peb}, qword ptr gs:[0x60]",
-            peb = out(reg) peb,
-            options(nostack)
+        // Read the PEB address through NtQueryInformationProcess
+        // (ProcessBasicInformation): the gs:[0x60] inline-asm read
+        // is rejected by LLVM's integrated assembler on the
+        // windows-gnu target.
+        use std::ffi::c_void;
+        let ntdll = crate::migrate::windows::LoadLibraryA(b"ntdll.dll\0".as_ptr());
+        if ntdll.is_null() {
+            return Err("could not load ntdll.dll".to_string());
+        }
+        let query_ptr = crate::migrate::windows::GetProcAddress(
+            ntdll, b"NtQueryInformationProcess\0".as_ptr());
+        if query_ptr.is_null() {
+            return Err("NtQueryInformationProcess not found".to_string());
+        }
+        type NtQueryInformationProcess = unsafe extern "system" fn(
+            *mut c_void, u32, *mut u8, u32, *mut u32) -> i32;
+        let query: NtQueryInformationProcess = core::mem::transmute(query_ptr);
+        #[repr(C)]
+        struct ProcessBasicInformation {
+            _reserved1: usize,
+            peb: *mut c_void,
+            _rest: [usize; 5],
+        }
+        let mut pbi: ProcessBasicInformation = core::mem::zeroed();
+        let status = query(
+            -1isize as *mut c_void,
+            0,
+            &mut pbi as *mut ProcessBasicInformation as *mut u8,
+            core::mem::size_of::<ProcessBasicInformation>() as u32,
+            core::ptr::null_mut(),
         );
+        if status < 0 {
+            return Err("NtQueryInformationProcess failed".to_string());
+        }
+        let peb = pbi.peb as usize;
         if peb == 0 {
             return Err("could not read PEB".to_string());
         }
