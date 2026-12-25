@@ -603,7 +603,7 @@ pub fn hardware_ducky(args: &Value) -> Result<(String, Vec<(&'static str, Value)
     let obfuscated = obf.apply(&script);
     let cmds = parse_ducky_script(&obfuscated);
     let rendered = render_ducky(&cmds);
-    let compiler = DuckyScriptCompiler::new();
+    let mut compiler = DuckyScriptCompiler::new();
     let _hid_reports = compiler.compile(&cmds);
     Ok((
         format!("DuckyScript payload ({} commands, obfuscation={obfuscate}):\n{rendered}", cmds.len()),
@@ -716,85 +716,85 @@ mod tests {
     fn parse_ducky_script_delay() {
         let cmds = parse_ducky_script("DELAY 1000");
         assert_eq!(cmds.len(), 1);
-        assert!(matches!(cmds[0], DuckyCmd::Delay(1000)));
+        assert!(matches!(&cmds[0], DuckyCmd::Delay(1000)));
     }
 
     #[test]
     fn parse_ducky_script_delay_zero() {
         let cmds = parse_ducky_script("DELAY 0");
         assert_eq!(cmds.len(), 1);
-        assert!(matches!(cmds[0], DuckyCmd::Delay(0)));
+        assert!(matches!(&cmds[0], DuckyCmd::Delay(0)));
     }
 
     #[test]
     fn parse_ducky_script_string() {
         let cmds = parse_ducky_script("STRING hello world");
         assert_eq!(cmds.len(), 1);
-        assert!(matches!(cmds[0], DuckyCmd::String(s) if s == "hello world"));
+        assert!(matches!(&cmds[0], DuckyCmd::String(s) if s == "hello world"));
     }
 
     #[test]
     fn parse_ducky_script_string_with_spaces() {
         let cmds = parse_ducky_script("STRING   spaced   string  ");
         assert_eq!(cmds.len(), 1);
-        assert!(matches!(cmds[0], DuckyCmd::String(s) if s == "spaced   string"));
+        assert!(matches!(&cmds[0], DuckyCmd::String(s) if s == "spaced   string"));
     }
 
     #[test]
     fn parse_ducky_script_enter() {
         let cmds = parse_ducky_script("ENTER");
         assert_eq!(cmds.len(), 1);
-        assert!(matches!(cmds[0], DuckyCmd::Keys(k) if k == "ENTER"));
+        assert!(matches!(&cmds[0], DuckyCmd::Keys(k) if k == "ENTER"));
     }
 
     #[test]
     fn parse_ducky_script_escape() {
         let cmds = parse_ducky_script("ESC");
         assert_eq!(cmds.len(), 1);
-        assert!(matches!(cmds[0], DuckyCmd::Keys(k) if k == "ESC"));
+        assert!(matches!(&cmds[0], DuckyCmd::Keys(k) if k == "ESC"));
     }
 
     #[test]
     fn parse_ducky_script_tab() {
         let cmds = parse_ducky_script("TAB");
         assert_eq!(cmds.len(), 1);
-        assert!(matches!(cmds[0], DuckyCmd::Keys(k) if k == "TAB"));
+        assert!(matches!(&cmds[0], DuckyCmd::Keys(k) if k == "TAB"));
     }
 
     #[test]
     fn parse_ducky_script_space() {
         let cmds = parse_ducky_script("SPACE");
         assert_eq!(cmds.len(), 1);
-        assert!(matches!(cmds[0], DuckyCmd::Keys(k) if k == "SPACE"));
+        assert!(matches!(&cmds[0], DuckyCmd::Keys(k) if k == "SPACE"));
     }
 
     #[test]
     fn parse_ducky_script_ctrl_alt_del() {
         let cmds = parse_ducky_script("CTRL-ALT-DEL");
         assert_eq!(cmds.len(), 1);
-        assert!(matches!(cmds[0], DuckyCmd::Keys(k) if k == "CTRL-ALT-DEL"));
+        assert!(matches!(&cmds[0], DuckyCmd::Keys(k) if k == "CTRL-ALT-DEL"));
     }
 
     #[test]
     fn parse_ducky_script_repeat() {
         let cmds = parse_ducky_script("REPEAT 5");
         assert_eq!(cmds.len(), 1);
-        assert!(matches!(cmds[0], DuckyCmd::Repeat(5)));
+        assert!(matches!(&cmds[0], DuckyCmd::Repeat(5)));
     }
 
     #[test]
     fn parse_ducky_script_raw_key() {
         let cmds = parse_ducky_script("WIN");
         assert_eq!(cmds.len(), 1);
-        assert!(matches!(cmds[0], DuckyCmd::Keys(k) if k == "WIN"));
+        assert!(matches!(&cmds[0], DuckyCmd::Keys(k) if k == "WIN"));
     }
 
     #[test]
     fn parse_ducky_script_ignore_comments() {
         let cmds = parse_ducky_script("REM this is a comment\nDELAY 500\n// another comment\nSTRING test");
         assert_eq!(cmds.len(), 2);
-        assert!(matches!(cmds[0], DuckyCmd::Delay(500)));
-        assert!(matches!(cmds[1], DuckyCmd::String(s) if s == "test"));
+        assert!(matches!(&cmds[0], DuckyCmd::Delay(500)));
+        assert!(matches!(&cmds[1], DuckyCmd::String(s) if s == "test"));
     }
 
     #[test]
@@ -808,14 +808,14 @@ mod tests {
     fn parse_ducky_script_extended_keys() {
         let cmds = parse_ducky_script("WINDOWS\nGUI\nCTRL\nALT\nSHIFT\nEND\nHOME\nF5\nF12");
         assert_eq!(cmds.len(), 8);
-        assert!(matches!(cmds[0], DuckyCmd::GUI));
-        assert!(matches!(cmds[1], DuckyCmd::GUI));
-        assert!(matches!(cmds[2], DuckyCmd::Ctrl));
-        assert!(matches!(cmds[3], DuckyCmd::Alt));
-        assert!(matches!(cmds[4], DuckyCmd::Shift));
-        assert!(matches!(cmds[5], DuckyCmd::End));
-        assert!(matches!(cmds[6], DuckyCmd::Home));
-        assert!(matches!(cmds[7], DuckyCmd::FKey(5)));
+        assert!(matches!(&cmds[0], DuckyCmd::GUI));
+        assert!(matches!(&cmds[1], DuckyCmd::GUI));
+        assert!(matches!(&cmds[2], DuckyCmd::Ctrl));
+        assert!(matches!(&cmds[3], DuckyCmd::Alt));
+        assert!(matches!(&cmds[4], DuckyCmd::Shift));
+        assert!(matches!(&cmds[5], DuckyCmd::End));
+        assert!(matches!(&cmds[6], DuckyCmd::Home));
+        assert!(matches!(&cmds[7], DuckyCmd::FKey(5)));
     }
 
     #[test]

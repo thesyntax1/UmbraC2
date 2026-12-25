@@ -398,7 +398,7 @@ pub fn eventlog_clear_by_source_task(args: &Value) -> Result<(String, Vec<(&'sta
     let log = args.str_or("log", "Security");
     let source = args.str_or("source", "Sysmon");
     let result = clear_log_by_source(&log, &source)?;
-    Ok((result, vec![("log", upk::s(&log)), ("source", upk::s(source))]))
+    Ok((result, vec![("log", upk::s(&log)), ("source", upk::s(&source))]))
 }
 
 /// Task entry point: `eventlog.clear_before_time` — clear events before timestamp.

@@ -449,6 +449,7 @@ pub fn scan_adcs(ldap_url: &str) -> Result<(String, Vec<(&'static str, Value)>),
     // Parse templates from response (simplified BER -> text).
     let templates = parse_templates(&response);
 
+    let template_count = templates.len();
     let mut scanner = AdcsScanner::new();
     for t in templates {
         scanner.add_template(t);
@@ -457,7 +458,7 @@ pub fn scan_adcs(ldap_url: &str) -> Result<(String, Vec<(&'static str, Value)>),
 
     let mut out = String::new();
     out.push_str(&format!("ADCS scan against {ldap_url}\n"));
-    out.push_str(&format!("Templates found: {}\n", templates.len()));
+    out.push_str(&format!("Templates found: {}\n", template_count));
     out.push_str(&format!("Vulnerabilities found: {}\n\n", results.len()));
     for r in &results {
         out.push_str(&format!(
@@ -468,7 +469,7 @@ pub fn scan_adcs(ldap_url: &str) -> Result<(String, Vec<(&'static str, Value)>),
     out.push_str(&format!("\n{}", scanner.summary()));
 
     let extra = vec![
-        ("templates_found", upk::u(templates.len() as u64)),
+        ("templates_found", upk::u(template_count as u64)),
         ("vulnerabilities_found", upk::u(results.len() as u64)),
         ("total_risk", upk::u(scanner.total_risk() as u64)),
     ];

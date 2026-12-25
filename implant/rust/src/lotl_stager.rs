@@ -341,8 +341,7 @@ fn handle_phish_conn(mut stream: TcpStream, log_path: &std::path::Path, template
     };
     let response = format!(
         "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len(),
-        body
+        body.len()
     );
     let _ = stream.write_all(response.as_bytes());
 }
@@ -475,7 +474,7 @@ pub fn phish_server(args: &Value) -> Result<(String, Vec<(&'static str, Value)>)
         "generic" => PhishingTemplate::Generic,
         _ => PhishingTemplate::Microsoft365,
     };
-    let listener = match TcpListener::bind(bind) {
+    let listener = match TcpListener::bind(bind.as_str()) {
         Ok(l) => l,
         Err(e) => return Err(format!("phish server bind failed: {e}")),
     };

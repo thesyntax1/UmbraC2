@@ -508,7 +508,7 @@ mod tests {
 
     #[test]
     fn tunnel_new_defaults() {
-        let tunnel = ICMPTunnel::new(0x1234);
+        let mut tunnel = ICMPTunnel::new(0x1234);
         assert!(!tunnel.is_active());
         assert_eq!(tunnel.bytes_sent(), 0);
         assert_eq!(tunnel.bytes_received(), 0);
