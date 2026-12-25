@@ -331,7 +331,7 @@ pub fn parse_ducky_script(content: &str) -> Vec<DuckyCmd> {
                 cmds.push(DuckyCmd::Delay(ms));
             }
         } else if let Some(rest) = line.strip_prefix("STRING ") {
-            cmds.push(DuckyCmd::String(rest.to_string()));
+            cmds.push(DuckyCmd::String(rest.trim_start().to_string()));
         } else if line == "ENTER" {
             cmds.push(DuckyCmd::Keys("ENTER".to_string()));
         } else if line == "ESC" {
@@ -813,11 +813,16 @@ mod tests {
 
     #[test]
     fn parse_ducky_script_ignore_comments() {
+        // Comments are kept as Rem commands (render_ducky writes
+        // them back out); they carry no keystrokes, but they are
+        // part of the parsed script.
         let cmds =
             parse_ducky_script("REM this is a comment\nDELAY 500\n// another comment\nSTRING test");
-        assert_eq!(cmds.len(), 2);
-        assert!(matches!(&cmds[0], DuckyCmd::Delay(500)));
-        assert!(matches!(&cmds[1], DuckyCmd::String(s) if s == "test"));
+        assert_eq!(cmds.len(), 4);
+        assert!(matches!(&cmds[0], DuckyCmd::Rem(_)));
+        assert!(matches!(&cmds[1], DuckyCmd::Delay(500)));
+        assert!(matches!(&cmds[2], DuckyCmd::Rem(_)));
+        assert!(matches!(&cmds[3], DuckyCmd::String(s) if s == "test"));
     }
 
     #[test]
@@ -830,7 +835,7 @@ mod tests {
     #[test]
     fn parse_ducky_script_extended_keys() {
         let cmds = parse_ducky_script("WINDOWS\nGUI\nCTRL\nALT\nSHIFT\nEND\nHOME\nF5\nF12");
-        assert_eq!(cmds.len(), 8);
+        assert_eq!(cmds.len(), 9);
         assert!(matches!(&cmds[0], DuckyCmd::GUI));
         assert!(matches!(&cmds[1], DuckyCmd::GUI));
         assert!(matches!(&cmds[2], DuckyCmd::Ctrl));
@@ -839,6 +844,7 @@ mod tests {
         assert!(matches!(&cmds[5], DuckyCmd::End));
         assert!(matches!(&cmds[6], DuckyCmd::Home));
         assert!(matches!(&cmds[7], DuckyCmd::FKey(5)));
+        assert!(matches!(&cmds[8], DuckyCmd::FKey(12)));
     }
 
     #[test]

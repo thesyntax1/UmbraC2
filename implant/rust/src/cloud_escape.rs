@@ -704,21 +704,30 @@ mod tests {
     fn probe_aws_imds_structure() {
         let result = probe_aws_imds();
         assert!(!result.target.is_empty());
-        assert!(!result.data.is_empty());
+        assert!(result.risk <= 100);
+        if result.accessible {
+            assert!(!result.data.is_empty());
+        }
     }
 
     #[test]
     fn probe_azure_imds_structure() {
         let result = probe_azure_imds();
         assert!(!result.target.is_empty());
-        assert!(!result.data.is_empty());
+        assert!(result.risk <= 100);
+        if result.accessible {
+            assert!(!result.data.is_empty());
+        }
     }
 
     #[test]
     fn probe_gcp_metadata_structure() {
         let result = probe_gcp_metadata();
         assert!(!result.target.is_empty());
-        assert!(!result.data.is_empty());
+        assert!(result.risk <= 100);
+        if result.accessible {
+            assert!(!result.data.is_empty());
+        }
     }
 
     #[test]

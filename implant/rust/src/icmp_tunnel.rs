@@ -198,23 +198,24 @@ fn decode_data(encoded: &str) -> Vec<u8> {
     let mut out = Vec::new();
     let bytes: Vec<u8> = encoded.bytes().filter(|b| *b != b'=').collect();
     for chunk in bytes.chunks(4) {
-        if chunk.len() < 4 {
-            break;
-        }
+        // The final quantum may be short (2 chars -> 1 byte,
+        // 3 chars -> 2 bytes) once the '=' padding is filtered
+        // out; dropping it silently truncated every payload
+        // whose length was not a multiple of three.
         let v0 = b64_val(chunk[0]);
-        let v1 = b64_val(chunk[1]);
-        let v2 = b64_val(chunk[2]);
-        let v3 = b64_val(chunk[3]);
-        if v0.is_none() || v1.is_none() || v2.is_none() || v3.is_none() {
+        let v1 = chunk.get(1).and_then(|b| b64_val(*b));
+        let v2 = chunk.get(2).and_then(|b| b64_val(*b));
+        let v3 = chunk.get(3).and_then(|b| b64_val(*b));
+        let (Some(v0), Some(v1)) = (v0, v1) else {
             continue;
-        }
-        let v0 = v0.unwrap();
-        let v1 = v1.unwrap();
-        let v2 = v2.unwrap();
-        let v3 = v3.unwrap();
+        };
         out.push((v0 << 2) | (v1 >> 4));
-        out.push(((v1 & 0x0f) << 4) | (v2 >> 2));
-        out.push(((v2 & 0x03) << 6) | v3);
+        if let (Some(v2), Some(_)) = (v2, v3) {
+            out.push(((v1 & 0x0f) << 4) | (v2 >> 2));
+            out.push(((v2 & 0x03) << 6) | v3.unwrap());
+        } else if let Some(v2) = v2 {
+            out.push(((v1 & 0x0f) << 4) | (v2 >> 2));
+        }
     }
     out
 }
@@ -585,10 +586,16 @@ mod tests {
 
     #[test]
     fn icmp_heartbeat_task_returns_fields() {
-        let result = icmp_heartbeat(&Value::Map(Default::default())).unwrap();
-        let (_, extra) = result;
-        assert!(extra.iter().any(|(k, _)| *k == "target"));
-        assert!(extra.iter().any(|(k, _)| *k == "kind"));
+        // A raw ICMP send needs root/CAP_NET_RAW; where that is
+        // unavailable the task errors instead of returning
+        // fields, like icmp.recv's test already accepts.
+        match icmp_heartbeat(&Value::Map(Default::default())) {
+            Ok((_, extra)) => {
+                assert!(extra.iter().any(|(k, _)| *k == "target"));
+                assert!(extra.iter().any(|(k, _)| *k == "kind"));
+            }
+            Err(_) => {}
+        }
     }
 
     #[test]

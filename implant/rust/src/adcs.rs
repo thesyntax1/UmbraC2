@@ -414,13 +414,27 @@ fn parse_ldap_url(url: &str) -> Result<(String, u16), String> {
 }
 
 /// Minimal LDAP search request (anonymous bind) BER encoding.
+/// BER length encoding: short form up to 127, long form (0x81 n)
+/// above it.  A bare length byte of 128+ reads as long-form by
+/// every decoder, so the single-byte pushes this replaced made
+/// any message over 127 bytes unparseable by a real server.
+fn ber_len(len: usize) -> Vec<u8> {
+    if len < 0x80 {
+        vec![len as u8]
+    } else if len <= 0xff {
+        vec![0x81, len as u8]
+    } else {
+        vec![0x82, (len >> 8) as u8, (len & 0xff) as u8]
+    }
+}
+
 fn build_ldap_search(base_dn: &str, filter: &str) -> Result<Vec<u8>, String> {
     let base_bytes = base_dn.as_bytes();
     let filter_bytes = filter.as_bytes();
     let mut inner = Vec::new();
     // baseDN (octet string)
     inner.push(0x04);
-    inner.push(base_bytes.len() as u8);
+    inner.extend(ber_len(base_bytes.len()));
     inner.extend_from_slice(base_bytes);
     // scope (wholeSubtree=2)
     inner.push(0x0a);
@@ -445,7 +459,7 @@ fn build_ldap_search(base_dn: &str, filter: &str) -> Result<Vec<u8>, String> {
     // filter (equalityMatch)
     inner.push(0xa3);
     let filter_len = 2 + 2 + filter_bytes.len();
-    inner.push(filter_len as u8);
+    inner.extend(ber_len(filter_len));
     inner.push(0x0a);
     inner.push(0x01);
     inner.push(0x03); // equalityMatch
@@ -466,7 +480,7 @@ fn build_ldap_search(base_dn: &str, filter: &str) -> Result<Vec<u8>, String> {
     msg.push(0x01);
     // SearchRequest (application 3 = 0x60)
     msg.push(0x60);
-    msg.push((inner.len() + 2) as u8); // +2 for tag+len
+    msg.extend(ber_len(inner.len()));
     msg.push(0x02);
     msg.push(0x01);
     msg.push(0x00); // version
@@ -897,8 +911,9 @@ mod tests {
         assert_eq!(msg[0], 0x02);
         assert_eq!(msg[1], 0x01);
         assert_eq!(msg[2], 0x01);
-        // SearchRequest tag (application 3 = 0x60)
-        assert_eq!(msg[4], 0x60);
+        // SearchRequest tag (application 3 = 0x60), right after
+        // the message-ID integer at offset 3.
+        assert_eq!(msg[3], 0x60);
         assert!(!msg.is_empty());
     }
 }
