@@ -152,3 +152,34 @@ func TestTheBacklogLimit(t *testing.T) {
 		t.Fatalf("the error does not say what the bound is: %v", err)
 	}
 }
+
+// TestATaskCanBeHeldUntilItsMoment.  A task with a not_before in the future
+// sits in the queue: the delivery batch passes it by without dropping it,
+// so work can be queued for a window that has not opened yet.  One whose
+// moment has already come is delivered as usual.
+func TestATaskCanBeHeldUntilItsMoment(t *testing.T) {
+	h := newHub(t)
+	anAgent(t, h, []string{"shell"})
+	held, err := h.SubmitTaskWithLimits("a-1", "shell", nil, time.Time{}, 0,
+		time.Now().UTC().Add(time.Hour))
+	if err != nil {
+		t.Fatalf("submit held: %v", err)
+	}
+	if got := h.NextTasks("a-1", 10); len(got) != 0 {
+		t.Fatalf("the held task was delivered early: %v", got)
+	}
+	due, err := h.SubmitTaskWithLimits("a-1", "shell", nil, time.Time{}, 0,
+		time.Now().UTC().Add(-time.Hour))
+	if err != nil {
+		t.Fatalf("submit due: %v", err)
+	}
+	found := false
+	for _, task := range h.NextTasks("a-1", 10) {
+		if task.ID == due.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the due task was not delivered (held: %s)", held.ID)
+	}
+}

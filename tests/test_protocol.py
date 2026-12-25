@@ -4560,6 +4560,102 @@ def test_the_alert_rules_are_visible():
         server.stop()
 
 
+def test_alert_rules_can_be_replaced_and_fire_a_webhook():
+    """alerts.set replaces the rules, and a fired rule POSTs to its webhook."""
+    import http.server  # noqa: WPS433
+
+    posts = []
+
+    class Hook(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            posts.append(json.loads(body.decode()))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    hook = http.server.HTTPServer(("127.0.0.1", 0), Hook)
+    threading.Thread(target=hook.serve_forever, daemon=True).start()
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    from mock_server import FakeAgent, MockServer  # noqa: WPS433
+    from umbra_cli.client import OperatorClient  # noqa: WPS433
+
+    token = b"operator-token-alertset-01"
+    server = MockServer(AGENT_PSK, {"alice": token})
+    server.start()
+    agent = FakeAgent(server.address, AGENT_PSK, "agent-e2e")
+    agent.start()
+    try:
+        client = OperatorClient(server.address, token.decode(), "alice", timeout=15.0)
+        try:
+            client.connect()
+            deadline = time.time() + 5
+            while time.time() < deadline and not client.agents():
+                time.sleep(0.05)
+            url = "http://127.0.0.1:%d/hook" % hook.server_address[1]
+            out = client.alerts_set([{"name": "done-hook", "event": "task.result",
+                                      "webhook": url}])
+            assert out["count"] == 1
+            assert client.alerts()[0]["webhook"] == url
+            task_id = client.submit("agent-e2e", "shell", {"cmd": "echo hook"})
+            result = client.wait_for_result(task_id, timeout=15, poll=0.05)
+            assert result["state"] == "done"
+            # The webhook delivery is asynchronous on the server: give it a moment.
+            deadline = time.time() + 5
+            while time.time() < deadline and not posts:
+                time.sleep(0.05)
+            assert posts, "the webhook never fired"
+            assert posts[0]["rule"] == "done-hook"
+            assert posts[0]["event"] == "task.result"
+            assert posts[0]["task_id"] == task_id
+        finally:
+            client.close()
+    finally:
+        agent.stop()
+        server.stop()
+        hook.shutdown()
+
+
+def test_a_task_can_be_held_until_its_moment():
+    """not_before: the server holds the task in the queue, then delivers it."""
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    from mock_server import FakeAgent, MockServer  # noqa: WPS433
+    from umbra_cli.client import OperatorClient, OperatorError  # noqa: WPS433
+
+    token = b"operator-token-notbefore1"
+    server = MockServer(AGENT_PSK, {"alice": token})
+    server.start()
+    agent = FakeAgent(server.address, AGENT_PSK, "agent-e2e")
+    agent.start()
+    try:
+        client = OperatorClient(server.address, token.decode(), "alice", timeout=15.0)
+        try:
+            client.connect()
+            deadline = time.time() + 5
+            while time.time() < deadline and not client.agents():
+                time.sleep(0.05)
+            when = int(time.time()) + 5
+            task_id = client.submit("agent-e2e", "shell", {"cmd": "echo later"},
+                                    not_before=str(when))
+            early = client.task(task_id)
+            assert early["state"] == "queued"
+            assert int(early.get("not_before") or 0) == when
+            result = client.wait_for_result(task_id, timeout=20, poll=0.05)
+            assert result["state"] == "done"
+            # A hold that ends at the deadline is a refusal, not a task.
+            with pytest.raises(OperatorError):
+                client.submit("agent-e2e", "shell", {"cmd": "echo never"},
+                              deadline=str(when), not_before=str(when))
+        finally:
+            client.close()
+    finally:
+        agent.stop()
+        server.stop()
+
+
+
 def test_the_screen_capture_is_turned_into_a_png():
     """The implant captures a BMP; the console saves a PNG."""
     from umbra_cli import image
@@ -5165,6 +5261,32 @@ def test_the_artifact_store_round_trip(tmp_path):
         assert client.artifact_list() == []
         with pytest.raises(OperatorError):
             client.artifact_remove("payload.bin")
+    finally:
+        client.close()
+        server.stop()
+
+
+def test_the_artifact_retention_policy_evicts_the_oldest_first():
+    """artifact.policy bounds the store: past the cap, the oldest goes."""
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    from mock_server import MockServer  # noqa: WPS433
+    from umbra_cli.client import OperatorClient  # noqa: WPS433
+
+    token = b"artifact-token-policy-1"
+    server = MockServer(AGENT_PSK, {"alice": token})
+    server.start()
+    client = OperatorClient(server.address, token.decode(), "alice")
+    try:
+        client.connect()
+        client.artifact_put("old.txt", b"0123456789ABCDEF")
+        client.artifact_put("new.txt", b"FEDCBA9876543210")
+        out = client.artifact_policy(max_total_bytes=20)
+        assert out["expired"] == ["old.txt"]
+        assert out["policy"]["max_total_bytes"] == 20
+        assert [r["name"] for r in client.artifact_list()] == ["new.txt"]
+        out = client.artifact_policy(max_age_days=0, max_total_bytes=0)
+        assert out["expired"] == []
+        assert out["policy"] == {"max_age_days": 0, "max_total_bytes": 0}
     finally:
         client.close()
         server.stop()

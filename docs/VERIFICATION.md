@@ -12,7 +12,7 @@ A README is a claim. A handler, a client method, a role row, a wire row and a te
 | **Documented Only** | The protocol describes it and no Go handler exists. |
 | **Not Verified** | The handler exists but the contract or the role row does not: the door is not where the map says. |
 
-Commands documented: **157** — Implemented: 157
+Commands documented: **159** — Implemented: 159
 
 ## Commands
 
@@ -27,6 +27,7 @@ Commands documented: **157** — Implemented: 157
 | `agents.sleep` | operator | Implemented | `set_sleep` | — |
 | `agents.tag` | operator | Implemented | `tag_agents` | — |
 | `alerts.list` | viewer | Implemented | `alerts` | — |
+| `alerts.set` | operator | Implemented | `alerts_set` | — |
 | `alias.add` | operator | Implemented | `alias_add` | — |
 | `alias.list` | viewer | Implemented | `alias_list` | — |
 | `alias.remove` | operator | Implemented | `alias_remove` | — |
@@ -47,6 +48,7 @@ Commands documented: **157** — Implemented: 157
 | `armory.versions` | viewer | Implemented | `armory_versions` | — |
 | `artifact.get` | viewer | Implemented | `artifact_get` | — |
 | `artifact.list` | viewer | Implemented | `artifact_list` | — |
+| `artifact.policy` | operator | Implemented | `artifact_policy` | — |
 | `artifact.push` | operator | Implemented | `artifact_push` | — |
 | `artifact.put` | operator | Implemented | `artifact_put` | — |
 | `artifact.remove` | operator | Implemented | `artifact_remove` | — |
@@ -186,7 +188,7 @@ A package is not a command: its evidence is its own test tree. A package with no
 | `server/internal/alias` | 1 | 1 | 16 |
 | `server/internal/approval` | 1 | 2 | 9 |
 | `server/internal/armory` | 3 | 2 | 38 |
-| `server/internal/artifact` | 1 | 2 | 23 |
+| `server/internal/artifact` | 1 | 3 | 25 |
 | `server/internal/attack` | 1 | 1 | 2 |
 | `server/internal/audit` | 1 | 1 | 19 |
 | `server/internal/baseline` | 1 | 1 | 21 |
@@ -195,14 +197,14 @@ A package is not a command: its evidence is its own test tree. A package with no
 | `server/internal/coff` | 1 | 1 | 24 |
 | `server/internal/config` | 1 | 2 | 15 |
 | `server/internal/crypt` | 1 | 1 | 7 |
-| `server/internal/dash` | 2 | 3 | 25 |
+| `server/internal/dash` | 2 | 4 | 28 |
 | `server/internal/dnstun` | 1 | 1 | 34 |
 | `server/internal/dossier` | 1 | 1 | 19 |
 | `server/internal/dwell` | 2 | 2 | 26 |
 | `server/internal/exposure` | 1 | 1 | 9 |
 | `server/internal/health` | 1 | 1 | 8 |
 | `server/internal/hook` | 1 | 2 | 6 |
-| `server/internal/hub` | 5 | 3 | 27 |
+| `server/internal/hub` | 5 | 4 | 30 |
 | `server/internal/hunt` | 1 | 2 | 10 |
 | `server/internal/keyring` | 1 | 2 | 15 |
 | `server/internal/killpath` | 1 | 1 | 14 |
@@ -230,17 +232,17 @@ A package is not a command: its evidence is its own test tree. A package with no
 | `implant/go/internal/upk` | 1 | 1 | 6 |
 | `implant/go/internal/wire` | 1 | 1 | 1 |
 
-47 packages, 812 test functions, 0 without one.
+47 packages, 820 test functions, 0 without one.
 
 ## The components in the other languages
 
 | Component | Path | Test functions | The command |
 |---|---|---|---|
-| The Python suite: the console, the mock and the contract | `tests` | 554 | `.venv/bin/pytest tests/ -q` |
+| The Python suite: the console, the mock and the contract | `tests` | 560 | `.venv/bin/pytest tests/ -q` |
 | The Rust beacon | `implant/rust` | 416 | `cargo test --all-targets` |
 | The Android beacon | `implant/android` | 15 | `gradlew testDebugUnitTest (JVM unit tests) + assembleDebug` |
 | The Go beacon | `implant/go` | 76 | `go test ./... -race` |
-| The Go server | `server` | 736 | `go test ./... -race` |
+| The Go server | `server` | 744 | `go test ./... -race` |
 
 A test *function* is not a test *case*: pytest counts each parametrised case of a function separately, so the number of cases the suite reports is larger than the number of functions here.
 
