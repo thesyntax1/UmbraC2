@@ -201,12 +201,14 @@ jobs:
           git diff > fmt.patch
           wc -c fmt.patch
           if [ -s fmt.patch ]; then
+            i=0
             base64 -w 7000 fmt.patch | while IFS= read -r line; do
-              echo "::error::FMTCHUNK $line"
+              i=$((i + 1))
+              echo "::error::FMTCHUNK $i $line"
             done
           fi
       - name: clippy
-        run: cargo clippy --all-targets ${{ matrix.features }}
+        run: sh ../../scripts/ci_tail.sh cargo clippy --all-targets ${{ matrix.features }}
       # A lock file is the difference between "the tests passed" and "the same
       # crates passed"; it is committed, and it is checked here rather than
       # regenerated.
