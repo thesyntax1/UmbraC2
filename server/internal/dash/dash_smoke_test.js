@@ -202,6 +202,9 @@ const CANNED_OUT = {
   "evade.report": b64("posture: {sleep_factor 100} (mock)\n"),
   "evade.shape": b64("shaping: mode random (mock)\n"),
   "wipe.survey": b64("wipe survey: 3 traces present (mock)\n"),
+  "vpn": b64("vpn tunnel joined as 10.77.0.2 (mock)\n"),
+  "p2p": b64("mock agent: the implant would dial the peer\n"),
+  "process.token": b64("token of pid 4242 stolen (mock)\n"),
 };
 
 const submissions = []; // {id, kind, args}
@@ -509,6 +512,40 @@ async function main() {
   await settle();
   check("wipe survey queues wipe.survey", !!lastSubmission("wipe.survey"));
   check("wipe survey renders", paneText().indexOf("3 traces present") >= 0);
+
+  // Pivot section: join the VPN, then dial a peer.
+  const joinVpn = findButton(pane, "join vpn");
+  check("join vpn button exists", !!joinVpn);
+  if (joinVpn) joinVpn.dispatch("click");
+  await settle();
+  check("join vpn queues vpn (start by default)", !!lastSubmission("vpn"),
+    "kinds seen: " + submissions.map((s) => s.kind).join(","));
+
+  const peerHost = findAll(pane, (e) => e.tagName === "INPUT"
+    && e.getAttribute("placeholder") === "peer host")[0] || null;
+  const peerPort = findAll(pane, (e) => e.tagName === "INPUT"
+    && e.getAttribute("placeholder") === "peer port")[0] || null;
+  check("peer inputs exist", !!peerHost && !!peerPort);
+  if (peerHost) peerHost.value = "10.0.0.9";
+  if (peerPort) peerPort.value = "51820";
+  const connectBtn = findButton(pane, "p2p connect");
+  check("p2p connect button exists", !!connectBtn);
+  if (connectBtn) connectBtn.dispatch("click"); // confirmAct passes in the sandbox
+  await settle();
+  const dialed = lastSubmission("p2p");
+  check("p2p connect queues p2p connect with host+port",
+    !!dialed && dialed.args.action === "connect" && dialed.args.host === "10.0.0.9" && dialed.args.port === 51820,
+    dialed ? JSON.stringify(dialed.args) : "none");
+
+  // Process token row action (Windows only on a real beacon).
+  const tokenBtn = findButton(pane, "token");
+  check("process rows carry a token action", !!tokenBtn);
+  if (tokenBtn) tokenBtn.dispatch("click"); // confirmAct passes in the sandbox
+  await settle();
+  const tok = lastSubmission("process.token");
+  check("token queues process.token with the row pid",
+    !!tok && tok.args.pid === 4242, tok ? JSON.stringify(tok.args) : "none");
+  check("token report renders", paneText().indexOf("stolen") >= 0);
 
   console.log(failures === 0
     ? "DASH SMOKE PASS (" + checks + " checks, " + submissions.length + " tasks queued)"

@@ -68,7 +68,7 @@ AGENT_CAPS = [
     "shell", "exec", "sysinfo", "recon", "pwd", "cwd", "ls", "tail", "hash",
     "download", "cat", "upload", "ps", "proc.kill", "sleep", "exit", "kill",
     "ping", "tunnel", "p2p", "bof", "ext", "inject", "creds", "token",
-    "privesc", "persist", "unpersist", "persist.list", "persist.verify",
+    "process.token", "privesc", "persist", "unpersist", "persist.list", "persist.verify",
     "persist.migrate", "persist.health", "update", "registry", "screenshot",
     "clipboard", "keylog", "keylog.file", "triage", "find", "netinfo",
     "session.open", "session.input", "session.close", "vpn", "scan",
@@ -10109,6 +10109,9 @@ class FakeAgent(threading.Thread):
                 return 1, b"", f"hash {path}: {exc}", {}
             digest = hashlib.sha256(data).hexdigest()
             return 0, f"sha256 {digest} {len(data)} {path}\n".encode(), "", {}
+        if kind == "process.token":
+            pid = int(args.get("pid", 0) or 0)
+            return 0, f"mock agent: the token of process {pid} would be stolen\n".encode(), "", {}
         if kind == "proc.kill":
             pid = int(args.get("pid", 0) or 0)
             name = str(args.get("name", ""))
@@ -10251,7 +10254,13 @@ class FakeAgent(threading.Thread):
             masked = str(args.get("mask_creds", "true"))
             return 0, f"mock agent: analysis{via}; credentials masked={masked}\n".encode(), "", {}
         if kind == "p2p":
-            return 0, f"the mock agent cannot run {kind!r}\n".encode(), "", {}
+            action = str(args.get("action", "connect") or "connect")
+            host = str(args.get("host", "") or "")
+            port = int(args.get("port", 0) or 0)
+            where = "{}:{}".format(host, port) if host else "0.0.0.0:{}".format(port)
+            if action == "listen":
+                return 0, f"mock agent: a peer listener would bind {where}\n".encode(), "", {}
+            return 0, f"mock agent: the implant would dial the peer at {where}\n".encode(), "", {}
         return 0, f"mock agent cannot run {kind!r}\n".encode(), "", {}
 
     def _forensics(self, kind: str, args: Dict[str, Any]) -> Tuple[int, bytes, str, Dict[str, Any]]:
@@ -10621,6 +10630,10 @@ class FakeAgent(threading.Thread):
             threading.Thread(target=self._vpn_relay, args=(sock, address),
                              daemon=True).start()
             return 0, f"vpn relay on {address}\n".encode(), "", {"listen": address}
+        if action != "start":
+            # The Rust beacon reports any other action back as asked
+            # and keeps whatever threads it already spawned.
+            return 0, f"vpn {action}\n".encode(), "", {}
         server = str(args.get("addr", "") or "")
         if not server:
             server = self.vpn_addr
@@ -10894,7 +10907,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.spawn_agent:
         # 2 s keeps the operator event stream readable; the test-suite builds
         # FakeAgent directly with a much shorter interval.
-        agent = FakeAgent(f"{host}:{port}", psk, "agent-mock-1", interval=args.agent_interval)
+        agent = FakeAgent(f"{host}:{port}", psk, "agent-mock-1", interval=args.agent_interval,
+                          vpn_addr=server.vpn.address())
         agent.start()
         print(f"[mock] fake agent  : {agent.agent_id}")
 
