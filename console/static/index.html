@@ -4251,6 +4251,114 @@ function stPivotPane(agentId) {
       status, out));
 }
 
+// Stager generation, on the Listeners page: point a fresh host at a
+// listener and catch the beacon it pulls down.  Fields that only one
+// mode reads stay on screen (the status line says what each mode
+// needs) rather than the form reshaping itself.  The rendered script
+// carries the agent PSK and the server audits its generation, so it
+// lands in loot or a download -- never just on a screen.  Offline
+// mode reads the beacon file in the browser and sends its bytes
+// with the command (the exact shape the artifact store already
+// accepts); that works, but a multi-megabyte binary still belongs
+// in the CLI, where the file never leaves the operator's disk twice.
+
+function stagerPanel() {
+  const out = el("pre", { class: "out", style: "display:none;max-height:360px;overflow:auto" });
+  const status = el("span", { class: "sub" },
+    "download needs url + sha256 · store needs the store name · offline needs the beacon file below · shim checks the digest it pulls");
+  const platformSel = el("select", {},
+    ["windows", "linux", "macos"].map((v) => el("option", { value: v }, v)));
+  const transportSel = el("select", {},
+    ["tcp", "http", "ws", "dns", "smtp", "s3"].map((v) => el("option", { value: v }, v)));
+  const modeSel = el("select", {},
+    ["download", "store", "offline", "shim"].map((v) => el("option", { value: v }, v)));
+  const serverIn = el("input", { placeholder: "listener host:port (blank = server default)" });
+  const urlIn = el("input", { placeholder: "url the stager downloads from" });
+  const shaIn = el("input", { placeholder: "sha256 of the payload" });
+  const storeIn = el("input", { placeholder: "store name of the beacon" });
+  const storeBaseIn = el("input", { placeholder: "store base url (blank = server http listener)" });
+  const agentIn = el("input", { placeholder: "agent id to bake in (optional)" });
+  const dnsIn = el("input", { placeholder: "dns domain" });
+  const dnsResIn = el("input", { placeholder: "dns resolver" });
+  const smtpIn = el("input", { placeholder: "smtp server" });
+  const pop3In = el("input", { placeholder: "pop3 server" });
+  const s3EpIn = el("input", { placeholder: "s3 endpoint" });
+  const s3RgIn = el("input", { placeholder: "s3 region" });
+  const wsPathIn = el("input", { placeholder: "websocket path" });
+  const fileIn = el("input", { type: "file" });
+  let lastScript = "";
+  let lastName = "";
+  async function generate() {
+    const args = { platform: platformSel.value, transport: transportSel.value, mode: modeSel.value };
+    const put = (input, key) => { const v = input.value.trim(); if (v) args[key] = v; };
+    put(serverIn, "server"); put(urlIn, "url"); put(shaIn, "sha256");
+    put(storeIn, "store"); put(storeBaseIn, "store_base"); put(agentIn, "agent_id");
+    put(dnsIn, "dns_domain"); put(dnsResIn, "dns_resolver");
+    put(smtpIn, "smtp_addr"); put(pop3In, "pop3_addr");
+    put(s3EpIn, "s3_endpoint"); put(s3RgIn, "s3_region"); put(wsPathIn, "ws_path");
+    if (modeSel.value === "offline") {
+      const f = fileIn.files && fileIn.files[0];
+      if (!f) {
+        out.style.display = "block";
+        out.textContent = "offline mode needs the beacon file — choose it next to the save buttons";
+        return;
+      }
+      const buf = new Uint8Array(await f.arrayBuffer());
+      args.payload = { base64: stB64(buf), bytes: buf.length };
+    }
+    out.style.display = "block";
+    out.textContent = "rendering the stager…";
+    try {
+      const r = await api("/api/command", { body: { command: "stager", rpc: "stager.generate", args } });
+      if (r && r.ok === false) throw new Error(r.error || "the server refused it");
+      const d = (r && r.data) || {};
+      lastScript = String(d.stager || "");
+      const ext = platformSel.value === "windows" ? "ps1" : "sh";
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      lastName = "stager-" + platformSel.value + "-" + transportSel.value + "-" + stamp + "." + ext;
+      out.textContent = lastScript || "(the server sent no script)";
+      status.textContent = "stager rendered (" + (d.mode || modeSel.value) + ", " + lastScript.length
+        + " chars) — it carries the agent PSK: save it to loot or download it, do not paste it into a ticket";
+    } catch (e) {
+      out.textContent = "error: " + e.message;
+      status.textContent = "generation failed";
+    }
+  }
+  async function saveLoot() {
+    if (!lastScript) { status.textContent = "generate the stager first"; return; }
+    const bytes = new TextEncoder().encode(lastScript);
+    try {
+      const r = await artCall("artifact.put",
+        { name: lastName, data: { base64: stB64(bytes), bytes: bytes.length }, eof: true });
+      if (r && r.ok === false) throw new Error(r.error || "the store refused it");
+      status.textContent = "saved to loot as " + lastName + " (" + stHuman(bytes.length) + ")";
+    } catch (e) { status.textContent = "save failed: " + e.message; }
+  }
+  function download() {
+    if (!lastScript) { status.textContent = "generate the stager first"; return; }
+    const blob = new Blob([lastScript], { type: "text/plain" });
+    const a = el("a", { href: URL.createObjectURL(blob), download: lastName });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+  return panel("generate a stager",
+    el("div", { class: "body" },
+      el("div", { class: "row", style: "margin-bottom:6px" },
+        el("button", { class: "btn", onclick: generate }, "generate stager"),
+        platformSel, transportSel, modeSel, serverIn),
+      el("div", { class: "row", style: "margin-bottom:6px" },
+        urlIn, shaIn, storeIn, storeBaseIn, agentIn),
+      el("div", { class: "row", style: "margin-bottom:6px" },
+        dnsIn, dnsResIn, smtpIn, pop3In, s3EpIn, s3RgIn, wsPathIn),
+      el("div", { class: "row", style: "margin-bottom:6px" },
+        el("span", { class: "sub" }, "offline beacon file:"),
+        fileIn,
+        el("button", { class: "btn", onclick: saveLoot }, "save to loot"),
+        el("button", { class: "btn", onclick: download }, "download script")),
+      status, out));
+}
+
 // Loot: what the team server's artifact store holds.  Every send rides the
 // catalogue's `artifact` command; name/agent/path ride along even when an
 // rpc does not need them, because the catalogue declares them for the
@@ -4547,6 +4655,7 @@ VIEWS.listeners = (view) => areaPage(view, "Listeners & transports",
         routesBox,
         actionPanel("set a route (failover)", form(p, draw, "transport", "transport.set"))),
       redirectorBuilder(),
+      stagerPanel(),
       el("div", { class: "note", style: "margin-top:12px" },
         "Fallback is an ordered list: primary first, then each fallback in turn. Front names the host the "
         + "http/ws traffic presents (domain fronting); inspect lets the server look inside the path it is "

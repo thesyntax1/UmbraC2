@@ -251,6 +251,15 @@ async function fakeFetch(url, opts) {
         out: b64("earlier output\n"),
       } });
     }
+    if (body.cmd === "stager.generate") {
+      return reply({ data: {
+        platform: body.args.platform || "windows",
+        transport: body.args.transport || "tcp",
+        server: body.args.server || "",
+        mode: body.args.mode || "download",
+        stager: "# mock stager script\n",
+      } });
+    }
     if (body.cmd === "task.retry") return reply({ data: { task_id: "t-retried" } });
     if (body.cmd === "task.cancel") return reply({ data: {} });
     if (body.cmd === "artifact.list") {
@@ -546,6 +555,31 @@ async function main() {
   check("token queues process.token with the row pid",
     !!tok && tok.args.pid === 4242, tok ? JSON.stringify(tok.args) : "none");
   check("token report renders", paneText().indexOf("stolen") >= 0);
+
+  // Stager generator in the RPC pane.
+  const genBtn = findButton(doc.body, "generate stager");
+  check("generate stager button exists", !!genBtn);
+  const platSel = findAll(doc.body, (e) => e.tagName === "SELECT"
+    && e.children.some((c) => c.value === "windows"))[0] || null;
+  const transSel = findAll(doc.body, (e) => e.tagName === "SELECT"
+    && e.children.some((c) => c.value === "http"))[0] || null;
+  check("stager platform/transport pickers exist", !!platSel && !!transSel);
+  if (platSel) platSel.value = "windows";
+  if (transSel) transSel.value = "http";
+  const stagerServer = findAll(doc.body, (e) => e.tagName === "INPUT"
+    && e.getAttribute("placeholder") === "listener host:port (blank = server default)")[0] || null;
+  check("stager server input exists", !!stagerServer);
+  if (stagerServer) stagerServer.value = "203.0.113.7:8443";
+  if (genBtn) genBtn.dispatch("click");
+  await settle();
+  const gen = rpcCalls.filter((c) => c.cmd === "stager.generate")[0] || null;
+  check("generate queues stager.generate with platform+transport+server",
+    !!gen && gen.args.platform === "windows" && gen.args.transport === "http"
+      && gen.args.server === "203.0.113.7:8443",
+    JSON.stringify(gen));
+  check("the rendered script shows",
+    doc.getElementById("stagerOut").textContent.indexOf("mock stager script") >= 0,
+    doc.getElementById("stagerOut").textContent.slice(0, 80));
 
   console.log(failures === 0
     ? "DASH SMOKE PASS (" + checks + " checks, " + submissions.length + " tasks queued)"

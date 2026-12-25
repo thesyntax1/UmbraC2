@@ -7672,7 +7672,9 @@ class MockServer:
             agent_id = str(args.get("agent_id", ""))
             mode = str(args.get("mode", "download"))
             store_name = str(args.get("store", ""))
-            store_base = str(args.get("store_base", ""))
+            # Like the Go server, an empty store_base means the
+            # server's own HTTP listener serves the store.
+            store_base = str(args.get("store_base", "") or "") or f"127.0.0.1:{self.port}"
             script = _render_stager(
                 platform=platform,
                 transport=transport,

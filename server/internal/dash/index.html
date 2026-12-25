@@ -1634,6 +1634,136 @@
     });
   });
 
+  // Stager generation lives in the RPC pane: it is a server-side
+  // render, not a beacon task.  The script carries the agent PSK, so
+  // the panel says so and offers a download rather than only a
+  // screenful of text.  Offline mode sends the beacon bytes with
+  // the command (the byte bridge turns the marked JSON back into
+  // bytes for Dispatch); large binaries still belong in the CLI.
+  (function () {
+    var pane = document.getElementById("pane-rpc");
+    if (!pane) { return; }
+    var s = toolSection("generate a stager");
+    var out = toolPre();
+    out.setAttribute("id", "stagerOut");
+    out.style.maxHeight = "360px"; out.style.overflow = "auto";
+    var st = toolStatus("download needs url+sha256 \u00b7 store needs the store name \u00b7 offline needs the beacon file \u00b7 shim checks the digest it pulls");
+    function sel(values) {
+      var n = document.createElement("select");
+      values.forEach(function (v) {
+        var o = el("option", v);
+        o.value = v;
+        n.appendChild(o);
+      });
+      return n;
+    }
+    var platformSel = sel(["windows", "linux", "macos"]);
+    var transportSel = sel(["tcp", "http", "ws", "dns", "smtp", "s3"]);
+    var modeSel = sel(["download", "store", "offline", "shim"]);
+    var serverIn = toolInput("listener host:port (blank = server default)");
+    var urlIn = toolInput("url the stager downloads from");
+    var shaIn = toolInput("sha256 of the payload");
+    var storeIn = toolInput("store name of the beacon");
+    var storeBaseIn = toolInput("store base url (blank = server http listener)");
+    var agentIn = toolInput("agent id to bake in (optional)");
+    var dnsIn = toolInput("dns domain");
+    var dnsResIn = toolInput("dns resolver");
+    var smtpIn = toolInput("smtp server");
+    var pop3In = toolInput("pop3 server");
+    var s3EpIn = toolInput("s3 endpoint");
+    var s3RgIn = toolInput("s3 region");
+    var wsPathIn = toolInput("websocket path");
+    var fileIn = document.createElement("input");
+    fileIn.setAttribute("type", "file");
+    var lastScript = "";
+    var lastName = "";
+    function put(input, args, key) {
+      var v = input.value.trim();
+      if (v) { args[key] = v; }
+    }
+    function render(args) {
+      out.style.display = "block";
+      out.textContent = "rendering the stager\u2026";
+      rpc("stager.generate", args).then(function (d) {
+        lastScript = String((d && d.stager) || "");
+        var ext = platformSel.value === "windows" ? "ps1" : "sh";
+        var stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+        lastName = "stager-" + platformSel.value + "-" + transportSel.value + "-" + stamp + "." + ext;
+        out.textContent = lastScript || "(the server sent no script)";
+        st.textContent = "stager rendered \u2014 it carries the agent PSK: download it, do not paste it into a ticket";
+      }).catch(function (err) {
+        out.textContent = "error: " + err.message;
+        st.textContent = "generation failed";
+      });
+    }
+    var row = toolRow();
+    row.appendChild(elb("button", "generate stager", "", function () {
+      var args = {
+        platform: platformSel.value,
+        transport: transportSel.value,
+        mode: modeSel.value
+      };
+      put(serverIn, args, "server");
+      put(urlIn, args, "url");
+      put(shaIn, args, "sha256");
+      put(storeIn, args, "store");
+      put(storeBaseIn, args, "store_base");
+      put(agentIn, args, "agent_id");
+      put(dnsIn, args, "dns_domain");
+      put(dnsResIn, args, "dns_resolver");
+      put(smtpIn, args, "smtp_addr");
+      put(pop3In, args, "pop3_addr");
+      put(s3EpIn, args, "s3_endpoint");
+      put(s3RgIn, args, "s3_region");
+      put(wsPathIn, args, "ws_path");
+      if (modeSel.value === "offline") {
+        var f = fileIn.files && fileIn.files[0];
+        if (!f) {
+          out.style.display = "block";
+          out.textContent = "offline mode needs the beacon file \u2014 choose it next to the download button";
+          return;
+        }
+        var reader = new FileReader();
+        reader.onload = function () {
+          var buf = new Uint8Array(reader.result);
+          args.payload = { base64: b64encode(buf), bytes: buf.length };
+          render(args);
+        };
+        reader.readAsArrayBuffer(f);
+        return;
+      }
+      render(args);
+    }));
+    row.appendChild(platformSel);
+    row.appendChild(transportSel);
+    row.appendChild(modeSel);
+    row.appendChild(serverIn);
+    s.appendChild(row);
+    var row2 = toolRow();
+    [urlIn, shaIn, storeIn, storeBaseIn, agentIn].forEach(function (n) { row2.appendChild(n); });
+    s.appendChild(row2);
+    var row3 = toolRow();
+    [dnsIn, dnsResIn, smtpIn, pop3In, s3EpIn, s3RgIn, wsPathIn].forEach(function (n) { row3.appendChild(n); });
+    s.appendChild(row3);
+    var row4 = toolRow();
+    row4.appendChild(el("span", "offline beacon file:", "dim"));
+    row4.appendChild(fileIn);
+    row4.appendChild(elb("button", "download script", "", function () {
+      if (!lastScript) { st.textContent = "generate the stager first"; return; }
+      var blob = new Blob([lastScript], { type: "text/plain" });
+      var a = el("a");
+      a.href = URL.createObjectURL(blob);
+      a.setAttribute("download", lastName);
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }));
+    s.appendChild(row4);
+    s.appendChild(st);
+    s.appendChild(out);
+    pane.appendChild(s);
+  })();
+
   document.getElementById("alertForm").addEventListener("submit", function (ev) {
     ev.preventDefault();
     var body;
