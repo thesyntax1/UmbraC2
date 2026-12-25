@@ -838,10 +838,13 @@ mod tests {
 
     #[test]
     fn esc_result_risk_bounds() {
+        // Template construction is total over the ESC numbering the
+        // scanner knows; a name outside it is still shaped, just
+        // never flagged.
         for esc in 1..=11u8 {
-            let t = make_template("T", vec![], vec![], vec![]);
-            let _ = t;
-            // Just verify risk constants are in range by checking known ones
+            let name = format!("ESC{esc}");
+            let t = make_template(&name, vec![], vec![], vec![]);
+            assert_eq!(t.name, name);
         }
         let r = EscResult {
             esc: "ESC1",
