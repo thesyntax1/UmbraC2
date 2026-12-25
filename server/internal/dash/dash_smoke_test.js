@@ -205,6 +205,7 @@ const CANNED_OUT = {
   "vpn": b64("vpn tunnel joined as 10.77.0.2 (mock)\n"),
   "p2p": b64("mock agent: the implant would dial the peer\n"),
   "process.token": b64("token of pid 4242 stolen (mock)\n"),
+  "token": b64("PID      PROCESS              ACCOUNT                          SESSION\n1180     explorer.exe         CORP\\alice                       1\n612      winlogon.exe         NT AUTHORITY\\SYSTEM              1\n"),
 };
 
 const submissions = []; // {id, kind, args}
@@ -580,6 +581,23 @@ async function main() {
   check("the rendered script shows",
     doc.getElementById("stagerOut").textContent.indexOf("mock stager script") >= 0,
     doc.getElementById("stagerOut").textContent.slice(0, 80));
+
+  // Tokens section: list, then become a row's user.
+  const listTokens = findButton(pane, "list tokens");
+  check("list tokens button exists", !!listTokens);
+  if (listTokens) listTokens.dispatch("click");
+  await settle();
+  const listed = lastSubmission("token");
+  check("list tokens queues token{mode:list}",
+    !!listed && listed.args.mode === "list", listed ? JSON.stringify(listed.args) : "none");
+  check("token rows render the account", paneText().indexOf("explorer.exe") >= 0);
+  const becomeBtn = findButton(pane, "become");
+  check("token rows carry a become action", !!becomeBtn);
+  if (becomeBtn) becomeBtn.dispatch("click"); // confirmAct passes in the sandbox
+  await settle();
+  const became = submissions.filter((s) => s.kind === "token" && s.args.mode === "become")[0] || null;
+  check("become queues token{mode:become,pid}",
+    !!became && became.args.pid === 1180, JSON.stringify(became));
 
   console.log(failures === 0
     ? "DASH SMOKE PASS (" + checks + " checks, " + submissions.length + " tasks queued)"

@@ -3022,7 +3022,8 @@ VIEWS.armory = (view) => areaPage(view, "Armory",
         el("div", {}, el("p", { class: "sub", style: "margin:0 0 8px" },
           "Would the server build it? The checks are the server's own, read from its source; "
           + "nothing is sent."), stagerPlanner())),
-      actionPanel("update", form(p, draw, "update", "task.submit")))));
+      actionPanel("update", form(p, draw, "update", "task.submit"))),
+      armoryPanel(agentsOf(p), draw)));
 
 VIEWS.hunt = (view) => areaPage(view, "Hunt & baselines",
   "The indicators the team is looking for, the sweep that looks for them, and the baseline of "
@@ -3828,7 +3829,8 @@ function stSessionPane(agentId) {
         el("button", { class: "btn", onclick: () => { close(); } }, "close session")),
       el("div", { class: "row", style: "margin-bottom:6px" },
         lineIn,
-        el("button", { class: "btn", onclick: () => { sendLine(); } }, "send line")),
+        el("button", { class: "btn", onclick: () => { sendLine(); } }, "send line"),
+        el("button", { class: "btn", onclick: () => stSaveTextToLoot(agentId, "session", out.textContent, status) }, "save transcript to loot")),
       status, out));
 }
 
@@ -4357,6 +4359,217 @@ function stagerPanel() {
         el("button", { class: "btn", onclick: saveLoot }, "save to loot"),
         el("button", { class: "btn", onclick: download }, "download script")),
       status, out));
+}
+
+// The armory, made runnable: what the server carries, what is
+// installed, and a run button that names the host and the module
+// args instead of making the operator retype them from the list
+// form.  Modules are provisioned on the server (install is by
+// name; nothing here uploads bytes), and the server negotiates
+// capabilities before pushing -- a module the host cannot run is
+// refused there, not on the target.
+
+function armoryPanel(agents, draw) {
+  const box = el("div", {}, el("div", { class: "empty" }, "reading the store…"));
+  const status = el("span", { class: "sub" },
+    "modules the server carries; run pushes one to the chosen host, in memory");
+  const agentSel = el("select", {}, (agents || []).map((a) => el("option", { value: a.id }, a.id)));
+  const argsIn = el("input", { placeholder: "module args JSON (blank = {})" });
+  async function rpc(cmd, args) {
+    // The catalogue's armory command declares the union of every
+    // subcommand's fields, and the page's own rule (enforced by
+    // page_test) is that a send fills every declared field.  The
+    // server drops empty strings, so start from "" for each
+    // declared field and overlay what this call actually means.
+    const full = {};
+    const def = (CATALOG_CMDS || []).find((c) => c.path === "armory");
+    for (const f of (def && def.fields) || []) full[f] = "";
+    Object.assign(full, args || {});
+    const r = await api("/api/command", { body: { command: "armory", rpc: cmd, args: full } });
+    if (r && r.ok === false) throw new Error(r.error || cmd + " was refused");
+    return (r && r.data) || {};
+  }
+  function parseArgs() {
+    const raw = argsIn.value.trim();
+    if (!raw) return {};
+    const v = JSON.parse(raw);
+    if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("module args must be a JSON object");
+    return v;
+  }
+  async function runRpc(name, agent, margs) {
+    // The catalogue's `run` command is the armory.run shape:
+    // agent -> id, command -> name, args -> args.  The `armory`
+    // command's own fields drop `id`, which the server then reads
+    // as an empty agent -- live-verified against the mock.
+    const r = await api("/api/command", { body: { command: "run", rpc: "armory.run",
+      args: { agent, command: name, args: margs } } });
+    if (r && r.ok === false) throw new Error(r.error || "armory.run was refused");
+    return (r && r.data) || {};
+  }
+  async function act(cmd, args, label) {
+    status.textContent = label + "…";
+    try {
+      const d = await rpc(cmd, args);
+      status.textContent = label + ": done";
+      return d;
+    } catch (e) { status.textContent = label + " failed: " + e.message; return null; }
+  }
+  function runModule(entry) {
+    const agent = agentSel.value;
+    if (!agent) { status.textContent = "no agent to run it on"; return; }
+    let margs;
+    try { margs = parseArgs(); } catch (e) { status.textContent = "module args: " + e.message; return; }
+    confirmBox("armory.run · " + entry.name,
+      "Run module " + entry.name + " (" + (entry.format || "?") + ") on " + agent + "?\n\n"
+      + JSON.stringify({ name: entry.name, id: agent, args: margs }, null, 2),
+      async () => {
+        try {
+          const d = await runRpc(entry.name, agent, margs);
+          status.textContent = "run " + entry.name + ": queued task " + (d.task_id || "?")
+            + " on " + agent + " — watch it on the Tasks page";
+        } catch (e) { status.textContent = "run " + entry.name + " failed: " + e.message; }
+      });
+  }
+  function installModule(entry) {
+    confirmBox("armory.install · " + entry.name,
+      "Install " + entry.name + " from the server's catalog into the extension store?",
+      async () => { if (await act("armory.install", { name: entry.name }, "install " + entry.name)) load(); });
+  }
+  function render(d) {
+    const installed = d.installed || [];
+    const entries = d.entries || [];
+    const verified = d.verified ? "store verified" : "store NOT verified";
+    box.replaceChildren();
+    if (!installed.length && !entries.length) {
+      box.appendChild(el("div", { class: "empty" },
+        "the armory is empty — the server was provisioned no modules (" + verified + ")"));
+      status.textContent = verified;
+      return;
+    }
+    const rows = [];
+    const seen = new Set();
+    for (const e of installed) { seen.add(e.name); rows.push({ e, state: "installed" }); }
+    for (const e of entries) { if (!seen.has(e.name)) rows.push({ e, state: "catalog" }); }
+    box.appendChild(el("table", {},
+      el("thead", {}, el("tr", {},
+        ["module", "version", "format", "size", "sha256", "caps", ""].map((h) => el("th", {}, h)))),
+      el("tbody", {}, rows.map(({ e, state }) => el("tr", {},
+        el("td", { class: "mono" }, esc(e.name)),
+        el("td", {}, esc(e.version || "—")),
+        el("td", {}, esc(e.format || "—")),
+        el("td", {}, esc(stHuman(e.size || 0))),
+        el("td", { class: "mono" }, esc(String(e.sha256 || "").slice(0, 12) + "…")),
+        el("td", {}, esc((e.caps || []).join(", ") || "—")),
+        el("td", {}, state === "installed"
+          ? el("button", { class: "btn", onclick: () => runModule(e) }, "run")
+          : el("button", { class: "btn", onclick: () => installModule(e) }, "install")))))));
+    status.textContent = installed.length + " installed · " + entries.length + " in catalog · " + verified;
+  }
+  async function load() {
+    try { render(await rpc("armory.list", {})); }
+    catch (e) { box.replaceChildren(el("div", { class: "empty" }, "error: " + e.message)); }
+  }
+  load();
+  return panel("armory",
+    el("div", { class: "body" },
+      el("div", { class: "row", style: "margin-bottom:6px" },
+        agentSel, argsIn,
+        el("button", { class: "btn", onclick: load }, "refresh store")),
+      status, box));
+}
+
+// Tokens, from the host page.
+//
+// Listing is read-only: who is logged on, in which session.
+// Becoming is not: "become" keeps the impersonated identity until
+// it is restored, "once" (the implant's impersonate mode) ends it
+// with the next task -- the result's identity_one_shot flag says
+// which one was asked for.  Both confirm with the wire args shown,
+// restore confirms too, and all of it is Windows-only in effect:
+// on any other host the beacon refuses and nothing changes.
+
+function stParseTokens(text) {
+  const rows = [];
+  for (const line of String(text || "").split("\n")) {
+    if (!line.trim()) continue;
+    // Fixed columns: pid(8) process(20) account(32) session.
+    let pid = line.slice(0, 8).trim();
+    let process = line.slice(9, 29).trim();
+    let account = line.slice(30, 62).trim();
+    let session = line.slice(63).trim();
+    if (!/^\d+$/.test(pid) || !/^\d+$/.test(session)) {
+      const parts = line.trim().split(/\s+/);
+      if (parts.length < 4 || !/^\d+$/.test(parts[0]) || !/^\d+$/.test(parts[parts.length - 1])) continue;
+      pid = parts[0]; process = parts[1];
+      account = parts.slice(2, -1).join(" ");
+      session = parts[parts.length - 1];
+    }
+    rows.push({ pid, process, account, session });
+  }
+  return rows;
+}
+
+function stTokensPane(agentId) {
+  const box = el("div", {});
+  const out = el("pre", { class: "out", style: "display:none;max-height:300px;overflow:auto" });
+  const status = el("span", { class: "sub" },
+    "who is logged on here; become/once impersonate that user (Windows-only in effect)");
+  async function ask(kind, args, label) {
+    out.style.display = "block";
+    out.textContent = "asking " + label + "…";
+    try {
+      const r = await stTask(agentId, kind, args || {});
+      out.textContent = label + " · task " + r.tid + "\n" + (r.text || r.err || "(empty)");
+      status.textContent = label + " " + (r.text ? "done" : "failed (" + r.state + ")");
+    } catch (e) { out.textContent = "error: " + e.message; status.textContent = label + " failed"; }
+  }
+  function become(t, mode) {
+    const pid = Number(t.pid);
+    confirmBox("token " + mode + " · pid " + pid,
+      (mode === "become"
+        ? "Become " + t.account + " (pid " + pid + ", " + t.process + ")? The beacon keeps this identity until you restore it."
+        : "Impersonate " + t.account + " (pid " + pid + ", " + t.process + ") for the next task only?")
+      + " This is a Windows-only act; elsewhere the beacon refuses and nothing changes. It will send:\n\n"
+      + JSON.stringify({ id: agentId, kind: "token", args: { mode, pid } }, null, 2),
+      () => ask("token", { mode, pid }, "token " + mode));
+  }
+  async function list() {
+    out.style.display = "block";
+    out.textContent = "asking for the token list…";
+    try {
+      const r = await stTask(agentId, "token", { mode: "list" });
+      const rows = stParseTokens(r.text);
+      box.replaceChildren();
+      if (!rows.length) {
+        box.appendChild(el("div", { class: "empty" }, r.text || r.err || "(empty)"));
+      } else {
+        box.appendChild(el("table", {},
+          el("thead", {}, el("tr", {},
+            ["pid", "process", "account", "session", ""].map((h) => el("th", {}, h)))),
+          el("tbody", {}, rows.map((t) => el("tr", {},
+            el("td", { class: "mono" }, t.pid),
+            el("td", {}, esc(t.process)),
+            el("td", {}, esc(t.account)),
+            el("td", { class: "mono" }, t.session),
+            el("td", {},
+              el("button", { class: "btn danger", onclick: () => become(t, "become") }, "become"),
+              el("button", { class: "btn danger", onclick: () => become(t, "impersonate") }, "once")))))));
+      }
+      out.textContent = "task " + r.tid + "\n" + (r.text || r.err || "(empty)");
+      status.textContent = rows.length + " tokens · task " + r.tid;
+    } catch (e) { out.textContent = "error: " + e.message; status.textContent = "list failed"; }
+  }
+  function restore() {
+    confirmBox("restore identity",
+      "Restore the beacon's own identity? If it is currently impersonating another user, it stops.",
+      () => ask("token", { mode: "restore" }, "restore identity"));
+  }
+  return panel("tokens",
+    el("div", { class: "body" },
+      el("div", { class: "row", style: "margin-bottom:6px" },
+        el("button", { class: "btn", onclick: list }, "list tokens"),
+        el("button", { class: "btn", onclick: restore }, "restore identity")),
+      status, box, out));
 }
 
 // Loot: what the team server's artifact store holds.  Every send rides the
@@ -5258,7 +5471,8 @@ VIEWS.agent = (view) => {
       stPersistPane(agentId),
       stAiPane(agentId),
       stEvadePane(agentId),
-      stPivotPane(agentId));
+      stPivotPane(agentId),
+      stTokensPane(agentId));
 
     const verbs = el("div", { class: "grid2", style: "margin-top:12px" },
       actionPanel("sleep", cmdForm("sleep", { rpc: "agents.sleep", prefill: { agent: agentId }, after: () => draw(agentId) })),
