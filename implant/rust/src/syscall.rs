@@ -110,8 +110,8 @@ pub fn indirect_syscall(
             // The `ret` at the end of the gadget returns here, with the
             // syscall result in rax.
             "call {gadget}",
-            num = const number,
-            gadget = const gadget_addr,
+            num = in(reg) number as u32,
+            gadget = in(reg) gadget_addr,
             in("rcx") arg1,
             in("rdx") arg2,
             in("r8") arg3,
@@ -166,7 +166,7 @@ fn get_ntdll_base() -> Result<usize, String> {
             return Err("could not read PEB".to_string());
         }
         // PEB->Ldr (offset 0x18) -> InLoadOrderModuleList head (Ldr + 0x10).
-        let ldr = *(peb + 0x18) as *mut usize;
+        let ldr = *((peb + 0x18) as *const usize) as *mut usize;
         let ldr_val = ldr.read_volatile();
         if ldr_val == 0 {
             return Err("PEB Ldr is null".to_string());
@@ -222,7 +222,7 @@ fn get_ntdll_base() -> Result<usize, String> {
 fn find_export(base: usize, name: &str) -> Result<usize, String> {
     // Minimal PE export directory parsing.
     let dos_header = base as *const u8;
-    let e_lfanew = unsafe { *((dos_header + 0x3c) as *const u32) as usize };
+    let e_lfanew = unsafe { *(dos_header.offset(0x3c) as *const u32) as usize };
     let nt_headers = base + e_lfanew;
     // Optional header magic (offset 0x18 from NT headers) -> export directory
     // data directory index 0, at NT headers + 0x88 + 0*8 = 0x88.
