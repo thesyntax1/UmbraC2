@@ -186,7 +186,7 @@ fn get_ntdll_base() -> Result<usize, String> {
             // FullDllName is at + 0x48 (UNICODE_STRING: buffer at +0x60).
             let name_buf = *(entry.add(0x60) as *const *const u16);
             let name_len = *(entry.add(0x58) as *const u16) as usize / 2;
-            if name_buf != 0 && name_len > 0 {
+            if !name_buf.is_null() && name_len > 0 {
                 let name: Vec<u16> = (0..name_len.min(64))
                     .map(|i| *name_buf.add(i))
                     .collect();
@@ -195,15 +195,15 @@ fn get_ntdll_base() -> Result<usize, String> {
                     return Ok(base);
                 }
             }
-            // Flink (next entry) is at module entry + 0x30.
-            let next = *(entry.add(0x30) as *const usize);
+            // Flink (next entry) is at module entry + 0x00.
+            let next = *(entry as *const usize);
             if next == first || next == 0 {
                 break;
             }
             current = next;
         }
         // Fallback: assume second entry is ntdll (common on modern Windows).
-        let second = (*(first as *mut usize)).read_volatile();
+        let second = (first as *const usize).read_volatile();
         let base = *(second as *const usize);
         if base != 0 {
             return Ok(base);
