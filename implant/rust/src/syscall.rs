@@ -104,8 +104,11 @@ pub fn indirect_syscall(
     let mut result: usize = 0;
     unsafe {
         core::arch::asm!(
-            // Load the syscall number into eax.
-            "mov eax, {num}",
+            // Load the syscall number into eax.  The :x modifier
+            // renders the low 32 bits of the register operand; the
+            // bare placeholder would name the full 64-bit register,
+            // which mov eax cannot take.
+            "mov eax, {num:x}",
             // Call the `syscall; ret` gadget inside ntdll.
             // The `ret` at the end of the gadget returns here, with the
             // syscall result in rax.
