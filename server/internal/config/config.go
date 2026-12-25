@@ -33,6 +33,9 @@ type AlertRule struct {
 	// CooldownSec is the minimum number of seconds between two alerts of
 	// this rule.
 	CooldownSec int `json:"cooldown_s,omitempty"`
+	// Webhook, when set, receives a POST with the fired alert as JSON.
+	// Delivery is best-effort: the server never waits for the answer.
+	Webhook string `json:"webhook,omitempty"`
 }
 
 // Beacon is the default agent polling policy handed out at handshake time.

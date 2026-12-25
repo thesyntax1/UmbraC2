@@ -541,6 +541,7 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 				"agent":        rule.Agent,
 				"task_kind":    rule.TaskKind,
 				"cooldown_sec": rule.CooldownSec,
+				"webhook":      rule.Webhook,
 			})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"rules": rows, "count": len(rows)})

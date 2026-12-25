@@ -18,11 +18,13 @@ import (
 	"github.com/thesyntax1/UmbraC2/server/internal/alias"
 	"github.com/thesyntax1/UmbraC2/server/internal/approval"
 	"github.com/thesyntax1/UmbraC2/server/internal/armory"
+	"github.com/thesyntax1/UmbraC2/server/internal/artifact"
 	"github.com/thesyntax1/UmbraC2/server/internal/attack"
 	"github.com/thesyntax1/UmbraC2/server/internal/audit"
 	"github.com/thesyntax1/UmbraC2/server/internal/baseline"
 	"github.com/thesyntax1/UmbraC2/server/internal/canary"
 	"github.com/thesyntax1/UmbraC2/server/internal/casefile"
+	"github.com/thesyntax1/UmbraC2/server/internal/config"
 	"github.com/thesyntax1/UmbraC2/server/internal/crypt"
 	"github.com/thesyntax1/UmbraC2/server/internal/dossier"
 	"github.com/thesyntax1/UmbraC2/server/internal/dwell"
@@ -1106,16 +1108,38 @@ func (s *Server) handleRPC(log *slog.Logger, op *hub.Operator, req map[string]an
 		return reply(out)
 
 	case "alerts.list":
-		rules := s.Hub.Config().Server.Alerts
+		rules := s.Hub.AlertRules()
 		out := make([]any, 0, len(rules))
 		for _, rule := range rules {
 			out = append(out, upk.Map{
 				"name": rule.Name, "event": rule.Event, "tag": rule.Tag,
 				"agent": rule.Agent, "task_kind": rule.TaskKind,
-				"cooldown_s": int64(rule.CooldownSec),
+				"cooldown_s": int64(rule.CooldownSec), "webhook": rule.Webhook,
 			})
 		}
 		return reply(upk.Map{"alerts": out, "count": len(out)})
+
+	case "alerts.set":
+		raw, _ := args["rules"].([]any)
+		rules := make([]config.AlertRule, 0, len(raw))
+		for _, item := range raw {
+			m, _ := item.(map[string]any)
+			if m == nil {
+				continue
+			}
+			cooldown, _ := asInt64(m["cooldown_s"])
+			rules = append(rules, config.AlertRule{
+				Name:        stringArg(m, "name"),
+				Event:       stringArg(m, "event"),
+				Tag:         stringArg(m, "tag"),
+				Agent:       stringArg(m, "agent"),
+				TaskKind:    stringArg(m, "task_kind"),
+				CooldownSec: int(cooldown),
+				Webhook:     stringArg(m, "webhook"),
+			})
+		}
+		s.Hub.SetAlertRules(rules, op.Name)
+		return reply(upk.Map{"count": int64(len(rules))})
 
 	case "agents.info":
 		id, _ := args["id"].(string)
@@ -1191,11 +1215,18 @@ func (s *Server) handleRPC(log *slog.Logger, op *hub.Operator, req map[string]an
 		if err != nil {
 			return fail("task.submit: %v", err)
 		}
+		notBefore, err := parseNotBefore(args["not_before"])
+		if err != nil {
+			return fail("task.submit: %v", err)
+		}
+		if !deadline.IsZero() && !notBefore.IsZero() && !notBefore.Before(deadline) {
+			return fail("task.submit: not_before is at or after the deadline")
+		}
 		timeout, err := parseTimeout(args["timeout"])
 		if err != nil {
 			return fail("task.submit: %v", err)
 		}
-		t, err := s.Hub.SubmitTaskWithLimits(id, kind, taskArgs, deadline, timeout)
+		t, err := s.Hub.SubmitTaskWithLimits(id, kind, taskArgs, deadline, timeout, notBefore)
 		if err != nil {
 			return fail("task.submit: %v", err)
 		}
@@ -1361,13 +1392,17 @@ func (s *Server) handleRPC(log *slog.Logger, op *hub.Operator, req map[string]an
 			return fail("task.bulk: %v", err)
 		}
 		taskArgs, _ := args["args"].(map[string]any)
+		notBefore, err := parseNotBefore(args["not_before"])
+		if err != nil {
+			return fail("task.bulk: %v", err)
+		}
 		targets, err := s.selectTargets(args)
 		if err != nil {
 			return fail("task.bulk: %v", err)
 		}
 		rows := make([]any, 0, len(targets))
 		for _, a := range targets {
-			t, err := s.Hub.SubmitTask(a.ID, kind, taskArgs)
+			t, err := s.Hub.SubmitTaskWithLimits(a.ID, kind, taskArgs, time.Time{}, 0, notBefore)
 			if err != nil {
 				rows = append(rows, upk.Map{"agent_id": a.ID, "error": err.Error()})
 				continue
@@ -3054,6 +3089,8 @@ func (s *Server) handleRPC(log *slog.Logger, op *hub.Operator, req map[string]an
 			return fail("search.query: the scope is %q, not all, tasks, notes or creds", scope)
 		}
 		agentID, _ := args["agent"].(string)
+		taskKind, _ := args["kind"].(string)
+		taskState, _ := args["state"].(string)
 		limit, _ := asInt64(args["limit"])
 		if limit <= 0 {
 			limit = 25
@@ -3064,7 +3101,7 @@ func (s *Server) handleRPC(log *slog.Logger, op *hub.Operator, req map[string]an
 		out := upk.Map{"query": query, "scope": scope}
 		count := 0
 		if scope == "all" || scope == "tasks" {
-			tasks := s.Hub.Store().FilteredTasks(agentID, "", "", searchScanLimit)
+			tasks := s.Hub.Store().FilteredTasksFor(agentID, taskKind, taskState, "", searchScanLimit)
 			hits := search.Tasks(tasks, query, int(limit))
 			search.SortHits(hits)
 			rows := make([]any, 0, len(hits))
@@ -3781,6 +3818,32 @@ func (s *Server) handleRPC(log *slog.Logger, op *hub.Operator, req map[string]an
 		return reply(upk.Map{"operator": target, "removed": true})
 
 	// ---- the server-side file store ------------------------------------
+	case "artifact.policy":
+		if s.Artifacts == nil {
+			return fail("artifact.policy: this server has no artifact store")
+		}
+		_, hasAge := args["max_age_days"]
+		_, hasBytes := args["max_total_bytes"]
+		expired := []string{}
+		if hasAge || hasBytes {
+			age, _ := asInt64(args["max_age_days"])
+			total, _ := asInt64(args["max_total_bytes"])
+			if age < 0 || total < 0 {
+				return fail("artifact.policy: values cannot be negative")
+			}
+			s.Artifacts.SetRetention(artifact.RetentionPolicy{
+				MaxAgeDays: int(age), MaxTotalBytes: total})
+			expired = s.Artifacts.Sweep()
+			if len(expired) > 0 {
+				s.Hub.Emit(hub.Event{Kind: "artifact.expired", Data: map[string]any{"names": expired}})
+			}
+		}
+		pol := s.Artifacts.Retention()
+		return reply(upk.Map{
+			"policy":  upk.Map{"max_age_days": int64(pol.MaxAgeDays), "max_total_bytes": pol.MaxTotalBytes},
+			"expired": expired,
+		})
+
 	case "artifact.list":
 		if s.Artifacts == nil {
 			return fail("artifact.list: this server has no artifact store")
@@ -3796,7 +3859,9 @@ func (s *Server) handleRPC(log *slog.Logger, op *hub.Operator, req map[string]an
 				"updated": e.Updated.Format(time.RFC3339),
 			})
 		}
-		return reply(upk.Map{"artifacts": out, "count": int64(len(out))})
+		pol := s.Artifacts.Retention()
+		return reply(upk.Map{"artifacts": out, "count": int64(len(out)),
+			"policy": upk.Map{"max_age_days": int64(pol.MaxAgeDays), "max_total_bytes": pol.MaxTotalBytes}})
 
 	case "artifact.put":
 		// The upload is chunked: the frames are bounded, so a file arrives
@@ -3834,12 +3899,17 @@ func (s *Server) handleRPC(log *slog.Logger, op *hub.Operator, req map[string]an
 		if err != nil {
 			return fail("artifact.put: %v", err)
 		}
-		return reply(upk.Map{
+		out := upk.Map{
 			"name":   entry.Name,
 			"sha256": entry.SHA256,
 			"size":   entry.Size,
 			"eof":    true,
-		})
+		}
+		if expired := s.Artifacts.Sweep(); len(expired) > 0 {
+			out["expired"] = expired
+			s.Hub.Emit(hub.Event{Kind: "artifact.expired", Data: map[string]any{"names": expired}})
+		}
+		return reply(out)
 
 	case "artifact.get":
 		if s.Artifacts == nil {
@@ -4652,6 +4722,17 @@ func truncate(data []byte, n int) []byte {
 // (a Unix timestamp).  An empty value means no deadline at all: the task is
 // worth running whenever the host comes back.
 func parseDeadline(v any) (time.Time, error) {
+	return parseTimeArg(v, "deadline")
+}
+
+// parseNotBefore reads the moment before which a task must not be
+// delivered: the same spellings as the deadline, kept by the server
+// instead of delivered early.
+func parseNotBefore(v any) (time.Time, error) {
+	return parseTimeArg(v, "not_before")
+}
+
+func parseTimeArg(v any, what string) (time.Time, error) {
 	if v == nil {
 		return time.Time{}, nil
 	}
@@ -4665,14 +4746,14 @@ func parseDeadline(v any) (time.Time, error) {
 		}
 		parsed, err := time.Parse(time.RFC3339, text)
 		if err != nil {
-			return time.Time{}, fmt.Errorf("the deadline %q is neither a unix timestamp nor an RFC 3339 time", text)
+			return time.Time{}, fmt.Errorf("the %s %q is neither a unix timestamp nor an RFC 3339 time", what, text)
 		}
 		return parsed.UTC(), nil
 	}
 	if ts, ok := asInt64(v); ok {
 		return time.Unix(ts, 0).UTC(), nil
 	}
-	return time.Time{}, errors.New("the deadline must be a unix timestamp or an RFC 3339 time")
+	return time.Time{}, errors.New(fmt.Sprintf("the %s must be a unix timestamp or an RFC 3339 time", what))
 }
 
 // parseTimeout reads the timeout of a task: a number of seconds, or a
@@ -4755,6 +4836,9 @@ func (s *Server) taskMap(t *store.Task) upk.Map {
 	}
 	if !t.Deadline.IsZero() {
 		m["deadline"] = t.Deadline.Unix()
+	}
+	if !t.NotBefore.IsZero() {
+		m["not_before"] = t.NotBefore.Unix()
 	}
 	if t.TimeoutSec > 0 {
 		m["timeout"] = int64(t.TimeoutSec)

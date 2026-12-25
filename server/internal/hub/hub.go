@@ -4,10 +4,13 @@
 package hub
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"sort"
 	"strings"
 	"sync"
@@ -597,7 +600,7 @@ func (h *Hub) Agents() []map[string]any {
 //   - the agent's queue must have room: a backlog that keeps growing is
 //     work that is stale by the time it is delivered.
 func (h *Hub) SubmitTask(agentID, kind string, args map[string]any) (*store.Task, error) {
-	return h.SubmitTaskWithLimits(agentID, kind, args, time.Time{}, 0)
+	return h.SubmitTaskWithLimits(agentID, kind, args, time.Time{}, 0, time.Time{})
 }
 
 // SubmitTaskWithLimits queues a task with a deadline and a timeout.
@@ -611,7 +614,7 @@ func (h *Hub) SubmitTask(agentID, kind string, args map[string]any) (*store.Task
 // before, and the operator's promise is kept by the server rather than by
 // the good manners of the beacon.
 func (h *Hub) SubmitTaskWithLimits(agentID, kind string, args map[string]any,
-	deadline time.Time, timeout time.Duration) (*store.Task, error) {
+	deadline time.Time, timeout time.Duration, notBefore time.Time) (*store.Task, error) {
 	agent, ok := h.store.Agent(agentID)
 	if !ok {
 		return nil, ErrNoSuchAgent
@@ -656,7 +659,7 @@ func (h *Hub) SubmitTaskWithLimits(agentID, kind string, args map[string]any,
 	// comes back, so the operator can grep for it.
 	t := h.store.AddTask(&store.Task{
 		AgentID: agentID, Kind: kind, Args: args, TraceID: NewTraceID(),
-		Deadline: deadline, TimeoutSec: int(timeout.Seconds()),
+		Deadline: deadline, TimeoutSec: int(timeout.Seconds()), NotBefore: notBefore,
 	})
 	h.store.SaveAsync()
 	h.Emit(Event{Kind: "task.queued", AgentID: agentID, TaskID: t.ID,
@@ -1626,6 +1629,39 @@ func (h *Hub) checkAlerts(ev Event) {
 				"event":  ev.Kind,
 				"detail": ev.Data,
 			}})
+		if rule.Webhook != "" {
+			// The webhook is the outside world's copy of the alert:
+			// fire and forget, so a deaf endpoint cannot stall the
+			// event stream every other console is reading.
+			go h.postAlertWebhook(rule.Webhook, rule.Name, ev)
+		}
+	}
+}
+
+// postAlertWebhook delivers one fired alert to the rule's webhook.
+//
+// The body is the alert as JSON.  Delivery is best-effort: a failed
+// POST is logged and forgotten, never retried into a flood.
+func (h *Hub) postAlertWebhook(url string, ruleName string, ev Event) {
+	body, err := json.Marshal(map[string]any{
+		"rule":     ruleName,
+		"event":    ev.Kind,
+		"agent_id": ev.AgentID,
+		"task_id":  ev.TaskID,
+		"data":     ev.Data,
+		"time":     time.Now().UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		return
+	}
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Post(url, "application/json", bytes.NewReader(body))
+	if err != nil {
+		h.log.Warn("alert webhook failed", "rule", ruleName, "err", err)
+		return
+	}
+	resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		h.log.Warn("alert webhook rejected", "rule", ruleName, "status", resp.Status)
 	}
 }
 

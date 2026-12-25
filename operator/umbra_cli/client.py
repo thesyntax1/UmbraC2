@@ -466,7 +466,7 @@ class OperatorClient:
 
     def submit(self, agent_id: str, kind: str, args: Optional[Dict[str, Any]] = None,
                deadline: str = "", timeout: int = 0, source: str = "",
-               idem: str = "") -> str:
+               idem: str = "", not_before: str = "") -> str:
         """Queue a task on an agent.
 
         The deadline is the moment after which the task is not worth
@@ -480,6 +480,8 @@ class OperatorClient:
         payload: Dict[str, Any] = {"id": agent_id, "kind": kind, "args": args or {}}
         if deadline:
             payload["deadline"] = deadline
+        if not_before:
+            payload["not_before"] = not_before
         if timeout:
             payload["timeout"] = int(timeout)
         if source:
@@ -1105,7 +1107,8 @@ class OperatorClient:
 
     # -- the digging box -----------------------------------------------------
     def search_query(self, query: str, scope: str = "",
-                     agent_id: str = "", limit: int = 0) -> Dict[str, Any]:
+                     agent_id: str = "", limit: int = 0,
+                     kind: str = "", state: str = "") -> Dict[str, Any]:
         """Dig one needle through the records: the tasks, the notes and
         the credentials, with the piece of the text around each hit.
 
@@ -1119,6 +1122,10 @@ class OperatorClient:
             payload["agent"] = agent_id
         if limit:
             payload["limit"] = limit
+        if kind:
+            payload["kind"] = kind
+        if state:
+            payload["state"] = state
         res = self.rpc("search.query", payload)
         if not res.ok:
             raise OperatorError(res.error)
@@ -1444,6 +1451,14 @@ class OperatorClient:
         if not res.ok:
             raise OperatorError(res.error)
         return list(res.data.get("alerts", []))
+
+    def alerts_set(self, rules: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Replace the alert rules.  A rule may carry a ``webhook``: when
+        the rule fires, the server POSTs the alert there as JSON."""
+        res = self.rpc("alerts.set", {"rules": rules})
+        if not res.ok:
+            raise OperatorError(res.error)
+        return res.data or {}
 
     # -- pivoting -------------------------------------------------------
     def pivot_list(self) -> List[Dict[str, Any]]:
@@ -2246,6 +2261,21 @@ class OperatorClient:
         if not res.ok:
             raise OperatorError(res.error)
         return list((res.data or {}).get("artifacts", []))
+
+    def artifact_policy(self, max_age_days: Optional[int] = None,
+                        max_total_bytes: Optional[int] = None) -> Dict[str, Any]:
+        """Set the store's retention policy and sweep what it no longer
+        allows.  ``0`` means unlimited on that axis; a bound left as
+        ``None`` is not sent, so the current value stands."""
+        payload: Dict[str, Any] = {}
+        if max_age_days is not None:
+            payload["max_age_days"] = int(max_age_days)
+        if max_total_bytes is not None:
+            payload["max_total_bytes"] = int(max_total_bytes)
+        res = self.rpc("artifact.policy", payload)
+        if not res.ok:
+            raise OperatorError(res.error)
+        return res.data or {}
 
     def artifact_get(self, name: str, offset: int = 0,
                      limit: int = 0) -> Dict[str, Any]:

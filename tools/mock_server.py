@@ -197,6 +197,18 @@ def _otp_verify(secret: str, code: str, when: Optional[float] = None) -> bool:
     return _otp_match_step(secret, code, when) is not None
 
 
+def _parse_not_before(value: Any) -> int:
+    """Read a not_before: the earliest moment a task may be delivered.
+
+    Same spellings as the deadline (a unix timestamp or an RFC 3339
+    time); zero means the task may go now.
+    """
+    try:
+        return _parse_deadline(value)
+    except ValueError as exc:
+        raise ValueError(str(exc).replace("deadline", "not_before")) from exc
+
+
 def _parse_deadline(value: Any) -> int:
     """Read the deadline of a task: a unix timestamp or an RFC 3339 time.
 
@@ -1345,6 +1357,7 @@ class MockServer:
         # the server watches the event stream with.
         self.chains: Dict[str, Dict[str, Any]] = {}
         self.alerts: List[Dict[str, Any]] = list(alerts or [])
+        self._alert_fired: Dict[str, float] = {}
         # The workflow layer: named sequences of steps and the runs that
         # came out of them.
         self.workflows: Dict[str, Dict[str, Any]] = {}
@@ -1420,6 +1433,7 @@ class MockServer:
         # The server-side file store.  Like the armory, the test double keeps
         # the blobs in memory; the Go server writes them under their digest.
         self.artifacts: Dict[str, Dict[str, Any]] = {}
+        self.artifact_policy: Dict[str, int] = {"max_age_days": 0, "max_total_bytes": 0}
         # The chunked uploads that have not been closed yet.
         self.artifact_uploads: Dict[str, bytearray] = {}
         # The command namespace: saved commands the team shares.
@@ -3550,7 +3564,8 @@ class MockServer:
             if hold is not None and float(hold["until"]) > _now():
                 return out
             candidates = [t for t in self.tasks.values()
-                          if t["agent_id"] == agent_id and t["state"] == "queued"]
+                          if t["agent_id"] == agent_id and t["state"] == "queued"
+                          and int(t.get("not_before") or 0) <= _now()]
             candidates.sort(key=lambda t: (-int(t.get("priority", 0) or 0),
                                             t.get("created", 0)))
             for task in candidates:
@@ -3657,9 +3672,39 @@ class MockServer:
             return f"agent {agent_id} does not support the task kind {kind!r}"
         return ""
 
+    def _artifact_sweep_locked(self) -> List[str]:
+        """Retention, mirrored from the Go artifact store's Sweep.
+
+        The caller holds the lock.  Zero values mean unlimited: age is
+        measured on the last write, size evicts the oldest first.
+        Returns the names that were removed, oldest first.
+        """
+        policy = self.artifact_policy
+        removed: List[str] = []
+        max_age = int(policy.get("max_age_days", 0) or 0)
+        if max_age > 0:
+            cutoff = _now() - max_age * 86400
+            for name in sorted(self.artifacts,
+                               key=lambda n: self.artifacts[n].get("updated", 0)):
+                if float(self.artifacts[name].get("updated", 0) or 0) < cutoff:
+                    removed.append(name)
+            for name in removed:
+                self.artifacts.pop(name, None)
+        max_bytes = int(policy.get("max_total_bytes", 0) or 0)
+        if max_bytes > 0:
+            total = sum(int(r.get("size", 0) or 0) for r in self.artifacts.values())
+            for name in sorted(self.artifacts,
+                               key=lambda n: self.artifacts[n].get("updated", 0)):
+                if total <= max_bytes:
+                    break
+                total -= int(self.artifacts[name].get("size", 0) or 0)
+                removed.append(name)
+                self.artifacts.pop(name, None)
+        return removed
+
     def _queue_task(self, agent_id: str, kind: str,
                     task_args: Dict[str, Any],
-                    deadline: int = 0, timeout: int = 0,
+                    deadline: int = 0, timeout: int = 0, not_before: int = 0,
                     by: str = "", source: str = "") -> Dict[str, Any]:
         """Queue a task and announce it.
 
@@ -3686,6 +3731,7 @@ class MockServer:
             "attempts": 0,
             "priority": 0,
             "deadline": int(deadline or 0),
+            "not_before": int(not_before or 0),
             "timeout": int(timeout or 0),
         }
         if by:
@@ -4793,14 +4839,18 @@ class MockServer:
                 return fail(f"task.submit: {guard}")
             try:
                 deadline = _parse_deadline(args.get("deadline"))
+                not_before = _parse_not_before(args.get("not_before"))
                 timeout = _parse_timeout(args.get("timeout"))
             except ValueError as exc:
                 return fail("task.submit: %s" % exc)
+            if deadline and not_before and not_before >= deadline:
+                return fail("task.submit: not_before is at or after the deadline")
             # The ledger: the console that asked, and the shelf that
             # sent it down when there is one.
             source = str(args.get("source", "") or "").strip()[:64]
             task = self._queue_task(agent_id, kind, args.get("args") or {},
                                     deadline=deadline, timeout=timeout,
+                                    not_before=not_before,
                                     by=operator, source=source)
             if idem:
                 with self._lock:
@@ -4881,6 +4931,10 @@ class MockServer:
                 return fail(f"task.bulk: {guard}")
             if not _has_targets(args):
                 return fail("task.bulk: no targets")
+            try:
+                not_before = _parse_not_before(args.get("not_before"))
+            except ValueError as exc:
+                return fail("task.bulk: %s" % exc)
             targets = _select_agents(self.agents, args)
             rows = []
             skipped = []
@@ -4892,7 +4946,7 @@ class MockServer:
                 if problem:
                     skipped.append({"agent_id": agent_id, "err": problem})
                     continue
-                task = self._queue_task(agent_id, kind, task_args)
+                task = self._queue_task(agent_id, kind, task_args, not_before=not_before)
                 rows.append({"agent_id": agent_id, "task_id": task["id"],
                              "state": "queued"})
             return ok({"tasks": rows, "count": len(rows), "skipped": skipped})
@@ -5265,6 +5319,24 @@ class MockServer:
         if cmd == "alerts.list":
             rules = self.alerts
             return ok({"alerts": rules, "count": len(rules)})
+
+        if cmd == "alerts.set":
+            cleaned = []
+            for r in args.get("rules") or []:
+                if not isinstance(r, dict):
+                    continue
+                cleaned.append({
+                    "name": str(r.get("name", "") or ""),
+                    "event": str(r.get("event", "") or ""),
+                    "tag": str(r.get("tag", "") or ""),
+                    "agent": str(r.get("agent", "") or ""),
+                    "task_kind": str(r.get("task_kind", "") or ""),
+                    "cooldown_s": int(r.get("cooldown_s", 0) or 0),
+                    "webhook": str(r.get("webhook", "") or ""),
+                })
+            with self._lock:
+                self.alerts = cleaned
+            return ok({"alerts": cleaned, "count": len(cleaned)})
 
         if cmd in ("task.claim", "task.release"):
             task_id = str(args.get("task_id", ""))
@@ -6081,6 +6153,8 @@ class MockServer:
             if scope not in ("all", "tasks", "notes", "creds"):
                 return fail("search.query: the scope is %r" % scope)
             agent_id = str(args.get("agent", "") or "").strip()
+            kind = str(args.get("kind", "") or "").strip()
+            state = str(args.get("state", "") or "").strip()
             limit = int(args.get("limit") or 25)
             limit = max(1, min(limit, 200))
             fold = _smart_fold(query)
@@ -6092,6 +6166,10 @@ class MockServer:
                 hits = []
                 for task in tasks:
                     if agent_id and task.get("agent_id") != agent_id:
+                        continue
+                    if kind and task.get("kind") != kind:
+                        continue
+                    if state and task.get("state") != state:
                         continue
                     fields = [("id", str(task.get("id", ""))),
                               ("kind", str(task.get("kind", ""))),
@@ -6808,7 +6886,23 @@ class MockServer:
                     for rec in sorted(self.artifacts.values(),
                                       key=lambda r: r["name"])
                 ]
-            return ok({"artifacts": rows, "count": len(rows)})
+            return ok({"artifacts": rows, "count": len(rows),
+                       "policy": dict(self.artifact_policy)})
+
+        if cmd == "artifact.policy":
+            with self._lock:
+                if "max_age_days" in args or "max_total_bytes" in args:
+                    self.artifact_policy = {
+                        "max_age_days": max(0, int(args.get("max_age_days", 0) or 0)),
+                        "max_total_bytes": max(0, int(args.get("max_total_bytes", 0) or 0)),
+                    }
+                    expired = self._artifact_sweep_locked()
+                else:
+                    expired = []
+                policy = dict(self.artifact_policy)
+            if expired:
+                self.emit("artifact.expired", data={"names": expired})
+            return ok({"policy": policy, "expired": expired})
 
         if cmd == "artifact.put":
             # The upload is chunked: the frames are bounded, so a file
@@ -6850,8 +6944,12 @@ class MockServer:
                     "updated": now,
                     "data": blob,
                 }
-            return ok({"name": name, "sha256": digest, "size": len(blob),
-                       "eof": True})
+                expired = self._artifact_sweep_locked()
+            reply = {"name": name, "sha256": digest, "size": len(blob), "eof": True}
+            if expired:
+                reply["expired"] = expired
+                self.emit("artifact.expired", data={"names": expired})
+            return ok(reply)
 
         if cmd == "artifact.get":
             name = str(args.get("name", ""))
@@ -7700,6 +7798,57 @@ class MockServer:
         return fail(f"unknown command {cmd!r}")
 
     # -- events ----------------------------------------------------------
+    def _fire_alerts(self, ev: Dict[str, Any]) -> None:
+        """The alert rules, mirrored from the Go hub's checkAlerts.
+
+        A matching rule posts its alert to the rule's webhook (when it
+        sets one) and announces an 'alert' event of its own.  The
+        cooldown is kept per rule name; an alert never triggers one.
+        """
+        if ev.get("kind") == "alert":
+            return
+        agent_id = str(ev.get("agent_id", "") or "")
+        data = ev.get("data") or {}
+        for rule in list(self.alerts):
+            if not isinstance(rule, dict):
+                continue
+            if str(rule.get("event", "") or "") not in ("", ev.get("kind")):
+                continue
+            prefix = str(rule.get("agent", "") or "")
+            if prefix and not agent_id.startswith(prefix):
+                continue
+            if str(rule.get("task_kind", "") or "") not in ("", str(data.get("kind", ""))):
+                continue
+            tag = str(rule.get("tag", "") or "")
+            if tag and tag not in ((self.agents.get(agent_id) or {}).get("tags") or []):
+                continue
+            name = str(rule.get("name", "") or "")
+            cooldown = float(rule.get("cooldown_s", 0) or 0)
+            now = _now()
+            with self._lock:
+                if cooldown > 0 and now - self._alert_fired.get(name, 0) < cooldown:
+                    continue
+                self._alert_fired[name] = now
+            url = str(rule.get("webhook", "") or "").strip()
+            if url:
+                payload = {"rule": name, "event": ev.get("kind"),
+                           "agent_id": agent_id, "task_id": ev.get("task_id", ""),
+                           "data": data, "time": now}
+
+                def _post(u: str = url, p: Dict[str, Any] = payload) -> None:
+                    try:
+                        req = urllib.request.Request(
+                            u, data=json.dumps(p).encode(),
+                            headers={"Content-Type": "application/json"})
+                        with urllib.request.urlopen(req, timeout=5) as resp:
+                            resp.read()
+                    except Exception:
+                        pass
+
+                threading.Thread(target=_post, daemon=True).start()
+            self.emit("alert", agent_id, task_id=str(ev.get("task_id", "")),
+                      data={"rule": name, "event": ev.get("kind"), "detail": data})
+
     def emit(
         self,
         kind: str,
@@ -7730,6 +7879,7 @@ class MockServer:
                 q.put_nowait(ev)
             except queue.Full:
                 pass
+        self._fire_alerts(ev)
         # The wires of the outside world are served last, after the
         # consoles, and never under the lock: a slow receiver keeps
         # nothing waiting.

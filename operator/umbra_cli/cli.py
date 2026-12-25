@@ -597,7 +597,8 @@ def _report_findings(tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 def run_task_and_wait(client: OperatorClient, console: Console, agent_id: str,
                       kind: str, task_args: Dict[str, Any], wait: bool,
                       timeout: float, as_json: bool,
-                      deadline: str = "", task_timeout: int = 0) -> None:
+                      deadline: str = "", task_timeout: int = 0,
+                      not_before: str = "") -> None:
     """Queue a task and, when asked, wait for its result.
 
     The deadline and the task timeout are the operator's promises: the
@@ -605,7 +606,8 @@ def run_task_and_wait(client: OperatorClient, console: Console, agent_id: str,
     out of time, so a stale piece of work never reaches a host.
     """
     task_id = client.submit(agent_id, kind, task_args,
-                            deadline=deadline, timeout=task_timeout)
+                            deadline=deadline, timeout=task_timeout,
+                            not_before=not_before)
     console.note_task(task_id, agent_id, kind, task_args)
     if as_json and not wait:
         emit({"task_id": task_id, "agent": agent_id, "kind": kind})
@@ -1371,7 +1373,8 @@ def run_search(client: OperatorClient, console: Console, args: Any) -> int:
         print("the needle was not written", file=sys.stderr)
         return 2
     payload = client.search_query(query, scope=args.scope,
-                                  agent_id=args.agent, limit=args.limit)
+                                  agent_id=args.agent, limit=args.limit,
+                                  kind=args.kind, state=args.state)
     if args.json:
         emit(payload)
         return 0
@@ -4397,6 +4400,10 @@ def build_parser() -> argparse.ArgumentParser:
     search_cmd.add_argument("--scope", default="all",
                             choices=["all", "tasks", "notes", "creds"])
     search_cmd.add_argument("--agent", default="", help="one host")
+    search_cmd.add_argument("--kind", default="",
+                            help="only tasks of this kind (tasks scope)")
+    search_cmd.add_argument("--state", default="",
+                            help="only tasks in this state (tasks scope)")
     search_cmd.add_argument("--limit", type=int, default=25)
     search_cmd.add_argument("--json", action="store_true")
 
@@ -4491,6 +4498,9 @@ def build_parser() -> argparse.ArgumentParser:
     task.add_argument("--timeout", type=float, default=120.0)
     task.add_argument("--deadline", default="",
                       help="when the task stops being worth running "
+                           "(RFC 3339 or a unix timestamp)")
+    task.add_argument("--not-before", default="",
+                      help="hold the task until this moment, then deliver it "
                            "(RFC 3339 or a unix timestamp)")
     task.add_argument("--task-timeout", type=int, default=0,
                       help="how long the task may run, in seconds")
@@ -5822,8 +5832,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             bulk_filter = parse_filter(args.filter)
             if bulk_agents or bulk_filter:
                 # The bulk path: one task, many agents.
+                extra = dict(bulk_filter)
+                if args.not_before:
+                    extra["not_before"] = args.not_before
                 rows = client.submit_bulk(kind, task_args,
-                                          agents=bulk_agents or None, **bulk_filter)
+                                          agents=bulk_agents or None, **extra)
                 for row in rows:
                     console.note_task(str(row.get("task_id", "")), str(row.get("agent_id", "")),
                                       kind, task_args)
@@ -5839,7 +5852,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 return 2
             task_id = client.submit(args.agent, kind, task_args,
                                     deadline=args.deadline,
-                                    timeout=args.task_timeout)
+                                    timeout=args.task_timeout,
+                                    not_before=args.not_before)
             console.note_task(task_id, args.agent, kind, task_args)
             if args.json and not args.wait:
                 emit({"task_id": task_id, "agent": args.agent, "kind": kind})

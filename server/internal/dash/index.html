@@ -482,6 +482,8 @@
     <h2>the box</h2>
     <form id="digForm" class="row">
       <input id="digNeedle" placeholder="the needle" autocomplete="off" />
+      <input id="digKind" placeholder="task kind" autocomplete="off" size="10" />
+      <input id="digState" placeholder="state" autocomplete="off" size="8" />
       <select id="digScope">
         <option value="all">everything</option>
         <option value="tasks">the tasks</option>
@@ -560,12 +562,12 @@
     <h2>alert rules</h2>
     <div class="scroll">
       <table id="alerts">
-        <thead><tr><th>name</th><th>event</th><th>tag</th><th>agent</th><th>task kind</th><th>cooldown</th></tr></thead>
+        <thead><tr><th>name</th><th>event</th><th>tag</th><th>agent</th><th>task kind</th><th>cooldown</th><th>webhook</th></tr></thead>
         <tbody></tbody>
       </table>
     </div>
     <form id="alertForm">
-      <input id="alertJson" placeholder='{"rules":[{"name":"offline","event":"agent.offline"}]}' size="60">
+      <input id="alertJson" placeholder='{"rules":[{"name":"offline","event":"agent.offline","webhook":"https://hook/x"}]}' size="60">
       <button type="submit">save</button>
     </form>
     <div class="note">The rules are kept by the server; the ones in the configuration file are what it starts with.</div>
@@ -1455,6 +1457,7 @@
         row.insertCell().textContent = rule.agent || "";
         row.insertCell().textContent = rule.task_kind || "";
         row.insertCell().textContent = rule.cooldown_sec || 0;
+        row.insertCell().textContent = rule.webhook || "";
       });
     });
   }
@@ -1710,13 +1713,18 @@
       out.textContent = "the needle was not written";
       return;
     }
+    var digArgs = {
+      query: needle,
+      scope: document.getElementById("digScope").value
+    };
+    var digKind = document.getElementById("digKind").value.trim();
+    if (digKind) { digArgs.kind = digKind; }
+    var digState = document.getElementById("digState").value.trim();
+    if (digState) { digArgs.state = digState; }
     api("/api/rpc", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cmd: "search.query", args: {
-        query: needle,
-        scope: document.getElementById("digScope").value
-      } })
+      body: JSON.stringify({ cmd: "search.query", args: digArgs })
     }).then(function (answer) {
       var data = answer.data || {};
       var lines = [];

@@ -78,6 +78,8 @@ var requirements = map[string]string{
 	"schedule.list":  Viewer,
 	// The alert rules are configuration: reading them is harmless.
 	"alerts.list": Viewer,
+	// Replacing them (and their webhooks) is an operator action.
+	"alerts.set": Operator,
 
 	// ---- state-changing on a host -------------------------------------
 	"task.submit":     Operator,
@@ -130,6 +132,8 @@ var requirements = map[string]string{
 	"artifact.put":    Operator,
 	"artifact.remove": Operator,
 	"artifact.push":   Operator,
+	// The retention policy decides what the store forgets.
+	"artifact.policy": Operator,
 
 	// ---- the credential vault -------------------------------------------
 	// Reading the shape of the material is harmless; taking the value out

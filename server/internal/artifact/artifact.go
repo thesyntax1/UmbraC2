@@ -85,11 +85,20 @@ type Entry struct {
 	Updated time.Time `json:"updated"`
 }
 
+// RetentionPolicy bounds the store: artifacts older than MaxAgeDays,
+// and the oldest artifacts once the total size passes MaxTotalBytes,
+// are removed by Sweep.  Zero values mean unlimited.
+type RetentionPolicy struct {
+	MaxAgeDays    int   `json:"max_age_days,omitempty"`
+	MaxTotalBytes int64 `json:"max_total_bytes,omitempty"`
+}
+
 // index is the on-disk manifest of the store.
 type index struct {
-	Version   int     `json:"version"`
-	Updated   string  `json:"updated"`
-	Artifacts []Entry `json:"artifacts"`
+	Version   int              `json:"version"`
+	Updated   string           `json:"updated"`
+	Artifacts []Entry          `json:"artifacts"`
+	Retention *RetentionPolicy `json:"retention,omitempty"`
 }
 
 // upload is an artifact that is still being written.
@@ -116,6 +125,9 @@ type Store struct {
 	mu      sync.RWMutex
 	entries map[string]Entry
 	pending map[string]*upload
+	// retention is the policy Sweep enforces; it rides in the index so
+	// a restart keeps the bounds the operators set.
+	retention RetentionPolicy
 }
 
 // Open opens (and creates) a store rooted at dir.
@@ -216,12 +228,19 @@ func (s *Store) load() error {
 		}
 		s.entries[e.Name] = e
 	}
+	if idx.Retention != nil {
+		s.retention = *idx.Retention
+	}
 	return nil
 }
 
 // save writes the index. The caller holds the lock.
 func (s *Store) save() {
 	idx := index{Version: 1, Updated: time.Now().UTC().Format(time.RFC3339)}
+	if s.retention.MaxAgeDays > 0 || s.retention.MaxTotalBytes > 0 {
+		pol := s.retention
+		idx.Retention = &pol
+	}
 	names := make([]string, 0, len(s.entries))
 	for name := range s.entries {
 		names = append(names, name)
@@ -500,6 +519,93 @@ func (s *Store) Remove(name string) error {
 	}
 	s.save()
 	return nil
+}
+
+// Retention returns the policy Sweep enforces.
+func (s *Store) Retention() RetentionPolicy {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.retention
+}
+
+// SetRetention replaces the policy and persists it with the index.
+func (s *Store) SetRetention(p RetentionPolicy) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p.MaxAgeDays < 0 {
+		p.MaxAgeDays = 0
+	}
+	if p.MaxTotalBytes < 0 {
+		p.MaxTotalBytes = 0
+	}
+	s.retention = p
+	s.save()
+}
+
+// Sweep removes what the retention policy no longer allows: artifacts
+// past the age bound first, then the oldest until the total size fits.
+// It returns the names removed.
+func (s *Store) Sweep() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.retention.MaxAgeDays <= 0 && s.retention.MaxTotalBytes <= 0 {
+		return []string{}
+	}
+	byAge := make([]Entry, 0, len(s.entries))
+	for _, e := range s.entries {
+		byAge = append(byAge, e)
+	}
+	sort.Slice(byAge, func(i, j int) bool { return byAge[i].Updated.Before(byAge[j].Updated) })
+	gone := make(map[string]bool)
+	if s.retention.MaxAgeDays > 0 {
+		cutoff := time.Now().UTC().Add(-time.Duration(s.retention.MaxAgeDays) * 24 * time.Hour)
+		for _, e := range byAge {
+			if e.Updated.Before(cutoff) {
+				gone[e.Name] = true
+			}
+		}
+	}
+	if s.retention.MaxTotalBytes > 0 {
+		total := int64(0)
+		for name, e := range s.entries {
+			if !gone[name] {
+				total += e.Size
+			}
+		}
+		for _, e := range byAge {
+			if total <= s.retention.MaxTotalBytes {
+				break
+			}
+			if gone[e.Name] {
+				continue
+			}
+			gone[e.Name] = true
+			total -= e.Size
+		}
+	}
+	removed := make([]string, 0, len(gone))
+	for _, e := range byAge {
+		if !gone[e.Name] {
+			continue
+		}
+		removed = append(removed, e.Name)
+		delete(s.entries, e.Name)
+		delete(s.pending, e.Name)
+		stillUsed := false
+		for _, other := range s.entries {
+			if other.SHA256 == e.SHA256 {
+				stillUsed = true
+				break
+			}
+		}
+		if !stillUsed {
+			_ = os.Remove(s.blobPath(e.SHA256))
+		}
+	}
+	if len(removed) > 0 {
+		s.save()
+	}
+	return removed
 }
 
 // writeBlob stores the bytes under their digest.

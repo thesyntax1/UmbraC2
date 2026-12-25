@@ -391,6 +391,11 @@ type Task struct {
 	// promise the operator made ("do this before the window closes") is
 	// kept by the server and not only by the beacon.
 	Deadline time.Time `json:"deadline,omitempty"`
+	// NotBefore is the moment before which the task must not be
+	// delivered.  The server holds it in the queue until then, so work
+	// can be queued for a window that has not opened yet.  Recurring
+	// work is a Schedule's business; this is one task, delayed once.
+	NotBefore time.Time `json:"not_before,omitempty"`
 	// TimeoutSec is how long the task may run, in seconds.  Zero means the
 	// server's own timeout applies.  A task with a timeout of its own is
 	// failed when the beacon does not answer within it.
@@ -1092,9 +1097,13 @@ func (s *Store) Candidates(agentID string, limit int) []*Task {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	candidates := make([]*Task, 0, 8)
+	now := time.Now().UTC()
 	for _, id := range s.order {
 		t := s.tasks[id]
 		if t == nil || t.AgentID != agentID || t.State != TaskQueued {
+			continue
+		}
+		if !t.NotBefore.IsZero() && t.NotBefore.After(now) {
 			continue
 		}
 		candidates = append(candidates, t)

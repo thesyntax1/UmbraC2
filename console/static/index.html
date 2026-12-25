@@ -579,7 +579,7 @@ const PANEL_DEFS = [
   ["silences", "silences", ["id", "agent", "until", "why"], []],
   ["onboard", "welcome packs", ["id", "name", "stages"], []],
   ["workflows", "workflows", ["id", "name", "steps", "state"], []],
-  ["alerts", "alert rules", ["id", "kind", "match", "state"], []],
+  ["alerts", "alert rules", ["name", "event", "tag", "agent", "task_kind", "cooldown_s", "webhook"], []],
   ["cases", "cases", ["id", "title", "state", "opened"], []],
   ["dossiers", "dossiers", ["agent", "host", "tasks", "first_seen"], []],
   ["notes", "notes", ["id", "agent", "text", "at"], []],
@@ -2873,7 +2873,7 @@ VIEWS.automation = (view) => areaPage(view, "Automation",
       rowsPanel("welcome packs", (p.onboard && p.onboard.rows) || [], ["id", "name", "stages"]),
       rowsPanel("hooks", (p.hooks && p.hooks.rows) || [], ["id", "url", "kinds", "state"]),
       rowsPanel("silences", (p.silences && p.silences.rows) || [], ["id", "agent", "until", "why"]),
-      rowsPanel("alert rules", (p.alerts && p.alerts.rows) || [], ["id", "kind", "match", "state"])),
+      rowsPanel("alert rules", (p.alerts && p.alerts.rows) || [], ["name", "event", "tag", "agent", "task_kind", "cooldown_s", "webhook"])),
     el("div", { class: "grid2" },
       actionPanel("workflow", cmdForm("workflow", { rpc: "workflow.list", after: draw })),
       actionPanel("schedule", cmdForm("schedule", { rpc: "schedule.add", after: draw })),
@@ -3243,11 +3243,12 @@ const stOutBytes = (d) => {
   return null;
 };
 async function stRun(agentId, kind, args) {
-  // deadline rides along empty: it is a declared field of the task
-  // command, and empty is how the CLI spells "no deadline" -- the
-  // server drops it before the wire, so the send stays honest.
+  // deadline and not_before ride along empty: they are declared fields
+  // of the task command, and empty is how the CLI spells "no deadline"
+  // and "deliver now" -- the server drops them before the wire, so the
+  // send stays honest.
   const r = await api("/api/command", { body: { command: "task", rpc: "task.submit",
-    args: { agent: agentId, kind, args, deadline: "" } } });
+    args: { agent: agentId, kind, args, deadline: "", not_before: "" } } });
   const tid = r && r.data && (r.data.task_id || r.data.id);
   if (!r || r.ok === false || !tid) throw new Error((r && r.error) || "the task was not queued");
   return tid;

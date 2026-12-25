@@ -649,10 +649,11 @@ Operator RPC commands, with the minimum role each requires:
 | `audit.verify` | operator | walk the chain of hashes of the ledger and say where it breaks. Optional `expect`: the head the operator carried from the outside, which the ledger must end with (`matched`); the answer also says how many `files` were walked, which generations are missing (`gaps`), and whether the ledger still agrees with its own `anchor` (`anchored`, `anchor_ok`) |
 | `chat.history` | viewer | recent chat |
 | `schedule.list` | viewer | recurring tasks |
-| `task.submit` | operator | queue a task; optional `deadline`, `timeout`, `source` (the shelf it came from) and `idem` (the key of a retried request: a second submission with the same key inside five minutes answers with the task the first made, `duplicate: true`) |
+| `task.submit` | operator | queue a task; optional `deadline`, `not_before` (hold it until then), `timeout`, `source` (the shelf it came from) and `idem` (the key of a retried request: a second submission with the same key inside five minutes answers with the task the first made, `duplicate: true`) |
 | `task.bulk` | operator | queue one task on many agents: `agents` (list) and/or `filter` |
 | `task.chain` | operator | queue a multi-stage task: `stages` is a list of `{kind, args}` |
 | `alerts.list` | viewer | the alert rules the server watches the event stream with |
+| `alerts.set` | operator | replace the alert rules (`rules`); a rule may carry a `webhook` that receives the fired alert as JSON |
 | `task.cancel` | operator | cancel a task (`TASK_CANCEL` if delivered) |
 | `task.retry` | operator | run a finished task again as a new task |
 | `task.ledger-dig` | viewer | the digest of the ledger of who asked: `entries`, `digest`, and the `first`/`last` line numbers, so two consoles can agree the queue they look at is the queue there is |
@@ -778,7 +779,8 @@ Operator RPC commands, with the minimum role each requires:
 | `team.sync` | viewer | full state snapshot for a console that joins late |
 | `team.handover` | viewer | the handover of the engagement: the inventory, the open work, the findings, the persistence, the sessions, the artefacts, the team and the last moves |
 | `stager.generate` | admin | build a stage-0 one-liner (it carries the agent PSK); `mode` is `download`, `store` (the beacon comes from the file store of the server), `offline` (the beacon travels inside the stager) or `shim` (the digest check on its own) |
-| `artifact.list` | viewer | the artifacts the server holds: name, size, digest |
+| `artifact.list` | viewer | the artifacts the server holds: name, size, digest; echoes the retention `policy` |
+| `artifact.policy` | operator | set the retention policy (`max_age_days`, `max_total_bytes`; `0` is unlimited) and sweep; answers the policy and the `expired` names |
 | `artifact.get` | viewer | read a chunk of a stored artifact: `offset`, `limit` |
 | `artifact.put` | operator | write a chunk into the store: `name`, `data` (bin), `offset`, `eof` |
 | `artifact.remove` | operator | delete an artifact from the store |
@@ -1759,6 +1761,7 @@ The kinds the server emits:
 | `agent.unpanic` | the host was told to carry on | `agent` |
 | `alert` | a rule of the server matched | `rule`, `event`, `detail` |
 | `alerts.changed` | the rules of the server were changed | `count` |
+| `artifact.expired` | the retention policy of the artifact store removed artifacts: too old, or past the size bound | `names` |
 | `alias.created` | a command of the namespace was saved | `name`, `kind`, `by`, `created` |
 | `alias.removed` | a command of the namespace was taken away | `name`, `removed` |
 | `beacon.error` | the host reported a frame level failure | `code`, `msg` |
