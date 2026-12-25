@@ -47,13 +47,13 @@ if [ "$rc" -ne 0 ]; then
         # unified diff are all there is.  Without this branch the
         # annotation says only that cargo fmt was unhappy.
         picked=$(strip <"$log" | grep -E '^Diff in ' | head -40)
-    elif strip <"$log" | grep -qE '^error|: error|undefined reference|: cannot open|ld returned|cannot find -l|multiple definition|relocation truncated|DSO missing'; then
+    elif strip <"$log" | grep -qE '^error|: error|undefined reference|: cannot open|ld returned|cannot find -l|multiple definition|relocation truncated|DSO missing|^[[:space:]]+-->'; then
         # Linker failures lead with the one-line "error: linking with
         # ..." summary; the undefined-reference lines that name the
         # missing symbol -- the part you can act on -- follow it and
         # match neither of the error shapes above, which is how a
         # missing -l sailed through as an unexplained exit 101.
-        picked=$(strip <"$log" | grep -E '^error|: error|undefined reference|: cannot open|ld returned|cannot find -l|multiple definition|relocation truncated|DSO missing' | head -40)
+        picked=$(strip <"$log" | grep -E '^error|: error|undefined reference|: cannot open|ld returned|cannot find -l|multiple definition|relocation truncated|DSO missing|^[[:space:]]+-->' | head -40)
     else
         picked=$(strip <"$log" | tail -20)
     fi
