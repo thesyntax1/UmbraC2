@@ -2515,6 +2515,17 @@
           pre.style.display = "block";
           prev.appendChild(pre);
         }
+        var saveRow = el("div", null, "toolrow");
+        saveRow.appendChild(elb("button", "save preview to loot", "", function () {
+          var text = r.text || "";
+          if (!text.trim()) { st.textContent = "nothing to save \u2014 the preview is empty"; return; }
+          var name = stampForName("file", a.id, "txt");
+          st.textContent = "saving preview to loot as " + name + "\u2026";
+          saveToLoot(name, encText(text)).then(function () {
+            st.textContent = "saved preview to loot as " + name + " (text as previewed)";
+          }).catch(function (err) { st.textContent = "save failed: " + err.message; });
+        }));
+        prev.appendChild(saveRow);
         st.textContent = p + " · task " + r.tid;
       }).catch(function (err) { st.textContent = "error: " + err.message; });
     }

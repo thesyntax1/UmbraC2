@@ -4264,7 +4264,7 @@ function stPivotPane(agentId) {
 // accepts); that works, but a multi-megabyte binary still belongs
 // in the CLI, where the file never leaves the operator's disk twice.
 
-function stagerPanel() {
+function stagerPanel(wire) {
   const out = el("pre", { class: "out", style: "display:none;max-height:360px;overflow:auto" });
   const status = el("span", { class: "sub" },
     "download needs url + sha256 · store needs the store name · offline needs the beacon file below · shim checks the digest it pulls");
@@ -4288,6 +4288,7 @@ function stagerPanel() {
   const s3RgIn = el("input", { placeholder: "s3 region" });
   const wsPathIn = el("input", { placeholder: "websocket path" });
   const fileIn = el("input", { type: "file" });
+  if (wire) Object.assign(wire, { platformSel, transportSel, modeSel, storeIn, storeBaseIn });
   let lastScript = "";
   let lastName = "";
   async function generate() {
@@ -4572,6 +4573,54 @@ function stTokensPane(agentId) {
       status, box, out));
 }
 
+// The deployment chain, in one place: put a beacon binary into
+// the server's file store, then generate the stager that pulls
+// it from there.  Listeners themselves are server configuration
+// (there is no listener RPC), so the chain starts at the store:
+// the stored name is handed to the stager panel below through
+// the shared wire object, which is then one click from rendering
+// a store-mode stager.  The upload chunks at 256 KiB with
+// offset/eof -- the same shape the dash uses -- so the beacon
+// does not travel as one giant JSON string.
+
+function deployPanel(wire) {
+  const status = el("span", { class: "sub" },
+    "store a beacon binary, then generate its stager below (mode: store)");
+  const fileIn = el("input", { type: "file" });
+  const nameIn = el("input", { placeholder: "store name (blank = file name)" });
+  async function store() {
+    const f = fileIn.files && fileIn.files[0];
+    if (!f) { status.textContent = "choose the beacon file first"; return; }
+    const name = nameIn.value.trim() || f.name;
+    const buf = new Uint8Array(await f.arrayBuffer());
+    const CH = 256 * 1024;
+    status.textContent = "storing " + name + " (" + stHuman(buf.length) + ")…";
+    try {
+      for (let off = 0; ; off += CH) {
+        const end = Math.min(buf.length, off + CH);
+        const last = end >= buf.length;
+        const part = buf.subarray(off, end);
+        const r = await artCall("artifact.put", { name, offset: off, eof: last,
+          data: { base64: stB64(part), bytes: part.length } });
+        if (r && r.ok === false) throw new Error(r.error || "the store refused a chunk");
+        if (last) break;
+      }
+      if (wire) {
+        if (wire.modeSel) wire.modeSel.value = "store";
+        if (wire.storeIn) wire.storeIn.value = name;
+      }
+      status.textContent = "stored " + name + " (" + stHuman(buf.length)
+        + ") — the stager panel below is set to store mode with this name; pick platform/transport there and generate";
+    } catch (e) { status.textContent = "store failed: " + e.message; }
+  }
+  return panel("store a beacon",
+    el("div", { class: "body" },
+      el("div", { class: "row", style: "margin-bottom:6px" },
+        fileIn, nameIn,
+        el("button", { class: "btn", onclick: store }, "store beacon")),
+      status));
+}
+
 // Loot: what the team server's artifact store holds.  Every send rides the
 // catalogue's `artifact` command; name/agent/path ride along even when an
 // rpc does not need them, because the catalogue declares them for the
@@ -4843,6 +4892,7 @@ VIEWS.listeners = (view) => areaPage(view, "Listeners & transports",
       inspect: r.inspect ? "yes" : "no",
     }));
     const agents = agentsOf(p);
+    const stageWire = {};
     const online = agents.filter((a) => a.state === "online").length;
     const arch = panel("the road home",
       el("div", { class: "row mono", style: "gap:8px;flex-wrap:wrap" },
@@ -4868,7 +4918,8 @@ VIEWS.listeners = (view) => areaPage(view, "Listeners & transports",
         routesBox,
         actionPanel("set a route (failover)", form(p, draw, "transport", "transport.set"))),
       redirectorBuilder(),
-      stagerPanel(),
+      deployPanel(stageWire),
+      stagerPanel(stageWire),
       el("div", { class: "note", style: "margin-top:12px" },
         "Fallback is an ordered list: primary first, then each fallback in turn. Front names the host the "
         + "http/ws traffic presents (domain fronting); inspect lets the server look inside the path it is "
@@ -5206,7 +5257,19 @@ VIEWS.agent = (view) => {
       pre.textContent = stools.preview.length > 20000
         ? stools.preview.slice(0, 20000) + "\n… truncated in the browser; download for the whole file"
         : stools.preview;
-      prevBox.append(el("div", { class: "sub mono", style: "margin:8px 0 4px" }, stools.previewName), pre);
+      const saveBtn = el("button", { class: "btn", style: "margin:0 0 6px 8px", onclick: async () => {
+        const bytes = new TextEncoder().encode(stools.preview);
+        const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+        const base = (stools.previewName.split("\u00b7")[1] || "file").trim().replace(/[^\w.\-]+/g, "_") || "file";
+        const name = base + "-" + stamp + ".txt";
+        try {
+          const r = await artCall("artifact.put", { name, data: { base64: stB64(bytes), bytes: bytes.length }, eof: true });
+          if (r && r.ok === false) throw new Error(r.error || "the store refused it");
+          stools.fileStatus = "saved preview to loot as " + name + " (" + stHuman(bytes.length) + ", text as previewed)";
+        } catch (e) { stools.fileStatus = "save failed: " + e.message; }
+        render();
+      } }, "save preview to loot");
+      prevBox.append(el("div", { class: "sub mono", style: "margin:8px 0 4px" }, stools.previewName, saveBtn), pre);
     }
     function uploadRow() {
       const fileIn = el("input", { type: "file" });

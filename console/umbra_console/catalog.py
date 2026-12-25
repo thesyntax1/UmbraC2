@@ -714,7 +714,7 @@ _CLI_ONLY = {"json", "quiet", "verbose", "timeout", "wait", "yes", "no-input",
              "kind_flag",
              # `artifact`'s wire bytes: the CLI reads them from --file, the
              # browser sends them in the body (see build())
-             "data", "eof"}
+             "data", "eof", "offset"}
 
 
 def _subparsers(parser: argparse.ArgumentParser):
@@ -873,7 +873,7 @@ def build(parser: argparse.ArgumentParser) -> List[Command]:
     # field; the browser's bytes arrive in the request body instead.
     # Declare the wire fields here so the catalogue -- which validates
     # what the console sends -- is the thing that says artifact.put
-    # carries {name, data, eof}.  They ride in _CLI_ONLY: no form draws a
+    # carries {name, data, eof, offset}.  They ride in _CLI_ONLY: no form draws a
     # text box for binary data, and the loot page's sends keep naming
     # only the fields the store reads.  Args, not options: the CLI has no
     # such flags, and test_every_flag_in_the_catalogue_exists_in_the_cli
@@ -886,6 +886,10 @@ def build(parser: argparse.ArgumentParser) -> List[Command]:
             command.args.append(Arg(
                 dest="eof", required=False,
                 help="this chunk ends the artifact (a one-shot put ends it)"))
+            command.args.append(Arg(
+                dest="offset", required=False,
+                help="byte offset of this chunk in a chunked put (0 starts a "
+                     "fresh upload); a one-shot put omits it"))
     # Declaration order, then anything the pseudo-actions did not name.
     counts: Dict[str, int] = {}
     for command in commands:

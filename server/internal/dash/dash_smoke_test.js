@@ -599,6 +599,21 @@ async function main() {
   check("become queues token{mode:become,pid}",
     !!became && became.args.pid === 1180, JSON.stringify(became));
 
+  // Files: preview a file, then save the preview to loot.
+  const notesBtn = findAll(pane, (e) => e.tagName === "BUTTON"
+    && e.textContent.indexOf("notes.txt") >= 0)[0] || null;
+  check("file row button exists", !!notesBtn);
+  if (notesBtn) notesBtn.dispatch("click");
+  await settle();
+  check("file click queues a cat task", !!lastSubmission("cat"),
+    "kinds seen: " + submissions.map((s) => s.kind).join(","));
+  const savePrev = findButton(pane, "save preview to loot");
+  check("preview carries a save-to-loot action", !!savePrev);
+  if (savePrev) savePrev.dispatch("click");
+  await settle();
+  const putCall = rpcCalls.filter((c) => c.cmd === "artifact.put")[0] || null;
+  check("save preview queues artifact.put", !!putCall, JSON.stringify(putCall));
+
   console.log(failures === 0
     ? "DASH SMOKE PASS (" + checks + " checks, " + submissions.length + " tasks queued)"
     : "DASH SMOKE FAIL (" + failures + "/" + checks + " checks failed)");
