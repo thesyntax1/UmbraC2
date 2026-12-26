@@ -228,6 +228,38 @@ jobs:
           timeout 20 ./target/release/umbra-beacon --selftest --server 127.0.0.1:1 || true
           ./target/release/umbra-beacon --version
 
+  e2e:
+    # The real loop with no mocks in it: the Go team server and the Rust
+    # beacon built on this runner, a beacon checking in over TCP, and
+    # shell/sysinfo tasks driven through the operator protocol with
+    # their executed output asserted.  The Python suite proves the
+    # protocol against the mock; this job proves the two shipped
+    # implementations speak it to each other.
+    name: e2e (go server + rust beacon, the real loop)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4           # zizmor: ignore[unpinned-uses]
+      - uses: actions/setup-go@v5           # zizmor: ignore[unpinned-uses]
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - uses: dtolnay/rust-toolchain@stable # zizmor: ignore[unpinned-uses]
+      - uses: actions/setup-python@v5       # zizmor: ignore[unpinned-uses]
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: test dependencies (hashed lock, as protocol)
+        run: python -m pip install --require-hashes -r requirements-dev.lock
+      - name: build the server and the beacon
+        run: |
+          (cd server && go build -trimpath -o /tmp/umbra-server ./cmd/umbra-server)
+          (cd implant/rust && cargo build --release --locked)
+      - name: the real loop (tools/e2e_probe.py)
+        run: |
+          python3 tools/e2e_probe.py --beacon implant/rust/target/release/umbra-beacon \
+            --server-bin /tmp/umbra-server
+
   rust-macos:
     name: rust beacon (the macOS target compiles)
     # A real mac, not a Linux box with clang aimed at the target: ring
