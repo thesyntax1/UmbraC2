@@ -14,7 +14,7 @@ description: >
   technique class, other implants, and future builds.
 references:
   - docs/SECURITY.md (Sleep masking (Ekko-class))
-  - implant/rust/src/beacon.rs (sleep_hide: why this build does not mask)
+  - implant/rust/src/beacon.rs (sleep_hide, why this build does not mask)
   - implant/rust/src/evasion.rs
 author: UmbraC2 defence pack
 date: 2026/10/26

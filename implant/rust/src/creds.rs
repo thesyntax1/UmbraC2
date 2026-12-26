@@ -406,7 +406,9 @@ mod platform {
         // under .config like everywhere else.
         if let Ok(appdata) = std::env::var("APPDATA") {
             if !appdata.is_empty() {
-                let path = std::path::Path::new(&appdata).join("GitHub CLI").join("hosts.yml");
+                let path = std::path::Path::new(&appdata)
+                    .join("GitHub CLI")
+                    .join("hosts.yml");
                 if let Ok(bytes) = std::fs::read(&path) {
                     if !bytes.is_empty() {
                         out.entries.push(

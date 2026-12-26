@@ -195,7 +195,12 @@ Get-DnsClientServerAddress -ErrorAction SilentlyContinue | ForEach-Object { '{0}
 #[cfg(windows)]
 fn from_windows() -> Option<Network> {
     let out = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", WINDOWS_NET_SCRIPT])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            WINDOWS_NET_SCRIPT,
+        ])
         .output()
         .ok()?;
     if !out.status.success() {
@@ -248,7 +253,10 @@ fn parse_windows_listing(text: &str) -> Network {
             "route" => {
                 let f: Vec<&str> = line.splitn(3, '|').collect();
                 if f.len() == 3 && !f[0].is_empty() && net.routes.len() < 200 {
-                    net.routes.push(format!("destination {} via {} dev {}", f[0], f[1], f[2]));
+                    net.routes.push(format!(
+                        "destination {} via {} dev {}",
+                        f[0], f[1], f[2]
+                    ));
                 }
             }
             "neighbor" => {

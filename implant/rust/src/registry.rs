@@ -81,7 +81,11 @@ pub fn string_value(hive_name: &str, key_path: &str, value_name: &str) -> Option
     unsafe { sys::RegCloseKey(handle) };
     let text = out.ok()?;
     let prefix = format!("{value_name} = ");
-    let value = text.strip_prefix(prefix.as_str()).unwrap_or(&text).trim().to_string();
+    let value = text
+        .strip_prefix(prefix.as_str())
+        .unwrap_or(&text)
+        .trim()
+        .to_string();
     if value.is_empty() {
         None
     } else {
