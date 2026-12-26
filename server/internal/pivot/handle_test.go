@@ -316,6 +316,12 @@ func TestAnAgentThatRefusesIsAnsweredAndTheClientIsClosed(t *testing.T) {
 func TestAHalfCloseTravels(t *testing.T) {
 	rig := newPivotRig(t, Options{})
 	closed := make(chan string, 1)
+	// gotData is the synchronisation the half-close relies on: before
+	// it, the client has written into a void and the handler is free
+	// to error out and close the socket, which turns the client's
+	// CloseWrite into "transport endpoint is not connected" — a race
+	// the suite kept losing under load.
+	gotData := make(chan struct{}, 1)
 	go func() {
 		var stream string
 		for {
@@ -334,6 +340,10 @@ func TestAHalfCloseTravels(t *testing.T) {
 				if id, _ := body["stream"].(string); id == stream {
 					_ = rig.agent.write(wire.MsgTunnelData,
 						upk.Map{"stream": stream, "data": []byte("the answer")})
+					select {
+					case gotData <- struct{}{}:
+					default:
+					}
 				}
 			case wire.MsgTunnelClose:
 				if id, _ := body["stream"].(string); id == stream {
@@ -345,6 +355,14 @@ func TestAHalfCloseTravels(t *testing.T) {
 	conn := rig.dial(t)
 	if _, err := conn.Write([]byte("the request")); err != nil {
 		t.Fatalf("write: %v", err)
+	}
+	// Only half-close once the agent has the request: from here on the
+	// handler is parked in its read, and the close can only mean the
+	// one thing being tested.
+	select {
+	case <-gotData:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the request never reached the agent")
 	}
 	if err := conn.(*net.TCPConn).CloseWrite(); err != nil {
 		t.Fatalf("half-close: %v", err)
