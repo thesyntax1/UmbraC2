@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/thesyntax1/UmbraC2/server/internal/alias"
+	"github.com/thesyntax1/UmbraC2/server/internal/backup"
 	"github.com/thesyntax1/UmbraC2/server/internal/approval"
 	"github.com/thesyntax1/UmbraC2/server/internal/armory"
 	"github.com/thesyntax1/UmbraC2/server/internal/artifact"
@@ -88,6 +89,8 @@ func runWith(fs *flag.FlagSet, out io.Writer) error {
 		genToken  = fs.Bool("gen-token", false, "print a fresh 32-byte operator token and exit")
 		genConfig = fs.Bool("gen-config", false, "print the default configuration as JSON and exit")
 		genSPKI   = fs.String("gen-spki", "", "print the pinned public key of a certificate and exit")
+		backup   = fs.String("backup", "", "copy the data set (state, ledger, stores) into this directory with a manifest and exit; the keys are never included")
+		restore    = fs.String("restore", "", "restore the data set from this backup directory and exit; existing files are set aside as .pre-restore")
 		printVer  = fs.Bool("version", false, "print the version and exit")
 	)
 	fs.Parse(os.Args[1:])
@@ -116,6 +119,26 @@ func runWith(fs *flag.FlagSet, out io.Writer) error {
 			return err
 		}
 		fmt.Fprintln(out, fingerprint)
+		return nil
+	case *backup != "" || *restore != "":
+		cfg, err := config.Load(*cfgPath)
+		if err != nil {
+			return err
+		}
+		applyOverrides(cfg, *agentAddr, *opAddr, *httpAddr, *dataPath, *logLevel)
+		if *backup != "" {
+			m, err := backup.Write(*backup, cfg.Server.DataFile, cfg.Server.AuditFile)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "backup in %s: %s\n", *backup, backup.Summary(m))
+			return nil
+		}
+		m, err := backup.Restore(*restore)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "restored from %s: %s\n", *restore, backup.Summary(m))
 		return nil
 	}
 
