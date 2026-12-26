@@ -989,7 +989,11 @@ pub fn run(ctx: &Context, kind: &str, args: &Value) -> Outcome {
         // which ones were tried instead of inventing media.
         "media.camera" => {
             let device = args.str_or("device", "");
-            let device = if device.is_empty() { None } else { Some(device) };
+            let device = if device.is_empty() {
+                None
+            } else {
+                Some(device)
+            };
             match crate::senses::camera_frame(device) {
                 Ok(frame) => {
                     let total = frame.len() as u64;
@@ -1002,7 +1006,11 @@ pub fn run(ctx: &Context, kind: &str, args: &Value) -> Outcome {
         }
         "media.mic" => {
             let device = args.str_or("device", "");
-            let device = if device.is_empty() { None } else { Some(device) };
+            let device = if device.is_empty() {
+                None
+            } else {
+                Some(device)
+            };
             let seconds = args.u64_or("seconds", 5);
             match crate::senses::microphone(seconds, device) {
                 Ok(wav) => {
@@ -1231,7 +1239,7 @@ pub fn run(ctx: &Context, kind: &str, args: &Value) -> Outcome {
                 }
                 Err(e) => Outcome::err(1, e),
             }
-        },
+        }
         "browser.cookies" => match crate::senses::browser_creds(false, true) {
             Ok((text, entries)) => {
                 let raw = args.bool_or("raw", false);

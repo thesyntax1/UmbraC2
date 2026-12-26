@@ -1261,4 +1261,3 @@ func runCaptureTool(name string, args []string, timeout time.Duration) ([]byte, 
 	}
 	return out, true
 }
-

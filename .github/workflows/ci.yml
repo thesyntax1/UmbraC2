@@ -158,8 +158,6 @@ jobs:
           unformatted="$(gofmt -l .)"
           if [ -n "$unformatted" ]; then
             echo "::error::these files need gofmt: $unformatted"
-            diff="$(gofmt -d internal/beacon/senses.go | head -n 70)"
-            echo "::error::GOFMT-TEMP $(printf %s "$diff" | paste -sd'|' | sed 's/%/%25/g')"
             exit 1
           fi
       - name: vet
@@ -202,12 +200,7 @@ jobs:
       # annotation/artifact channels back were lossy at this
       # size), after which the step goes quiet on a clean tree.
       - name: rustfmt
-        run: |
-          diff="$(cargo fmt --all -- --check 2>&1 | head -n 70)"
-          if [ -n "$diff" ]; then
-            echo "::error::RUSTFMT-TEMP $(printf %s "$diff" | paste -sd'|' | sed 's/%/%25/g')"
-            exit 1
-          fi
+        run: sh ../../scripts/ci_tail.sh cargo fmt --all -- --check
       - name: clippy
         run: sh ../../scripts/ci_tail.sh cargo clippy --all-targets ${{ matrix.features }}
       # A lock file is the difference between "the tests passed" and "the same

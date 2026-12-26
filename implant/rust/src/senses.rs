@@ -685,7 +685,10 @@ fn microphone_arecord(_secs: u64) -> Option<Vec<u8>> {
 /// The capture format and input of the camera, ffmpeg-shaped.
 #[cfg(target_os = "macos")]
 fn camera_input(device: Option<&str>) -> (String, String) {
-    ("avfoundation".to_string(), device.unwrap_or("0").to_string())
+    (
+        "avfoundation".to_string(),
+        device.unwrap_or("0").to_string(),
+    )
 }
 
 /// The capture format and input of the camera, ffmpeg-shaped.
@@ -1133,7 +1136,10 @@ fn browser_files() -> Vec<(String, PathBuf)> {
 fn browser_cookie_files() -> Vec<(String, PathBuf)> {
     let mut out: Vec<(String, PathBuf)> = Vec::new();
     for (name, profile) in chromium_profile_dirs() {
-        for candidate in [profile.join("Cookies"), profile.join("Network").join("Cookies")] {
+        for candidate in [
+            profile.join("Cookies"),
+            profile.join("Network").join("Cookies"),
+        ] {
             if candidate.exists() {
                 out.push((name.clone(), candidate));
             }
