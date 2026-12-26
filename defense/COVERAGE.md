@@ -44,7 +44,7 @@ reading files, and it would fire on every process on every host.
 | `ext` | partial | umbra_process_injection | Sysmon 8 | sigma: eql, esql, lucene, splunk | a module mapped into the beacon; the load itself leaves no file |
 | `wasm` | blind | — | — | — | an interpreter inside the beacon: no syscall, no file, no log |
 | `script` | **covered** | umbra_staged_copy | Sysmon 1 | sigma: eql, esql, lucene, splunk | an interpreter started by the staged copy |
-| `shellcode` | partial | umbra_process_injection | Sysmon 8 | sigma: eql, esql, lucene, splunk | the allocation and the thread are visible; the bytes are not |
+| `shellcode` | partial | umbra_process_injection | Sysmon 8 | sigma: eql, esql, lucene, splunk | the allocation and the thread are visible (on Unix: the PROT_EXEC anonymous mapping in /proc/self/maps); the bytes are not |
 | `inject` | **covered** | umbra_process_injection | Sysmon 8 | sigma: eql, esql, lucene, splunk | allocate, write, create a remote thread |
 | `creds` | **covered** | umbra_credential_access | Sysmon 10 | sigma: eql, esql, lucene, splunk | lsass read and vault enumeration |
 | `token` | partial | umbra_credential_access | Sysmon 10 | sigma: eql, esql, lucene, splunk | the token operations follow a credential read |

@@ -488,7 +488,7 @@ Task kinds understood by the reference implants:
 | `ext` | `name`, `data` (bin, module), `args` (map), `manifest` | in-memory extension execution; the loader is named by the manifest (§7.2j) |
 | `wasm` | `name`, `data` (bin, webassembly module), `args` (map), `manifest` | the webassembly module runs in the interpreter: its output + its exit code |
 | `script` | `name`, `data` (bin, the script), `args` (map), `manifest` | the script runs in the sandbox: its log + its exit code |
-| `shellcode` | `name`, `data` (bin, the machine code), `args` (map), `manifest` | the shellcode runs in an executable page: its output + its exit code |
+| `shellcode` | `name`, `data` (bin, the machine code), `args` (map), `manifest` | the shellcode runs in an executable page (VirtualAlloc on Windows, an mmap-ed W^X page on Linux/macOS): its output + its exit code |
 | `inject` | `pid`, `mode` (`inject`/`migrate`/`reflect`), optional `data` (bin, PE) | process injection / migration / reflective load; with `mode: migrate` the arguments are `pid` (a process that runs) or `spawn` (a program the implant starts), optional `args` (list), `out` (the implant leaves its own process) and `resume` (the original program keeps running) |
 | `creds` | `mode` (`vault`/`dpapi`/`lsass`/`local`/`all`), optional `raw` | the credential material of the host, one record per piece of material (§7.2i) |
 | `token` | `mode` (`list`/`impersonate`/`become`/`restore`), optional `pid`, optional `session` | the tokens of the host, or the identity the implant became (§7.2i) |
@@ -504,7 +504,7 @@ Task kinds understood by the reference implants:
 | `session.input` | `session`, `data` (text or bin) | writes to an open session |
 | `session.close` | `session` | closes a session and ends its task |
 | `keylog` | `seconds` (Windows), `action` (phone) | the pressed keys, streamed as partial results; on the phone the typed text the accessibility service sees |
-| `screenshot` | — | the screen as a picture file (BMP on the desktop, JPEG on the phone) |
+| `screenshot` | — | the screen as a picture file; the result's `format` field names the encoding the platform captured (BMP on Windows, PNG on macOS, XWD or PNG on Linux depending on the answering tool, JPEG on the phone) |
 | `clipboard` | — | the text on the clipboard (on the phone the platform may refuse a background reader) |
 | `triage` | `path` | the size, the digest, the format and the entropy of a file |
 | `find` | `path`, `name` (glob or substring), `content`, `max` | the files that match |
@@ -1240,7 +1240,7 @@ everything: the list did not exist in the first version of the framework.
 |---|---|---|
 | `coff` | the COFF loader | the object is mapped into the memory of the implant |
 | `pe` | the reflective loader | the image is mapped and its entry point is called |
-| `shellcode` | the shellcode loader | the code is copied into an executable page; the module is position independent and receives a pointer to its context |
+| `shellcode` | the shellcode loader | the code is copied into an executable page (VirtualAlloc on Windows; on Unix an anonymous mmap flipped read-write to read-execute with mprotect, so W^X holds and a kernel that refuses PROT_EXEC gets a loud refusal); the module is position independent and receives a pointer to its context |
 | `wasm` | the webassembly interpreter | a small subset: `i32`/`i64`, one memory, the arithmetic, the loads and the stores, `block`/`loop`/`if`/`br` |
 | `script` | the script dialect | integers and strings, `var`, `if`, `while`, `log`, `call` and `exit` |
 

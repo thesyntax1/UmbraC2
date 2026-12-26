@@ -180,6 +180,23 @@ impl Report {
 /// The pivot is the machine the task was handed to: it holds the network
 /// path to the target, so the command is driven from there.
 pub fn execute(request: &Request) -> Result<Report, String> {
+    // The pivot drives the remote host with the tools of its own
+    // platform.  WMI, SMB service creation, WinRM and DCOM are driven by
+    // wmic, sc, winrs and schtasks -- Windows binaries that do not exist
+    // on a Linux or macOS pivot, where running their command lines would
+    // only produce "command not found" dressed as a report.  Such a
+    // pivot refuses the protocol by name; SSH, which every pivot has,
+    // runs everywhere.
+    #[cfg(not(windows))]
+    {
+        if matches!(request.protocol.as_str(), WMI | SMB | WINRM | DCOM | LDAP) {
+            return Err(format!(
+                "remote: {} execution is driven from a Windows pivot \
+                 (this host has no wmic, sc, winrs or schtasks)",
+                request.protocol
+            ));
+        }
+    }
     let command = command(request)?;
     let outcome = crate::task::shell(&command, request.timeout);
     let mut report = Report {
@@ -345,6 +362,13 @@ mod tests {
         let cmd = command(&request(SMB, "web01", "ipconfig")).unwrap();
         assert!(cmd.contains("sc \\\\web01 create"));
         assert!(cmd.contains("sc \\\\web01 delete"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_unix_pivot_refuses_windows_protocols_loudly() {
+        let err = execute(&request(WMI, "dc01", "whoami")).unwrap_err();
+        assert!(err.contains("Windows pivot"), "{err}");
     }
 
     #[test]

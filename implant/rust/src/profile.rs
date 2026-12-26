@@ -729,6 +729,12 @@ fn check_services() -> Vec<Finding> {
 }
 
 /// The installed software.
+///
+/// Debian's status file is read directly (it is the package manager's own
+/// record, and reading it needs no process).  A host without dpkg answers
+/// through its own manager instead: rpm, pacman or apk.  Each manager
+/// names itself in the source, so the operator always knows whose word
+/// the list is.
 #[cfg(unix)]
 fn check_software() -> Vec<Finding> {
     let mut out = Vec::new();
@@ -751,6 +757,43 @@ fn check_software() -> Vec<Finding> {
                 name.clear();
                 version.clear();
             }
+        }
+    }
+    if !out.is_empty() {
+        return out;
+    }
+    // The other managers, in the order a host is likely to have one.
+    // Each line is "name version" (rpm, pacman) or "name-version" (apk).
+    for (command, source) in [
+        ("rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE}\n'", "rpm -qa"),
+        ("pacman -Q", "pacman -Q"),
+        ("apk info -v", "apk info -v"),
+    ] {
+        let text = capture(command);
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let (name, detail) = match line.split_once(' ') {
+                Some((name, version)) => (name.to_string(), format!("version {version}")),
+                None => match line.rsplit_once('-') {
+                    Some((name, version)) if !name.is_empty() && !version.is_empty() => {
+                        (name.to_string(), format!("version {version}"))
+                    }
+                    _ => (line.to_string(), "installed".to_string()),
+                },
+            };
+            out.push(Finding {
+                kind: "software".to_string(),
+                name,
+                detail,
+                severity: SEV_INFO.to_string(),
+                source: source.to_string(),
+            });
+        }
+        if !out.is_empty() {
+            break;
         }
     }
     out

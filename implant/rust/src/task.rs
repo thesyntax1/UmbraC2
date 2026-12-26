@@ -1281,8 +1281,12 @@ pub fn run(ctx: &Context, kind: &str, args: &Value) -> Outcome {
             Ok(text) => Outcome::ok(text.into_bytes()),
             Err(e) => Outcome::err(1, e),
         },
-        "screenshot" => match crate::desktop::screen() {
-            Ok(data) => Outcome::ok(data).with("format", upk::s("bmp")),
+        "screenshot" => match crate::desktop::screen_with_format() {
+            // The format is the one the platform's capture actually
+            // produced (bmp on Windows, png on macOS, the answering
+            // tool's format on Linux): the operator is never told one
+            // format and handed another's bytes.
+            Ok((data, format)) => Outcome::ok(data).with("format", upk::s(format)),
             Err(e) => Outcome::err(1, e),
         },
         "clipboard" => match crate::desktop::clipboard() {

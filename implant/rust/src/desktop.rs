@@ -113,7 +113,8 @@ mod sys {
     pub const CF_UNICODETEXT: UINT = 13;
 }
 
-/// The capture of the screen, as a BMP file.
+/// The capture of the screen, as a BMP file: the format is `bmp`, and the
+/// caller is told so through [`screen_with_format`].
 #[cfg(windows)]
 pub fn screen() -> Result<Vec<u8>, String> {
     use std::os::raw::c_void;
@@ -184,6 +185,12 @@ pub fn screen() -> Result<Vec<u8>, String> {
         }
         Ok(bmp(width, height, &buffer))
     }
+}
+
+/// The capture on Windows, and its format (always `bmp`).
+#[cfg(windows)]
+pub fn screen_with_format() -> Result<(Vec<u8>, &'static str), String> {
+    Ok((screen()?, "bmp"))
 }
 
 /// Wrap the raw bits of a capture in a BMP file.
@@ -521,11 +528,25 @@ fn describe(vk: u16) -> String {
 /// The capture of the screen, on Linux.
 ///
 /// Four ways in, in the order of how little they need: xwd (X11, part of the
-/// server), ImageMagick's import, gnome-screenshot, and grim (Wayland).  Each
-/// writes a temporary file that is read and removed at once, so the disk keeps
-/// nothing of the picture.
+/// server), ImageMagick's import, gnome-screenshot, and grim (Wayland's
+/// compositor), which writes a PNG.  Each writes a temporary file that is
+/// read and removed at once, so the disk keeps nothing of the picture.
+///
+/// The format therefore depends on which tool answered, and the caller is
+/// told (xwd, xwd, png, png) through [`screen_with_format`]: an operator
+/// must never be handed a label that says one format and bytes of another.
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn screen() -> Result<Vec<u8>, String> {
+    Ok(screen_with_format()?.0)
+}
+
+/// The capture on Linux, and the format it was captured in.
+///
+/// `screen` keeps the old signature for the streaming path (which only
+/// needs the bytes); the task path uses this so the format it reports is
+/// the format it captured.
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn screen_with_format() -> Result<(Vec<u8>, &'static str), String> {
     let mut tried: Vec<&str> = Vec::new();
     let path = std::env::temp_dir().join(format!("umbra-screen-{}.xwd", std::process::id()));
     let target = path.to_string_lossy().to_string();
@@ -537,6 +558,14 @@ pub fn screen() -> Result<Vec<u8>, String> {
     ];
     for (tool, args) in attempts {
         tried.push(tool);
+        // The capture is reported in the format its tool actually wrote:
+        // xwd and import produce XWD, gnome-screenshot and grim produce
+        // PNG.  Naming the tool here, in the one place that ran it, is what
+        // keeps the label honest on every branch.
+        let format = match tool {
+            "xwd" | "import" => "xwd",
+            _ => "png",
+        };
         let ok = matches!(
             std::process::Command::new(tool).args(&args).output(),
             Ok(out) if out.status.success()
@@ -545,7 +574,7 @@ pub fn screen() -> Result<Vec<u8>, String> {
             if let Ok(data) = std::fs::read(&path) {
                 let _ = std::fs::remove_file(&path);
                 if !data.is_empty() {
-                    return Ok(data);
+                    return Ok((data, format));
                 }
             }
         }
@@ -878,6 +907,12 @@ pub fn screen() -> Result<Vec<u8>, String> {
     let data = std::fs::read(&path).map_err(|e| format!("the capture could not be read: {e}"))?;
     let _ = std::fs::remove_file(&path);
     Ok(data)
+}
+
+/// The capture on macOS, and its format (always `png`).
+#[cfg(target_os = "macos")]
+pub fn screen_with_format() -> Result<(Vec<u8>, &'static str), String> {
+    Ok((screen()?, "png"))
 }
 
 /// The text on the clipboard.

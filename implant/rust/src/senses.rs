@@ -53,19 +53,6 @@ fn run(cmd: &str, timeout_secs: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&outcome.out).to_string())
 }
 
-/// Run a command and return its bytes.
-///
-/// The capture of the screen is binary, so the error stream is thrown
-/// away before the command runs: a warning of the tool in the middle of
-/// a picture would corrupt it.
-fn run_bytes(cmd: &str, timeout_secs: u64) -> Option<Vec<u8>> {
-    let outcome = crate::task::shell(cmd, timeout_secs);
-    if outcome.out.is_empty() {
-        return None;
-    }
-    Some(outcome.out)
-}
-
 // ---------------------------------------------------------------------------
 // The window table
 // ---------------------------------------------------------------------------
@@ -527,24 +514,11 @@ fn capture_screen() -> Result<Vec<u8>, String> {
     crate::desktop::screen()
 }
 
-/// One picture of the screen of Linux.
+/// One picture of the screen of Linux (the desktop module's capture:
+/// xwd, import, gnome-screenshot or grim, whichever answers).
 #[cfg(not(any(windows, target_os = "macos")))]
 fn capture_screen() -> Result<Vec<u8>, String> {
-    for cmd in [
-        "import -window root png:- 2>/dev/null",
-        "scrot -z - 2>/dev/null",
-        "maim -f png - 2>/dev/null",
-    ] {
-        if let Some(data) = run_bytes(cmd, 25) {
-            if data.len() > 128 {
-                return Ok(data);
-            }
-        }
-    }
-    Err(
-        "the screen of the machine is not readable: none of import, scrot or maim is installed"
-            .to_string(),
-    )
+    crate::desktop::screen()
 }
 
 // ---------------------------------------------------------------------------

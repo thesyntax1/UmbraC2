@@ -66,7 +66,7 @@ COVERED: dict[str, tuple[str, str, str, str]] = {
     "bof": ("partial", "umbra_process_injection", "Sysmon 8", "the COFF object runs in memory; only the thread it creates is visible"),
     "ext": ("partial", "umbra_process_injection", "Sysmon 8", "a module mapped into the beacon; the load itself leaves no file"),
     "wasm": ("blind", "—", "—", "an interpreter inside the beacon: no syscall, no file, no log"),
-    "shellcode": ("partial", "umbra_process_injection", "Sysmon 8", "the allocation and the thread are visible; the bytes are not"),
+    "shellcode": ("partial", "umbra_process_injection", "Sysmon 8", "the allocation and the thread are visible (on Unix: the PROT_EXEC anonymous mapping in /proc/self/maps); the bytes are not"),
     "inject": ("covered", "umbra_process_injection", "Sysmon 8", "allocate, write, create a remote thread"),
 
     # ---- reconnaissance --------------------------------------------------

@@ -102,5 +102,178 @@ pub fn report() -> String {
             .map(|p| p.display().to_string())
             .unwrap_or_else(|_| "?".into())
     ));
+    // The platform detail below sysinfo's common core.  Every line comes
+    // from the host itself (never from the environment, which lies), and
+    // a line is printed only when the host answered: a missing file is
+    // the answer, not a guess.
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(distro) = distro() {
+            out.push_str(&format!("distro    : {distro}\n"));
+        }
+        if let Some(kernel) = kernel_release() {
+            out.push_str(&format!("kernel    : {kernel}\n"));
+        }
+        if let Some(uptime) = uptime_text() {
+            out.push_str(&format!("uptime    : {uptime}\n"));
+        }
+        if let Some(cpu) = cpu_model() {
+            out.push_str(&format!("cpu       : {cpu}\n"));
+        }
+    }
+    #[cfg(unix)]
+    {
+        if let Some(groups) = group_names() {
+            out.push_str(&format!("groups    : {}\n", groups.join(", ")));
+        }
+    }
     out
+}
+
+/// The distribution name, from /etc/os-release's PRETTY_NAME line.
+///
+/// That file is written by the distribution itself and is the one place
+/// it names itself; the kernel release (uname) says only "linux".
+#[cfg(target_os = "linux")]
+pub fn distro() -> Option<String> {
+    let text = std::fs::read_to_string("/etc/os-release").ok()?;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("PRETTY_NAME=") {
+            let name = rest.trim().trim_matches('"');
+            if !name.is_empty() {
+                return Some(name.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// The kernel release, /proc/sys/kernel/osrelease (the uname answer).
+#[cfg(target_os = "linux")]
+pub fn kernel_release() -> Option<String> {
+    let text = std::fs::read_to_string("/proc/sys/kernel/osrelease").ok()?;
+    let release = text.trim();
+    if release.is_empty() {
+        None
+    } else {
+        Some(release.to_string())
+    }
+}
+
+/// How long the machine has been up, from /proc/uptime's first field.
+///
+/// Rendered as days, hours and minutes: the seconds fraction is below
+/// the precision an operator needs, and uptime moves anyway.
+#[cfg(target_os = "linux")]
+pub fn uptime_text() -> Option<String> {
+    let text = std::fs::read_to_string("/proc/uptime").ok()?;
+    let seconds: f64 = text.split_whitespace().next()?.parse().ok()?;
+    let total = seconds as u64;
+    let (days, hours, minutes) = (total / 86400, (total % 86400) / 3600, (total % 3600) / 60);
+    if days > 0 {
+        Some(format!("{days}d {hours}h {minutes}m"))
+    } else if hours > 0 {
+        Some(format!("{hours}h {minutes}m"))
+    } else {
+        Some(format!("{minutes}m"))
+    }
+}
+
+/// The processor model, from the first "model name" (or ARM's "Model")
+/// line of /proc/cpuinfo.
+#[cfg(target_os = "linux")]
+pub fn cpu_model() -> Option<String> {
+    let text = std::fs::read_to_string("/proc/cpuinfo").ok()?;
+    let mut fallback: Option<String> = None;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("model name") {
+            let name = rest.trim().trim_start_matches(':').trim();
+            if !name.is_empty() {
+                return Some(name.to_string());
+            }
+        }
+        if fallback.is_none() {
+            if let Some(rest) = line.strip_prefix("Model") {
+                let name = rest.trim().trim_start_matches(':').trim();
+                if !name.is_empty() {
+                    fallback = Some(name.to_string());
+                }
+            }
+        }
+    }
+    fallback
+}
+
+/// The names of the groups this process belongs to, from the Groups line
+/// of /proc/self/status resolved through /etc/group.
+///
+/// The kernel's view, not the shell's: a group that was granted but not
+/// yet picked up by a running process does not appear, exactly as the
+/// process itself experiences it.
+#[cfg(unix)]
+pub fn group_names() -> Option<Vec<String>> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let mut gids: Vec<u32> = Vec::new();
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("Groups:") {
+            for field in rest.split_whitespace() {
+                if let Ok(gid) = field.parse::<u32>() {
+                    gids.push(gid);
+                }
+            }
+            break;
+        }
+    }
+    if gids.is_empty() {
+        return None;
+    }
+    let group_file = std::fs::read_to_string("/etc/group").ok()?;
+    let mut names: Vec<String> = Vec::new();
+    for line in group_file.lines() {
+        let mut fields = line.split(':');
+        let (name, gid) = match (fields.next(), fields.nth(1)) {
+            (Some(n), Some(g)) => (n, g),
+            _ => continue,
+        };
+        if let Ok(gid) = gid.trim().parse::<u32>() {
+            if gids.contains(&gid) && !name.is_empty() {
+                names.push(name.to_string());
+            }
+        }
+    }
+    if names.is_empty() {
+        None
+    } else {
+        Some(names)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uptime_of_a_fresh_boot_is_minutes() {
+        #[cfg(target_os = "linux")]
+        {
+            if let Some(text) = uptime_text() {
+                // Days, hours or minutes: whatever the host has been up,
+                // the answer is never empty and never a fraction.
+                assert!(!text.is_empty());
+                assert!(!text.contains('.'), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_kernel_release_never_smells_of_the_environment() {
+        #[cfg(target_os = "linux")]
+        {
+            // Read from /proc: a forged uname variable cannot move it.
+            if let Some(release) = kernel_release() {
+                assert!(!release.is_empty());
+                assert!(!release.contains(' '), "{release}");
+            }
+        }
+    }
 }
