@@ -56,9 +56,14 @@ def wait_for_agent(client: OperatorClient, agent_id: str, deadline: float) -> bo
     return False
 
 
-def wait_task(client: OperatorClient, task_id: str, deadline: float) -> dict:
+def wait_task(client: OperatorClient, task_id: str, deadline: float,
+              beacon=None) -> dict:
     last: dict = {}
     while time.time() < deadline:
+        if beacon is not None and beacon.poll() is not None:
+            raise RuntimeError(
+                f"the beacon process exited (code {beacon.poll()}) "
+                "before the task finished")
         last = client.task(task_id)
         if last.get("state") in ("done", "failed", "cancelled"):
             return last
@@ -151,7 +156,7 @@ def main() -> int:
             raise RuntimeError("the beacon never checked in (not in agents.list after 45s)")
         print("e2e: agent checked in; running shell echo")
         task_id = client.submit("e2e-agent", "shell", {"cmd": f"echo {MARKER}"})
-        done = wait_task(client, task_id, time.time() + 45)
+        done = wait_task(client, task_id, time.time() + 45, beacon)
         if done.get("state") != "done":
             raise RuntimeError(f"shell task ended {done.get('state')}: {done.get('err')}")
         if MARKER not in as_text(done.get("output")):
@@ -160,7 +165,7 @@ def main() -> int:
 
         print("e2e: running sysinfo")
         task_id = client.submit("e2e-agent", "sysinfo", {})
-        done = wait_task(client, task_id, time.time() + 45)
+        done = wait_task(client, task_id, time.time() + 45, beacon)
         if done.get("state") != "done" or not as_text(done.get("output")).strip():
             raise RuntimeError(f"sysinfo ended {done.get('state')} with no output")
         print(f"e2e: sysinfo verified ({len(as_text(done.get('output')))} bytes)")
@@ -195,16 +200,20 @@ def main() -> int:
         if failed or not args.keep:
             try:
                 beacon_log.seek(0)
-                beacon_tail = beacon_log.readlines()[-12:]
+                beacon_tail = beacon_log.readlines()[-20:]
                 server_log.seek(0)
-                server_tail = server_log.readlines()[-12:]
+                story = [line for line in server_log.readlines()
+                         if any(k in line for k in
+                                ("handshake", "refused", "closed", "queued",
+                                 "agent", "task", "WARN", "ERROR"))]
+                server_tail = story[-10:]
                 print("--- beacon log (tail) ---")
                 print("".join(beacon_tail))
-                print("--- server log (tail) ---")
+                print("--- server log (story) ---")
                 print("".join(server_tail))
                 shown = ["beacon: " + line.rstrip() for line in beacon_tail]
-                shown += ["server: " + line.rstrip() for line in server_tail[-4:]]
-                print("::error::e2e log tail " + " | ".join(shown)[:1500])
+                shown += ["server: " + line.strip() for line in server_tail]
+                print("::error::e2e log tail " + " | ".join(shown)[:2800])
             except Exception:  # noqa: BLE001,S110
                 pass
         server_log.close()
