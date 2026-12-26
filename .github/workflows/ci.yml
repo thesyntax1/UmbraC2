@@ -199,7 +199,7 @@ jobs:
       - name: rustfmt
         run: |
           cargo fmt --all
-          git diff | sed 's/^/::error::FMTDIFF /' | head -60
+          git diff -U0 | grep -E '^(diff --git|@@|[-+][^-+])' | sed 's/^/::error::FMTDIFF /' | head -45
           test -z "$(git diff --stat)" 
       - name: clippy
         run: sh ../../scripts/ci_tail.sh cargo clippy --all-targets ${{ matrix.features }}
@@ -247,6 +247,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable # zizmor: ignore[unpinned-uses]
         with:
           targets: x86_64-apple-darwin, aarch64-apple-darwin
+      - name: a C compiler that takes apple arch flags (ring builds C)
+        run: |
+          command -v clang >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq clang; }
+          clang --version | head -1
       # The code of macOS is behind a cfg, so the linux build never sees it.
       # The frameworks are only linked on a mac, but the code has to compile
       # for both of the macs, so it is checked here.
