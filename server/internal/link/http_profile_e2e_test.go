@@ -128,7 +128,7 @@ func upkMap(body map[string]any) upk.Map {
 // cover reader is a reader and not a branch that only the unit test
 // exercises: the request the server answers is a picture on the wire.
 func TestProfileWithCoverEncoding(t *testing.T) {
-	const mediaProfile = "uri: /assets/logo.{n}.png\nencode: png\nmethod: POST\ntype: image/png\n"
+	const mediaProfile = "uri: /assets/logo.{n}.png?id={sid}\nencode: png\nmethod: POST\ntype: image/png\n"
 	_, h, addr := newHTTPServerWith(t, map[string]string{"media": mediaProfile})
 	profile, err := link.ParseHTTPProfile("media", mediaProfile)
 	if err != nil {
@@ -150,7 +150,7 @@ func TestProfileWithCoverEncoding(t *testing.T) {
 
 // TestProfileWithJSEncoding is the same proof for the bundle shape.
 func TestProfileWithJSEncoding(t *testing.T) {
-	const bundleProfile = "uri: /static/bundle.{n}.js\nencode: js\nmethod: POST\ntype: application/javascript\n"
+	const bundleProfile = "uri: /static/bundle.{n}.js?id={sid}\nencode: js\nmethod: POST\ntype: application/javascript\n"
 	_, h, addr := newHTTPServerWith(t, map[string]string{"bundle": bundleProfile})
 	profile, err := link.ParseHTTPProfile("bundle", bundleProfile)
 	if err != nil {

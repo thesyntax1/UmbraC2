@@ -51,7 +51,9 @@ type dnsCarrier interface {
 
 // udpCarrier asks a resolver over UDP, the classic tunnel shape.
 type udpCarrier struct {
-	addr    string
+	// addr is the resolver address, "host:port".
+	addr string
+	// timeout bounds one exchange.
 	timeout time.Duration
 }
 
@@ -77,7 +79,9 @@ func (u udpCarrier) exchange(query []byte) ([]byte, error) {
 
 // httpsCarrier posts the query to a DoH resolver (RFC 8484 section 4).
 type httpsCarrier struct {
-	url    string
+	// url is the resolver endpoint the queries are posted to.
+	url string
+	// client carries the posts, with the deadline already on it.
 	client *http.Client
 }
 
@@ -87,7 +91,9 @@ func newHTTPSCarrier(url string, timeout time.Duration, tlsConf *tls.Config) *ht
 		transport.TLSClientConfig = tlsConf
 	}
 	return &httpsCarrier{
-		url:    url,
+		// url is the resolver endpoint.
+		url: url,
+		// client carries the posts, deadline included.
 		client: &http.Client{Timeout: timeout, Transport: transport},
 	}
 }
@@ -124,19 +130,33 @@ func (a dohAddr) String() string { return a.label }
 // dohConn is a net.Conn over the tunnel: Writes queue stream bytes,
 // Reads poll them out chunk by chunk.
 type dohConn struct {
-	carrier   dnsCarrier
-	domain    string
-	agent     string // the base32 label of the agent id
-	label     string
-	timeout   time.Duration
+	// carrier is how one query travels: UDP or HTTPS.
+	carrier dnsCarrier
+	// domain is the tunnel domain the queries belong to.
+	domain string
+	// agent is the base32 label of the agent id.
+	agent string
+	// label is what LocalAddr/RemoteAddr report.
+	label string
+	// timeout bounds one exchange.
+	timeout time.Duration
+	// pollDelay is the pause between two polls that carried nothing.
 	pollDelay time.Duration
 
-	mu            sync.Mutex
-	out           []byte
-	in            []byte
-	seq           uint64
-	closed        bool
-	readDeadline  time.Time
+	// mu guards the buffers and the sequence below.
+	mu sync.Mutex
+	// out is the stream bytes still waiting to be queried out.
+	out []byte
+	// in is the stream bytes received and not yet read.
+	in []byte
+	// seq is the sequence number of the next query.
+	seq uint64
+	// closed is set by Close.
+	closed bool
+	// readDeadline bounds a Read, the way a socket deadline would.
+	readDeadline time.Time
+	// writeDeadline is recorded for the net.Conn contract; Writes do
+	// not block, so nothing waits on it.
 	writeDeadline time.Time
 }
 
@@ -150,11 +170,17 @@ func newDoHConn(carrier dnsCarrier, domain, agentID string, timeout time.Duratio
 		timeout = 10 * time.Second
 	}
 	return &dohConn{
-		carrier:   carrier,
-		domain:    strings.TrimSuffix(strings.ToLower(domain), "."),
-		agent:     strings.ToLower(dohB32.EncodeToString([]byte(agentID))),
-		label:     domain,
-		timeout:   timeout,
+		// carrier is how one query travels: UDP or HTTPS.
+		carrier: carrier,
+		// domain is the tunnel domain, normalised.
+		domain: strings.TrimSuffix(strings.ToLower(domain), "."),
+		// agent is the base32 label of the agent id.
+		agent: strings.ToLower(dohB32.EncodeToString([]byte(agentID))),
+		// label is reported by the address methods.
+		label: domain,
+		// timeout bounds one exchange.
+		timeout: timeout,
+		// pollDelay is the pause between empty polls.
 		pollDelay: 200 * time.Millisecond,
 	}
 }
@@ -282,11 +308,12 @@ func buildDNSQuery(id uint16, name string) []byte {
 		out = append(out, word[:]...)
 	}
 	put(id)
-	put(0x0100) // RD=1, everything else zero
-	put(1)      // QDCOUNT
-	put(0)      // ANCOUNT
-	put(0)      // NSCOUNT
-	put(0)      // ARCOUNT
+	// RD=1 and one question; no answer, authority or additional counts.
+	put(0x0100)
+	put(1)
+	put(0)
+	put(0)
+	put(0)
 	for _, label := range strings.Split(name, ".") {
 		if label == "" {
 			continue
@@ -299,8 +326,9 @@ func buildDNSQuery(id uint16, name string) []byte {
 		out = append(out, bytesLabel...)
 	}
 	out = append(out, 0)
-	put(16) // TXT
-	put(1)  // IN
+	// qtype TXT, qclass IN.
+	put(16)
+	put(1)
 	return out
 }
 

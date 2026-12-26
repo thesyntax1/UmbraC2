@@ -197,15 +197,14 @@ fn png_unwrap(body: &[u8]) -> Result<Vec<u8>, String> {
     }
     let mut offset = 8usize;
     while offset + 8 <= body.len() {
-        let chunk_len = [body[offset], body[offset + 1], body[offset + 2], body[offset + 3]];
-        let size = u32::from_be_bytes(chunk_len) as usize;
+        let size = u32::from_be_bytes(body[offset..offset + 4].try_into().unwrap()) as usize;
         let kind = &body[offset + 4..offset + 8];
         let start = offset + 8;
         let end = start.checked_add(size).ok_or("png cover: chunk length overflow")?;
         if end + 4 > body.len() {
             return Err("png cover: truncated chunk".to_string());
         }
-        let stored = u32::from_be_bytes([body[end], body[end + 1], body[end + 2], body[end + 3]]);
+        let stored = u32::from_be_bytes(body[end..end + 4].try_into().unwrap());
         let mut over = Vec::with_capacity(4 + size);
         over.extend_from_slice(kind);
         over.extend_from_slice(&body[start..end]);
@@ -651,7 +650,7 @@ pub const BUILT_IN: [(&str, &str); 6] = [
     (
         "media",
         "method POST\n\
-         uri /assets/logo.{n}.png\n\
+         uri /assets/logo.{n}.png?id={sid}\n\
          type image/png\n\
          encode png\n\
          header User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15\n\
@@ -661,7 +660,7 @@ pub const BUILT_IN: [(&str, &str); 6] = [
     (
         "bundle",
         "method POST\n\
-         uri /static/bundle.{n}.js\n\
+         uri /static/bundle.{n}.js?id={sid}\n\
          type application/javascript\n\
          encode js\n\
          header User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36\n\

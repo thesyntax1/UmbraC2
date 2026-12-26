@@ -468,6 +468,8 @@ ARG_MAP: Dict[str, Dict[str, Any]] = {
                "dns_resolver": "dns_resolver", "smtp_addr": "smtp_addr",
                "pop3_addr": "pop3_addr", "s3_endpoint": "s3_endpoint",
                "s3_region": "s3_region", "ws_path": "ws_path",
+               "doh_url": "doh_url", "http_profile": "http_profile",
+               "http_host_header": "http_host_header",
                # the id baked into the stager; the CLI spells it --agent-id
                "agent_id": "agent_id",
                # the offline mode carries the beacon inside the stager

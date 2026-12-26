@@ -123,9 +123,17 @@ func TestServerParsesTheImplantsBuiltIns(t *testing.T) {
 			if profile.Encoding != "png" || profile.Prefix != "/assets/logo." {
 				t.Errorf("media: prefix %q encoding %q", profile.Prefix, profile.Encoding)
 			}
+			if !profile.HasSID {
+				// without {sid} the server cannot tell a bootstrap from a
+				// frame: the session id would have nowhere to travel
+				t.Error("media: no {sid} in the template, so no bootstrap can be told from a frame")
+			}
 		case "bundle":
 			if profile.Encoding != "js" || profile.Prefix != "/static/bundle." {
 				t.Errorf("bundle: prefix %q encoding %q", profile.Prefix, profile.Encoding)
+			}
+			if !profile.HasSID {
+				t.Error("bundle: no {sid} in the template, so no bootstrap can be told from a frame")
 			}
 		case "health":
 			if profile.Encoding != "raw" || profile.Prefix != "/healthz" {
