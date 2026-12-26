@@ -35,6 +35,12 @@ hmac = "0.12"
 hkdf = "0.12"
 rand = "0.8"
 
+# TLS for the HTTPS profile and the LOTL webhooks, on the platforms with
+# a C compiler for ring.  The android build keeps the honest error.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "0.26"
+
 [dev-dependencies]
 serde_json = "1"
 
