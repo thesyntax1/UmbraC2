@@ -199,7 +199,7 @@ A package is not a command: its evidence is its own test tree. A package with no
 | `server/internal/config` | 1 | 2 | 15 |
 | `server/internal/crypt` | 1 | 1 | 7 |
 | `server/internal/dash` | 2 | 4 | 28 |
-| `server/internal/dnstun` | 1 | 2 | 36 |
+| `server/internal/dnstun` | 1 | 2 | 37 |
 | `server/internal/dossier` | 1 | 1 | 19 |
 | `server/internal/dwell` | 2 | 2 | 26 |
 | `server/internal/exposure` | 1 | 1 | 9 |
@@ -221,7 +221,7 @@ A package is not a command: its evidence is its own test tree. A package with no
 | `server/internal/session` | 1 | 1 | 7 |
 | `server/internal/silence` | 1 | 2 | 6 |
 | `server/internal/stager` | 1 | 1 | 18 |
-| `server/internal/store` | 2 | 5 | 42 |
+| `server/internal/store` | 2 | 6 | 43 |
 | `server/internal/tagrule` | 1 | 1 | 18 |
 | `server/internal/upk` | 1 | 1 | 6 |
 | `server/internal/vpn` | 2 | 1 | 27 |
@@ -233,7 +233,7 @@ A package is not a command: its evidence is its own test tree. A package with no
 | `implant/go/internal/upk` | 1 | 2 | 6 |
 | `implant/go/internal/wire` | 1 | 2 | 1 |
 
-48 packages, 841 test functions, 0 without one.
+48 packages, 843 test functions, 0 without one.
 
 ## The components in the other languages
 
@@ -243,7 +243,7 @@ A package is not a command: its evidence is its own test tree. A package with no
 | The Rust beacon | `implant/rust` | 428 | `cargo test --all-targets` |
 | The Android beacon | `implant/android` | 15 | `gradlew testDebugUnitTest (JVM unit tests) + assembleDebug` |
 | The Go beacon | `implant/go` | 83 | `go test ./... -race` |
-| The Go server | `server` | 758 | `go test ./... -race` |
+| The Go server | `server` | 760 | `go test ./... -race` |
 
 A test *function* is not a test *case*: pytest counts each parametrised case of a function separately, so the number of cases the suite reports is larger than the number of functions here.
 
