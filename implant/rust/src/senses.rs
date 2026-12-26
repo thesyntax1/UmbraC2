@@ -1398,7 +1398,7 @@ fn nss_master_key(keydb: &Path) -> Option<[u8; 32]> {
 
 fn nss_master_key_from_db(data: &[u8]) -> Option<[u8; 32]> {
     let db = SqliteDb::open(data).ok()?;
-    let password = b"";
+    let password: &[u8] = b"";
     let (meta_root, meta_cols) = db.table("metadata").ok()?;
     let id_at = column_index(&meta_cols, "id").ok()?;
     let salt_at = column_index(&meta_cols, "item1").ok()?;
@@ -1408,7 +1408,7 @@ fn nss_master_key_from_db(data: &[u8]) -> Option<[u8; 32]> {
         if record_text(&row, id_at) == "password" {
             let salt = record_blob(&row, salt_at);
             let check = record_blob(&row, check_at);
-            let opened = nss_decrypt_wrapped(&check, &password, &salt)?;
+            let opened = nss_decrypt_wrapped(&check, password, &salt)?;
             if opened.as_slice() != b"password-check" {
                 return None;
             }
@@ -1424,7 +1424,7 @@ fn nss_master_key_from_db(data: &[u8]) -> Option<[u8; 32]> {
         if wrapped.is_empty() {
             continue;
         }
-        let opened = nss_decrypt_wrapped(&wrapped, &password, &global_salt)?;
+        let opened = nss_decrypt_wrapped(&wrapped, password, &global_salt)?;
         if opened.len() == 32 {
             let mut key = [0u8; 32];
             key.copy_from_slice(&opened);

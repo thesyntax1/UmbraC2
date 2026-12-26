@@ -301,7 +301,9 @@ fn aes_sboxes() -> ([u8; 256], [u8; 256]) {
 fn aes256_round_keys(key: &[u8]) -> [[u8; 16]; 15] {
     let (sbox, _) = aes_sboxes();
     let mut w = [[0u8; 4]; 60];
-    w[..8].copy_from_slice(by_chunks(key));
+    for (i, chunk) in key.chunks_exact(4).enumerate().take(8) {
+        w[i].copy_from_slice(chunk);
+    }
     let rcon: [u8; 7] = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40];
     for i in 8..60 {
         let mut temp = w[i - 1];
@@ -335,13 +337,6 @@ fn aes256_round_keys(key: &[u8]) -> [[u8; 16]; 15] {
     keys
 }
 
-fn by_chunks(key: &[u8]) -> [[u8; 4]; 8] {
-    let mut out = [[0u8; 4]; 8];
-    for (i, chunk) in key.chunks_exact(4).enumerate().take(8) {
-        out[i].copy_from_slice(chunk);
-    }
-    out
-}
 
 fn add_round_key(state: &mut [u8; 16], round_key: &[u8; 16]) {
     for i in 0..16 {

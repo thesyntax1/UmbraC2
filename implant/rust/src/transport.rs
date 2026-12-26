@@ -56,7 +56,10 @@ fn wrap_tls_inner(
         .with_root_certificates(roots)
         .with_no_client_auth();
     let server_name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|_| {
-        io::Error::new(io::ErrorKind::InvalidInput, "tls: the host is not a server name")
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "tls: the host is not a server name",
+        )
     })?;
     let conn = rustls::ClientConnection::new(std::sync::Arc::new(config), server_name)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("tls: {e}")))?;
@@ -665,7 +668,7 @@ fn body_too_large(extra: &str) -> io::Error {
 /// silent truncation this stage exists to remove.  One byte is therefore read
 /// past an exact fill, and either the peer is done (a zero-length read) or the
 /// body was over the cap.
-fn read_body_to_eof<R: Read>(r: &mut R, body: &mut Vec<u8>, chunk: &mut [u8]) -> io::Result<()> {
+fn read_body_to_eof(r: &mut dyn Read, body: &mut Vec<u8>, chunk: &mut [u8]) -> io::Result<()> {
     loop {
         let room = MAX_BODY_BYTES - body.len();
         if room == 0 {
