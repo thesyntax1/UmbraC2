@@ -73,8 +73,7 @@ impl SyscallResolver {
             return Ok(cached.clone());
         }
         let ntdll_base = get_ntdll_base()?;
-        let (export_addr, _real_name) =
-            find_export_by_hash(ntdll_base, hash_name(function_name))?;
+        let (export_addr, _real_name) = find_export_by_hash(ntdll_base, hash_name(function_name))?;
         let (number, gadget) = scan_syscall_prologue(ntdll_base, export_addr)?;
         let sc = Syscall {
             number,

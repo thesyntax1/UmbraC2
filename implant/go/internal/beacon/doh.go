@@ -119,14 +119,14 @@ func (h *httpsCarrier) exchange(query []byte) ([]byte, error) {
 type dohAddr struct{ label string }
 
 func (a dohAddr) Network() string { return "doh" }
-func (a dohAddr) String() string  { return a.label }
+func (a dohAddr) String() string { return a.label }
 
 // dohConn is a net.Conn over the tunnel: Writes queue stream bytes,
 // Reads poll them out chunk by chunk.
 type dohConn struct {
 	carrier   dnsCarrier
 	domain    string
-	agent     string        // the base32 label of the agent id
+	agent     string // the base32 label of the agent id
 	label     string
 	timeout   time.Duration
 	pollDelay time.Duration

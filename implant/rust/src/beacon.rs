@@ -449,7 +449,8 @@ impl Beacon {
             ),
             Transport::Doh => {
                 return Err(
-                    "doh transport: the Rust beacon has no TLS stack, so DNS over HTTPS                      belongs to the Go beacon (UMBRA_TRANSPORT=doh there)"
+                    "doh transport: the Rust beacon has no TLS stack, so DNS over HTTPS \
+                     belongs to the Go beacon (UMBRA_TRANSPORT=doh there)"
                         .to_string(),
                 )
             }

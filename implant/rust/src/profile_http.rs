@@ -197,9 +197,8 @@ fn png_unwrap(body: &[u8]) -> Result<Vec<u8>, String> {
     }
     let mut offset = 8usize;
     while offset + 8 <= body.len() {
-        let size =
-            u32::from_be_bytes([body[offset], body[offset + 1], body[offset + 2], body[offset + 3]])
-                as usize;
+        let chunk_len = [body[offset], body[offset + 1], body[offset + 2], body[offset + 3]];
+        let size = u32::from_be_bytes(chunk_len) as usize;
         let kind = &body[offset + 4..offset + 8];
         let start = offset + 8;
         let end = start.checked_add(size).ok_or("png cover: chunk length overflow")?;
@@ -239,7 +238,8 @@ fn png_unwrap(body: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Read a JS/CSS cover body: the hex between two fixed markers.
 fn cover_unwrap(body: &[u8], prefix: &[u8], suffix: &[u8]) -> Result<Vec<u8>, String> {
-    let start = find_subslice(body, prefix).ok_or("cover body: opening marker not found")? + prefix.len();
+    let found = find_subslice(body, prefix).ok_or("cover body: opening marker not found")?;
+    let start = found + prefix.len();
     let rest = &body[start..];
     let end = find_subslice(rest, suffix).ok_or("cover body: closing marker not found")?;
     let value: Vec<u8> = rest[..end]
@@ -780,15 +780,18 @@ mod tests {
             for length in 0..40usize {
                 let body: Vec<u8> = (0..length).map(|i| (i * 11 + 3) as u8).collect();
                 let encoded = encoding.encode(&body);
-                assert_eq!(encoding.decode(&encoded).expect("decodes"), body, "{encoding:?} length {length}");
+                let decoded = encoding.decode(&encoded).expect("decodes");
+                assert_eq!(decoded, body, "{encoding:?} length {length}");
             }
         }
         let png = Encoding::Png.encode(b"\x89PNG");
         assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
         let js = Encoding::Js.encode(&[1, 2, 3]);
-        assert!(js.starts_with(b"const _d = \""), "{}", String::from_utf8_lossy(&js));
+        let js_text = String::from_utf8_lossy(&js);
+        assert!(js.starts_with(b"const _d = \""), "{js_text}");
         let css = Encoding::Css.encode(&[1, 2, 3]);
-        assert!(css.starts_with(b".a{--d:\""), "{}", String::from_utf8_lossy(&css));
+        let css_text = String::from_utf8_lossy(&css);
+        assert!(css.starts_with(b".a{--d:\""), "{css_text}");
     }
 
     #[test]
@@ -798,7 +801,8 @@ mod tests {
         // + 8 chunk header + the keyword): flipping it breaks that
         // chunk's CRC, which the decoder checks before it trusts anything
         png[45] ^= 0xff;
-        assert!(Encoding::Png.decode(&png).is_err(), "a tampered CRC has to be refused");
+        let decoded = Encoding::Png.decode(&png);
+        assert!(decoded.is_err(), "a tampered CRC has to be refused");
         assert!(Encoding::Png.decode(b"not a png").is_err());
     }
 

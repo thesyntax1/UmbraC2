@@ -57,10 +57,11 @@ func TestAPngCoverWithABadCRCIsRefused(t *testing.T) {
 	// byte 45 is inside the tEXt keyword: flipping it breaks that
 	// chunk's CRC, which the decoder checks before trusting anything
 	png[45] ^= 0xff
-	if _, err := HTTPProfile{Encoding: "png"}.DecodeBody(png); err == nil {
+	profile := HTTPProfile{Encoding: "png"}
+	if _, err := profile.DecodeBody(png); err == nil {
 		t.Fatal("a tampered PNG CRC was accepted")
 	}
-	if _, err := HTTPProfile{Encoding: "png"}.DecodeBody([]byte("not a png")); err == nil {
+	if _, err := profile.DecodeBody([]byte("not a png")); err == nil {
 		t.Fatal("a body without the PNG signature was accepted")
 	}
 }
