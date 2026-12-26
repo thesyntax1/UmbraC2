@@ -6021,8 +6021,11 @@ def test_the_phone_runs_the_evasion_tasks():
     for kind in ("evade.report", "evade.posture", "evade.profile",
                  "evade.killswitch", "hygiene.memory"):
         assert f'"{kind}"' in runner, kind
-    # The shaping and the process hygiene need the desktop implant.
-    assert 'unsupported("evade.shape"' in runner
+    # The shaping is the phone's own now: the same four settings as the
+    # desktop, with the padding frames and the shuffled batch in the beacon.
+    assert '"evade.shape" -> evasionShape' in runner
+    assert "fun setShaping" in evasion
+    # The process hygiene still needs the desktop implant.
     assert 'unsupported("hygiene.process"' in runner
 
 

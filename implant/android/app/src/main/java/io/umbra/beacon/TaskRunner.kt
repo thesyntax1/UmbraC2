@@ -904,8 +904,8 @@ object TaskRunner {
             val digest = Media.digest(text.toByteArray())
             Outcome(
                 0,
-                "keylog.file: ${items.size} lines at ${file.absolutePath} " +
-                    "(${file.length()} bytes, sha256 $digest)\n".toByteArray(),
+                ("keylog.file: ${items.size} lines at ${file.absolutePath} " +
+                    "(${file.length()} bytes, sha256 $digest)\n").toByteArray(),
                 "",
             ).with(
                 "capture",
@@ -1066,8 +1066,8 @@ object TaskRunner {
             }
             Outcome(
                 0,
-                "update: the digest $digest was verified and the installation of " +
-                    "${apk.size} bytes was handed to the system; the system asks the user to confirm\n"
+                ("update: the digest $digest was verified and the installation of " +
+                    "${apk.size} bytes was handed to the system; the system asks the user to confirm\n")
                         .toByteArray(),
                 "",
             )
