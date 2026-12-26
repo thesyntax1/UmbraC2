@@ -27,6 +27,7 @@ pub const KIND_HASH: &str = "hash";
 pub const KIND_TICKET: &str = "ticket";
 pub const KIND_TOKEN: &str = "token";
 pub const KIND_KEY: &str = "key";
+pub const KIND_COOKIE: &str = "cookie";
 
 /// The maximum size of a secret that is reported.
 ///
