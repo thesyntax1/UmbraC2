@@ -115,6 +115,8 @@ jobs:
       # diff that nobody can read is a diff that hides a change.
       - name: gofmt
         run: |
+          gofmt -d . | head -60 > /tmp/gofmtdiff.txt || true
+          python3 -c "lines=open('/tmp/gofmtdiff.txt').read().splitlines(); print('::error::GOFMTBEGIN ' + '%0A'.join(lines) + '%0AGOFMTEND')"
           unformatted="$(gofmt -l .)"
           if [ -n "$unformatted" ]; then
             echo "::error::these files need gofmt: $unformatted"
