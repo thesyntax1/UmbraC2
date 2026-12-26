@@ -61,8 +61,8 @@ type File struct {
 
 // Manifest is the record of one backup.
 type Manifest struct {
-	CreatedAt    string `json:"created_at"`
-	Files        []File `json:"files"`
+	CreatedAt string `json:"created_at"`
+	Files     []File `json:"files"`
 	// KeysIncluded is always false, stated rather than implied: the
 	// agent PSK and the vault key are not copied, and a restore does
 	// not bring them back.  They travel separately or not at all.
