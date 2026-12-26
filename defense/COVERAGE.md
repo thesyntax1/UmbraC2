@@ -10,9 +10,9 @@ the number below can be argued with instead of trusted.
 |---|---|---|---|
 | covered | 24 | 21% | a rule names the act and the source it reads is in the table |
 | partial | 30 | 27% | something of the act survives, not enough for an alert alone |
-| blind | 39 | 35% | nothing a stock host records, or nothing this pack reads |
+| blind | 40 | 35% | nothing a stock host records, or nothing this pack reads |
 | out-of-scope | 19 | 17% | not an act on a target |
-| **total** | **112** | 100% | |
+| **total** | **113** | 100% | |
 
 The honest reading of the table: the pack covers the acts that touch the
 host's own boundaries -- persistence, credentials, injection, the way in and
@@ -104,6 +104,7 @@ reading files, and it would fire on every process on every host.
 | `emulator.detect` | blind | — | — | — | a set of file probes |
 | `sms.watch` | blind | — | — | — | a receiver on new SMS |
 | `clipboard.sniff` | blind | — | — | — | same |
+| `notifications.watch` | blind | — | — | — | a listener on new notifications |
 | `media.mic` | partial | UmbraC2_Behaviour_Screen_Capture | on-device | YARA (files or a capture) | the microphone indicator is shown by the platform |
 | `media.camera` | partial | UmbraC2_Behaviour_Screen_Capture | on-device | YARA (files or a capture) | same, for the camera |
 | `live.screen` | partial | UmbraC2_Behaviour_Screen_Capture | on-device | YARA (files or a capture) | same, for the projection |

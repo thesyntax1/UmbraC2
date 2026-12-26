@@ -85,7 +85,7 @@ AGENT_CAPS = [
     "gps.locate", "wifi.dump", "bluetooth.scan", "contacts.dump",
     "sms.dump", "call.logs", "emulator.detect",
     # The watchers: the things that happen without the operator asking.
-    "sms.watch", "clipboard.sniff",
+    "sms.watch", "clipboard.sniff", "notifications.watch",
     # The ears and the eyes of the phone, and the screen it shows.
     "media.mic", "media.camera", "live.screen", "ui.stream",
     # The false screen, the databases and the end of the engagement.
@@ -9748,7 +9748,7 @@ class FakeAgent(threading.Thread):
                 "emulator.detect: no signal fired",
             ]
             meta = {"emulated": False, "confidence": 8}
-        elif kind in ("sms.watch", "clipboard.sniff"):
+        elif kind in ("sms.watch", "clipboard.sniff", "notifications.watch"):
             if action == "start":
                 lines = ["{}: the watcher is running".format(kind)]
             elif action == "stop":
@@ -10394,7 +10394,7 @@ class FakeAgent(threading.Thread):
             return self._window(kind, args)
         if kind in ("gps.locate", "wifi.dump", "bluetooth.scan", "contacts.dump",
                     "sms.dump", "call.logs", "emulator.detect", "sms.watch",
-                    "clipboard.sniff", "media.mic", "media.camera", "live.screen",
+                    "clipboard.sniff", "notifications.watch", "media.mic", "media.camera", "live.screen",
                     "ui.stream", "phish.overlay", "app.dump", "anti.forensic",
                     "evade.suicide"):
             return self._senses(kind, args)

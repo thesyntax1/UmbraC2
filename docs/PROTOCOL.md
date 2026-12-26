@@ -548,6 +548,7 @@ Task kinds understood by the reference implants:
 | `emulator.detect` | — | the verdict of the laboratory: whether the phone looks like an emulator, and the reasons behind it |
 | `sms.watch` | optional `action` (`start`/`stop`/`poll`/`status`) | the watcher of the messages: the message that arrives is queued for the operator |
 | `clipboard.sniff` | optional `action` (`start`/`stop`/`poll`/`status`) | the watcher of the clipboard: what the user copied is queued for the operator |
+| `notifications.watch` | optional `action` (`start`/`stop`/`poll`/`status`) | the watcher of the notifications: what arrives on the phone is queued for the operator (phone only) |
 | `media.mic` | optional `seconds` | the sound of the room: the file of the recording and its digest |
 | `media.camera` | optional `facing` (`back`/`front`) | the picture of the camera: the file of the picture and its digest |
 | `live.screen` | optional `action` (`request`/`capture`/`status`) | one picture of the screen of the phone |
@@ -2183,7 +2184,7 @@ of them reports the permission it needed:
 |---|---|---|
 | the place | `gps.locate`, `wifi.dump`, `bluetooth.scan` | the location permission, the wifi state, the bluetooth scan |
 | the people and the words | `contacts.dump`, `sms.dump`, `call.logs` | the contacts, the messages, the call log |
-| the watchers | `sms.watch`, `clipboard.sniff` | the message broadcast, the clipboard of the focused application |
+| the watchers | `sms.watch`, `clipboard.sniff`, `notifications.watch` | the message broadcast, the clipboard listener, the notification listener |
 | the ears and the eyes | `media.mic`, `media.camera` | the microphone, the camera, and a foreground service that says so |
 | the screen | `live.screen`, `ui.stream` | the user has to press the button of the system dialog |
 | the false screen | `phish.overlay` | the permission to draw over the other applications |

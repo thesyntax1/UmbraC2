@@ -172,6 +172,7 @@ COVERED: dict[str, tuple[str, str, str, str]] = {
     "contacts.dump": ("blind", "—", "—", "a contacts read"),
     "sms.dump": ("blind", "—", "—", "an SMS read"),
     "sms.watch": ("blind", "—", "—", "a receiver on new SMS"),
+    "notifications.watch": ("blind", "—", "—", "a listener on new notifications"),
     "call.logs": ("blind", "—", "—", "a call log read"),
     "media.mic": ("partial", "UmbraC2_Behaviour_Screen_Capture", "on-device", "the microphone indicator is shown by the platform"),
     "media.camera": ("partial", "UmbraC2_Behaviour_Screen_Capture", "on-device", "same, for the camera"),

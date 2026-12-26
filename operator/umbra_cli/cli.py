@@ -5212,6 +5212,14 @@ def build_parser() -> argparse.ArgumentParser:
     clipw.add_argument("--wait", action="store_true")
     clipw.add_argument("--timeout", type=float, default=120.0)
 
+    notifw = sub.add_parser("notifications-watch",
+                             help="the watcher of the notifications of an agent")
+    notifw.add_argument("agent")
+    notifw.add_argument("--action", default="status",
+                        choices=["start", "stop", "poll", "status"])
+    notifw.add_argument("--wait", action="store_true")
+    notifw.add_argument("--timeout", type=float, default=120.0)
+
     stream = sub.add_parser("screen-stream",
                              help="the screen of an agent, frame by frame")
     stream.add_argument("agent")
@@ -6598,6 +6606,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                               args.wait, args.timeout, args.json)
         elif args.cmd == "clipboard-watch":
             run_task_and_wait(client, console, args.agent, "clipboard.watch",
+                              {"action": args.action},
+                              args.wait, args.timeout, args.json)
+        elif args.cmd == "notifications-watch":
+            run_task_and_wait(client, console, args.agent, "notifications.watch",
                               {"action": args.action},
                               args.wait, args.timeout, args.json)
         elif args.cmd == "screen-stream":

@@ -6026,7 +6026,7 @@ def test_the_phone_runs_the_evasion_tasks():
     assert '"evade.shape" -> evasionShape' in runner
     assert "fun setShaping" in evasion
     # The process hygiene still needs the desktop implant.
-    assert 'unsupported("hygiene.process"' in runner
+    assert '"hygiene.process" -> unsupported(' in runner
 
 
 def test_the_documentation_describes_the_posture_engine():
@@ -8527,6 +8527,19 @@ def test_the_android_implant_advertises_only_what_it_runs():
         "implant/android/app/src/main/java/io/umbra/beacon/Beacon.kt")
     assert "PackageInstaller" in read_text(
         "implant/android/app/src/main/java/io/umbra/beacon/TaskRunner.kt")
+    # The second round: the senses and the road of the desktop, on the
+    # phone's own terms -- a scan of the network around the phone, a
+    # shell that stays open, the end of its own process, the peer link,
+    # the suggestions of the phone's own signals, and the watcher of
+    # the notifications.
+    for kind in ("scan", "session.open", "session.input", "session.close",
+                 "proc.kill", "p2p", "recon.suggest", "notifications.watch"):
+        assert kind in caps, kind
+    assert "object Sessions" in read_text(
+        "implant/android/app/src/main/java/io/umbra/beacon/Sessions.kt")
+    assert "NotificationListenerService" in read_text(
+        "implant/android/app/src/main/java/io/umbra/beacon/Notifications.kt")
+    assert "Peer.listenPeer" in runner and "Peer.connectPeer" in runner
 
 
 def test_the_macos_path_is_not_a_windows_story():

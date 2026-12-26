@@ -582,7 +582,13 @@ class Beacon(
                 return false
             }
             when (kind) {
-                "exit", "kill" -> {
+                "exit", "kill", "proc.kill" -> {
+                    if (kind == "proc.kill" && !TaskRunner.targetsSelf(args)) {
+                        // Another application's process: the platform refuses,
+                        // and the refusal is the answer.  The beacon carries on.
+                        answer(ch, sess, id, TaskRunner.run(kind, args))
+                        continue
+                    }
                     // The exit takes the persistence entries with it: the
                     // empty record travels with the result, so the server
                     // does not keep a lie after the engagement.

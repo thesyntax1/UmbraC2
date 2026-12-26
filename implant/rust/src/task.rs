@@ -1023,6 +1023,10 @@ pub fn run(ctx: &Context, kind: &str, args: &Value) -> Outcome {
                 Err(e) => Outcome::err(1, e),
             }
         }
+        // The notifications of a phone are its listener's work.
+        "notifications.watch" => {
+            Outcome::err(2, "the notifications of the phone need the phone implant")
+        }
         // The live eye of a phone is the phone implant's work; the
         // desktop's own screen streams as screen.stream.
         "live.screen" | "ui.stream" => {
