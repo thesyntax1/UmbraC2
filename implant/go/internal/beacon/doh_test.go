@@ -63,7 +63,8 @@ func dohAnswerWire(texts ...string) []byte {
 		out = append(out, 0xc0, 0x0c)
 		put(16)
 		put(1)
-		put(60)
+		// TTL is four bytes in a resource record, not two.
+		out = append(out, 0, 0, 0, 60)
 		put(uint16(len(text) + 1))
 		out = append(out, byte(len(text)))
 		out = append(out, text...)
@@ -89,6 +90,12 @@ func TestTunnelConnCarriesAStream(t *testing.T) {
 	}}
 	conn := newDoHConn(fake, "tunnel.example.com", "agent-doh-1", time.Second)
 	conn.pollDelay = time.Millisecond
+	// a deadline, so a broken answer fails the test instead of
+	// hanging it: the loop would otherwise poll the empty answers
+	// forever
+	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
 
 	// what a socket Write would carry: a length-prefixed frame
 	if _, err := conn.Write([]byte{0, 0, 0, 5, 'h', 'e', 'l', 'l', 'o'}); err != nil {
