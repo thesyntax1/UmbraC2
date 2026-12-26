@@ -133,7 +133,7 @@ func TestTheExitTaskStopsTheImplant(t *testing.T) {
 	if outcome.Code != 0 {
 		t.Fatalf("the exit failed: %s", outcome.Err)
 	}
-	if !impl.stop {
+	if !impl.stop.Load() {
 		t.Fatalf("the implant did not stop")
 	}
 }

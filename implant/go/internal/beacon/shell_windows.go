@@ -51,6 +51,8 @@ func shellCommand(ctx context.Context, line string) *exec.Cmd {
 		kill.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 		return kill.Run()
 	}
+	// The bound on waiting for the pipe, for whatever escaped the tree.
+	cmd.WaitDelay = shellWaitDelay
 	return cmd
 }
 

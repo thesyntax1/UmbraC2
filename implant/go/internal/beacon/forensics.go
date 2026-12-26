@@ -797,7 +797,7 @@ func (b *Beacon) taskWipeSelf(args map[string]any) Outcome {
 	out.WriteString("wipe.self: the implant leaves the machine\n")
 	// The implant ends with the answer: the operator reads what was
 	// removed and what was not, and then the process goes away.
-	b.stop = true
+	b.stop.Store(true)
 	return Outcome{
 		Code: 0,
 		Out:  []byte(out.String()),

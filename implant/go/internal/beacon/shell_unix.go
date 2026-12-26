@@ -45,6 +45,8 @@ func shellCommand(ctx context.Context, line string) *exec.Cmd {
 		}
 		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
+	// The bound on waiting for the pipe, for whatever escaped the group.
+	cmd.WaitDelay = shellWaitDelay
 	return cmd
 }
 

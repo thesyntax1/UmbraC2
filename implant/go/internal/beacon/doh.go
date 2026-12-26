@@ -40,6 +40,15 @@ import (
 // dohChunkSize is the payload of one query, the tunnel's 32 bytes.
 const dohChunkSize = 32
 
+// maxPollFailures is how many exchanges in a row may fail before a Read
+// gives up: a lost answer is ordinary on UDP, a dead resolver is a
+// failed cycle.
+const maxPollFailures = 4
+
+// maxPollWait bounds the pause between polls that carried nothing: an
+// idle wait slows down instead of asking at the base rate forever.
+const maxPollWait = time.Second
+
 // dohB32 is the tunnel's chunk alphabet: RFC 4648 base32, no padding.
 var dohB32 = base32.StdEncoding.WithPadding(base32.NoPadding)
 
@@ -142,6 +151,9 @@ type dohConn struct {
 
 	// mu guards the buffers and the sequence below.
 	mu sync.Mutex
+	// readMu serialises Reads: one logical reader polls at a time, so
+	// two Reads cannot interleave their chunks and sequence numbers.
+	readMu sync.Mutex
 	// out is the stream bytes still waiting to be queried out.
 	out []byte
 	// in is the stream bytes received and not yet read.
@@ -184,11 +196,28 @@ func (c *dohConn) Write(p []byte) (int, error) {
 }
 
 func (c *dohConn) Read(p []byte) (int, error) {
+	// One logical reader at a time: two Reads polling at once would
+	// interleave their chunks and sequence numbers in the out-buffer.
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
+
+	base := c.pollDelay
+	if base <= 0 {
+		base = 200 * time.Millisecond
+	}
+	wait := base
+	failures := 0
 	for {
 		c.mu.Lock()
 		if len(c.in) > 0 {
 			n := copy(p, c.in)
 			c.in = c.in[n:]
+			if len(c.in) == 0 {
+				// Release the backing array: a re-sliced buffer
+				// otherwise keeps the largest burst alive for the
+				// life of the connection.
+				c.in = nil
+			}
 			c.mu.Unlock()
 			return n, nil
 		}
@@ -203,25 +232,71 @@ func (c *dohConn) Read(p []byte) (int, error) {
 			return 0, os.ErrDeadlineExceeded
 		}
 		if err := c.poll(); err != nil {
-			if !deadline.IsZero() && time.Now().After(deadline) {
-				return 0, os.ErrDeadlineExceeded
+			// A lost answer is ordinary on UDP: the chunk and its
+			// sequence number were not committed, so the next poll
+			// repeats the query, and the server answers a repeat
+			// with the answer it built for it the first time.  A
+			// resolver that stays dead fails the read instead.
+			failures++
+			if failures >= maxPollFailures {
+				if !deadline.IsZero() && time.Now().After(deadline) {
+					return 0, os.ErrDeadlineExceeded
+				}
+				return 0, err
 			}
-			return 0, err
+			pollPause(base, deadline)
+			continue
 		}
-		// The tunnel is a poll loop: an answer may carry nothing yet.
-		time.Sleep(c.pollDelay)
+		failures = 0
+		// An answer that carried bytes is delivered on the next pass
+		// without a pause: the poll pause is for answers that carried
+		// nothing, and it grows while the tunnel stays quiet so an
+		// idle wait does not ask five times a second forever.
+		c.mu.Lock()
+		have := len(c.in) > 0
+		c.mu.Unlock()
+		if have {
+			wait = base
+			continue
+		}
+		pollPause(wait, deadline)
+		wait *= 2
+		if wait > maxPollWait {
+			wait = maxPollWait
+		}
+	}
+}
+
+// pollPause sleeps for d, but not past the deadline: a Read that is out
+// of time reports the deadline on the next pass instead of sleeping
+// through it.
+func pollPause(d time.Duration, deadline time.Time) {
+	if d <= 0 {
+		return
+	}
+	if !deadline.IsZero() {
+		if rem := time.Until(deadline); rem < d {
+			d = rem
+		}
+	}
+	if d > 0 {
+		time.Sleep(d)
 	}
 }
 
 // poll sends the next chunk of the out-buffer and folds whatever the
 // answer carried into the in-buffer.
+//
+// The chunk leaves the buffer and the sequence number advances only
+// when the exchange succeeds.  A query whose answer was lost is sent
+// again under the same number, and the server recognises the repeat
+// and answers with the bytes it built for it the first time: taking
+// the chunk here would punch a hole in the middle of a frame.
 func (c *dohConn) poll() error {
 	c.mu.Lock()
 	take := minInt(len(c.out), dohChunkSize)
 	chunk := append([]byte(nil), c.out[:take]...)
-	c.out = c.out[take:]
 	seq := c.seq
-	c.seq++
 	c.mu.Unlock()
 
 	name := dohQueryName(seq, chunk, c.agent, c.domain)
@@ -230,14 +305,25 @@ func (c *dohConn) poll() error {
 	if err != nil {
 		return err
 	}
-	for _, text := range parseTXTTxts(resp) {
-		decoded, err := dohB32.DecodeString(strings.ToUpper(text))
-		if err != nil {
-			continue
+	texts := parseTXTTxts(resp)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil
+	}
+	if take > len(c.out) {
+		take = len(c.out)
+	}
+	c.out = c.out[take:]
+	if len(c.out) == 0 {
+		c.out = nil
+	}
+	c.seq++
+	for _, text := range texts {
+		if decoded, err := dohB32.DecodeString(strings.ToUpper(text)); err == nil {
+			c.in = append(c.in, decoded...)
 		}
-		c.mu.Lock()
-		c.in = append(c.in, decoded...)
-		c.mu.Unlock()
 	}
 	return nil
 }
