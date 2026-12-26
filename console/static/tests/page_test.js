@@ -66,7 +66,11 @@ async function fetch(url, opts) {
   let body = {};
   try { body = JSON.parse((opts && opts.body) || "{}"); } catch (e) { body = {}; }
   let data;
-  if (url === "/api/health") data = { ok: true, version: "0.1.0", commands: 180 };
+  if (url === "/api/health") data = { ok: true, service: "umbra-console", version: "0.1.0",
+    commands: 180, runnable: 121, started_at: 1700000000, uptime_s: 65,
+    team: { connected: true, address: "127.0.0.1:4000", operator: "alice", role: "admin",
+            since: 1700000000, dropped: false, error: "" },
+    history: { total: 3, failed: 1, ms: 40, dropped: 0 } };
   else if (url === "/api/history/clear") data = { cleared: 3 };
   else if (url === "/api/team") data = { connected: true, address: "127.0.0.1:4000",
     operator: "alice", role: "admin", session: "abc123" };
@@ -326,9 +330,21 @@ async function fetch(url, opts) {
 
 const sandbox = {
   document, fetch, console,
-  localStorage: { getItem: () => "tok", setItem: () => {}, removeItem: () => {} },
+  localStorage: (() => {
+    const store = {};
+    return { getItem: (k) => (k in store ? store[k] : null),
+             setItem: (k, v) => { store[k] = String(v); },
+             removeItem: (k) => { delete store[k]; } };
+  })(),
   location: { hash: "#token=tok", pathname: "/" },
-  history: { replaceState: () => {} },
+  history: {
+    replaceState: (_s, _t, url) => {
+      if (typeof url === "string") sandbox.location.hash = url.startsWith("#") ? url : "";
+    },
+    pushState: (_s, _t, url) => {
+      if (typeof url === "string") sandbox.location.hash = url.startsWith("#") ? url : "";
+    },
+  },
   setInterval: () => 0, clearInterval: () => {},
   setTimeout: (f) => { try { f(); } catch (e) { console.error("timer:", e.message); } return 0; },
   alert: (m) => console.log("alert:", m),
@@ -503,6 +519,64 @@ vm.runInContext(js, sandbox, { filename: "page.js" });
     FORM_SENDS = sends.length;
     if (!dry.length) errors.push("no destructive form asked for a dry run first");
   } catch (e) { errors.push("area forms: " + e.message); }
+
+  // Deep links are routing, not decoration: `go("agent", {id})` has to land
+  // in a hash the beacon page itself reads, or a clicked session (and a
+  // reload on it) silently opens whichever host happens to be first.
+  try {
+    sandbox.go("agent", { id: "h1" });
+    await proc(150);
+    if (!sandbox.location.hash.includes("page=agent")
+        || !sandbox.location.hash.includes("agent=h1"))
+      errors.push("routing: agent deep link did not land in the hash: " + sandbox.location.hash);
+    const agentText = JSON.stringify(byId["#view"], (k, v) => (k === "listeners" ? undefined : v));
+    if (!agentText.includes("h1")) errors.push("routing: the agent page did not open h1");
+  } catch (e) { errors.push("routing interaction: " + e.message); }
+
+  // The palette: open it, filter it, choose a page.  This is the keyboard
+  // fast path, so it is executed the way a keyboard reaches it -- through
+  // the input's own handlers, not by calling the destination directly.
+  try {
+    await sandbox.openPalette();
+    await proc(80);
+    const results = byId["#palresults"];
+    const input = byId["#palinput"];
+    const initial = JSON.stringify(results, (k, v) => (k === "listeners" ? undefined : v));
+    if (!initial.includes("Overview")) errors.push("palette: no page items rendered");
+    if (!input || typeof input.oninput !== "function" || typeof input.onkeydown !== "function")
+      errors.push("palette: the search input was not wired");
+    input.value = "agents";
+    input.oninput({ target: input });
+    await proc(30);
+    let chose = false;
+    walk(results, (n) => {
+      if (chose || n.tagName !== "button" || !(n.listeners.click || []).length) return;
+      const text = JSON.stringify(n, (k, v) => (k === "listeners" ? undefined : v));
+      if (text.includes("Agents")) {
+        chose = true;
+        n.listeners.click.forEach((f) => f({ preventDefault() {}, target: n }));
+      }
+    });
+    if (!chose) errors.push("palette: filtering for agents offered no Agents page");
+    await proc(120);
+    if (!sandbox.location.hash.includes("page=session"))
+      errors.push("palette: choosing Agents did not navigate: " + sandbox.location.hash);
+    if (byId["#palette"] && byId["#palette"].open)
+      errors.push("palette: the dialog stayed open after choosing");
+  } catch (e) { errors.push("palette interaction: " + e.message); }
+
+  // Locking is a security verb, not a colour change: it has to forget the
+  // browser token and put the token dialog back in front of the operator.
+  try {
+    sandbox.lockConsole();
+    await proc(30);
+    if (!byId["#tokdlg"] || !byId["#tokdlg"].open)
+      errors.push("lock: the token dialog did not reopen");
+    const pill = byId["#healthpill"];
+    if (!pill || !String(pill._text || "").includes("locked"))
+      errors.push("lock: the health pill did not say the console is locked");
+  } catch (e) { errors.push("lock interaction: " + e.message); }
+
   console.log(errors.length ? "FAILURES:\n  " + errors.join("\n  ")
                             : `OK: ${new Set(calls).size} endpoints, ${pages.length} views rendered, `
                               + `${FORM_SENDS} forms pressed`);

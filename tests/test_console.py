@@ -429,6 +429,27 @@ def _request(address, path, token=None, body=None, method=None):
         return exc.code, _body(exc.read())
 
 
+def _request_headers(address, path, token=None):
+    """Status, headers and body: the request-id test needs the header the
+    convenience helper deliberately does not surface."""
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(f"http://{address}{path}")
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            raw = response.read().decode("utf-8", "replace")
+            return response.status, response.headers, json.loads(raw or "{}")
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", "replace")
+        try:
+            body = json.loads(raw or "{}")
+        except ValueError:
+            body = raw
+        return exc.code, exc.headers, body
+
+
 def test_the_page_is_served_without_a_token_and_the_api_is_not(console):
     address, token = console
     status, _ = _request(address, "/")
@@ -437,6 +458,30 @@ def test_the_page_is_served_without_a_token_and_the_api_is_not(console):
     assert _request(address, "/api/health", token="wrong")[0] == 401
     status, body = _request(address, "/api/health", token=token)
     assert status == 200 and body["ok"] is True
+    # The shell's header pill reads more than "alive": it has to distinguish
+    # "the local console process is up" from "a team server is connected",
+    # which are two different failures with two different fixes.
+    assert body["service"] == "umbra-console"
+    assert body["version"]
+    assert body["commands"] > 0 and 0 <= body["runnable"] <= body["commands"]
+    assert body["started_at"] > 0 and body["uptime_s"] >= 0
+    assert body["team"]["connected"] is True
+    assert body["team"]["operator"] == "alice"
+    assert "total" in body["history"]
+
+
+def test_every_answer_carries_the_request_id_its_errors_name(console):
+    address, token = console
+    status, headers, body = _request_headers(address, "/api/health", token=token)
+    request_id = headers.get("X-Request-Id")
+    assert status == 200 and request_id
+    # Success bodies stay clean; an error body names the same id the header
+    # announced, so a browser error can be found in the console's own log.
+    assert "request_id" not in body
+    status, headers, body = _request_headers(address, "/api/no-such-endpoint", token=token)
+    assert status == 404
+    assert headers.get("X-Request-Id")
+    assert body["request_id"] == headers.get("X-Request-Id")
 
 
 def test_the_catalogue_endpoint_is_the_cli(console):

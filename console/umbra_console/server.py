@@ -235,6 +235,7 @@ TEAM = Team()
 
 _LOCK = threading.Lock()
 _CATALOG: list = []
+_STARTED_AT = time.time()
 
 
 def commands() -> list:
@@ -476,9 +477,38 @@ def _coerce(command, payload: dict) -> dict:
 # Routes
 # ---------------------------------------------------------------------------
 
+def _health() -> dict:
+    """What the shell needs before it draws anything: is the local console
+    process alive, how long has it been up, what can it offer, and is a team
+    server attached?  The team server is separate on purpose -- a browser can
+    be talking to a healthy Python console that has no Go server behind it,
+    and the header should be able to say which of the two is missing."""
+    catalog = commands()
+    team = TEAM.state()
+    return {
+        "ok": True,
+        "service": "umbra-console",
+        "version": VERSION,
+        "commands": len(catalog),
+        "runnable": sum(1 for command in catalog if command.runnable),
+        "started_at": _STARTED_AT,
+        "uptime_s": round(max(0.0, time.time() - _STARTED_AT), 3),
+        "team": {
+            "connected": bool(team.get("connected")),
+            "address": team.get("address", ""),
+            "operator": team.get("operator", ""),
+            "role": team.get("role", ""),
+            "since": team.get("since", 0),
+            "dropped": bool(team.get("dropped")),
+            "error": team.get("error", ""),
+        },
+        "history": HISTORY.summary(),
+    }
+
+
 def api_get(path: str, query: dict) -> tuple:
     if path == "/api/health":
-        return 200, {"ok": True, "version": VERSION, "commands": len(commands())}
+        return 200, _health()
     if path == "/api/team":
         return 200, TEAM.state()
     if path == "/api/catalog":
@@ -940,8 +970,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):                    # noqa: A003 - the stdlib name
         # One line per request, and the token is never in it: it arrives in a
-        # header, not in the query string.
-        sys.stderr.write("console %s\n" % (fmt % args))
+        # header, not in the query string.  The request id is the join key
+        # between this line, the X-Request-Id response header, and the
+        # request_id field on an error body.
+        request_id = getattr(self, "_request_id_value", "-")
+        sys.stderr.write("console %s %s\n" % (request_id, fmt % args))
 
     def _authorised(self) -> bool:
         header = self.headers.get("Authorization", "")
@@ -951,11 +984,16 @@ class Handler(BaseHTTPRequestHandler):
         return secrets.compare_digest(header, self.token)
 
     def _send(self, code: int, payload, kind: str = "application/json"):
+        request_id = getattr(self, "_request_id_value", "") or secrets.token_hex(8)
+        self._request_id_value = request_id
+        if isinstance(payload, dict) and payload.get("error") and "request_id" not in payload:
+            payload = {**payload, "request_id": request_id}
         if not isinstance(payload, (bytes, bytearray)):
             payload = json.dumps(payload, default=str).encode()
         self.send_response(code)
         self.send_header("Content-Type", kind + "; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))
+        self.send_header("X-Request-Id", request_id)
         self.send_header("Cache-Control", "no-store")
         # The page has one inline script and one inline style; naming them is
         # narrower than 'unsafe-inline' and it is what the server's own
@@ -967,6 +1005,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def do_GET(self):                                     # noqa: N802 - stdlib
+        self._request_id_value = secrets.token_hex(8)
         parsed = urlparse(self.path)
         path = parsed.path
         if path in ("/", "/index.html"):
@@ -995,6 +1034,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, payload)
 
     def do_POST(self):                                    # noqa: N802 - stdlib
+        self._request_id_value = secrets.token_hex(8)
         parsed = urlparse(self.path)
         if not self._authorised():
             self._send(401, {"error": "the console token is required"})
@@ -1020,6 +1060,8 @@ def _kind(name: str) -> str:
 
 
 def make_server(host: str, port: int, token: str) -> ThreadingHTTPServer:
+    global _STARTED_AT
+    _STARTED_AT = time.time()
     Handler.token = token
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True

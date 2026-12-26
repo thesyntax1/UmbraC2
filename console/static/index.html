@@ -145,6 +145,16 @@
   table.sessions td { font-family: var(--mono); font-size: 12px; }
   tr.click { cursor: pointer; }
   tr.click:hover td { background: #10171f; }
+  #palette { width: min(640px, 94vw); }
+  #palresults { max-height: 46vh; margin-top: 10px; }
+  #palresults button span:last-child { float: right; color: var(--faint); }
+  #toast {
+    position: fixed; right: 16px; bottom: 44px; z-index: 100; display: none;
+    max-width: min(420px, 90vw); padding: 9px 12px; border: 1px solid var(--line);
+    border-left: 2px solid var(--accent); border-radius: 0 5px 5px 0;
+    background: var(--panel); color: var(--ink); box-shadow: 0 12px 32px rgba(0,0,0,.45);
+  }
+  #toast.bad { border-left-color: var(--bad); }
 </style>
 </head>
 <body>
@@ -219,8 +229,9 @@
       </div>
     </nav>
     <span style="flex:1"></span>
-    <div id="conn"><span class="pill out" id="connpill">no team server</span>
-      <button class="btn" id="connbtn">connect</button></div>
+    <div id="conn"><span class="pill out" id="healthpill" title="local console process">console &hellip;</span><span class="pill out" id="connpill">no team server</span>
+      <button class="btn" id="connbtn">connect</button>
+      <button class="btn" id="lockbtn" type="button" title="Forget the browser token and lock the console">lock</button></div>
   </div>
   <div class="toolbar" id="toolbar">
     <button class="tbtn" type="button" data-go="session">Sessions</button>
@@ -233,8 +244,9 @@
     <button class="tbtn" type="button" data-go="commands">All commands</button>
     <span class="tsep"></span>
     <button class="tbtn" type="button" data-go="history">History</button>
+    <button class="tbtn" id="tb-palette" type="button">Search <span class="kbd">Ctrl</span>+<span class="kbd">K</span></button>
     <span style="flex:1"></span>
-    <span class="dim" style="font-size:11.5px"><span class="kbd">/</span> filter sessions &middot; <span class="kbd">?</span> help</span>
+    <span class="dim" style="font-size:11.5px"><span class="kbd">/</span> filter sessions &middot; <span class="kbd">Ctrl</span>+<span class="kbd">K</span> search &middot; <span class="kbd">?</span> help</span>
     <button class="tbtn" id="tb-help" type="button">Shortcuts</button>
   </div>
 </header>
@@ -265,6 +277,20 @@
     <button class="btn danger" id="confyes">run it</button></div>
 </dialog>
 
+<dialog id="palette">
+  <h3>Search UmbraC2</h3>
+  <p>Pages, catalogue commands and, when a team server is connected, hosts.
+     Choosing a command opens it on the All commands page; choosing a host
+     opens its beacon console.</p>
+  <input id="palinput" type="search" placeholder="sessions, shell, wipe, credentials&hellip;" autocomplete="off">
+  <div id="palresults" class="list"></div>
+  <p class="hint" style="color:var(--faint);font-size:11px;margin:10px 0 0">
+    <span class="kbd">&uarr;</span><span class="kbd">&darr;</span> choose &middot;
+    <span class="kbd">Enter</span> open &middot; <span class="kbd">Esc</span> close</p>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
 <dialog id="helpdlg">
   <h3>UmbraC2 console &mdash; Cobalt Strike-style workspace</h3>
   <p>The layout follows the tool operators already know: a menu bar and toolbar
@@ -275,6 +301,7 @@
   <h3 style="margin-top:14px">Keyboard shortcuts</h3>
   <table>
     <tr><td><span class="kbd">/</span></td><td>Overview: filter the sessions table</td></tr>
+    <tr><td><span class="kbd">Ctrl</span>+<span class="kbd">K</span></td><td>Search pages, commands and hosts</td></tr>
     <tr><td><span class="kbd">?</span></td><td>This help</td></tr>
     <tr><td><span class="kbd">Esc</span></td><td>Close menus</td></tr>
     <tr><td><span class="kbd">Enter</span></td><td>In a beacon console: run the command line</td></tr>
@@ -316,13 +343,57 @@ const el = (tag, attrs = {}, ...kids) => {
 };
 const esc = (s) => String(s ?? "");
 
+let toastTimer = 0;
+function toast(message, kind = "") {
+  const t = $("#toast");
+  if (!t) return;
+  t.textContent = String(message);
+  t.className = kind ? "show " + kind : "show";
+  t.style.display = "block";
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.style.display = "none"; t.className = ""; }, 3600);
+}
+
 let TOKEN = "";
 function readToken() {
-  const m = location.hash.match(/token=([^&]+)/);
-  if (m) { TOKEN = decodeURIComponent(m[1]); localStorage.setItem("umbra.token", TOKEN);
-           history.replaceState(null, "", location.pathname); return true; }
-  TOKEN = localStorage.getItem("umbra.token") || "";
+  // The token arrives in the fragment so it never reaches the server log.
+  // Strip only that pair: a deep link may carry it beside the page params
+  // (`#page=agent&agent=h1&token=...`), and wiping the whole hash would
+  // throw away the page the operator meant to reopen.
+  const raw = String(location.hash || "").replace(/^#/, "");
+  const kept = [];
+  let found = "";
+  if (raw) {
+    for (const part of raw.split("&")) {
+      if (!part) continue;
+      const eq = part.indexOf("=");
+      const key = eq >= 0 ? part.slice(0, eq) : part;
+      const value = eq >= 0 ? part.slice(eq + 1) : "";
+      if (key === "token") {
+        try { found = decodeURIComponent(value); } catch (e) { found = value; }
+      } else kept.push(part);
+    }
+  }
+  if (found) {
+    TOKEN = found;
+    try { localStorage.setItem("umbra.token", TOKEN); } catch (e) { /* private mode: the in-memory token still works for this tab */ }
+    history.replaceState(null, "", kept.length ? "#" + kept.join("&") : location.pathname);
+    return true;
+  }
+  try { TOKEN = localStorage.getItem("umbra.token") || ""; } catch (e) { TOKEN = ""; }
   return !!TOKEN;
+}
+
+function lockConsole() {
+  TOKEN = "";
+  try { localStorage.removeItem("umbra.token"); } catch (e) { /* nothing to clear */ }
+  const input = $("#tokinput");
+  if (input) input.value = "";
+  const pill = $("#healthpill");
+  if (pill) { pill.textContent = "console locked"; pill.className = "pill out"; }
+  const dlg = $("#tokdlg");
+  if (dlg && dlg.showModal && !dlg.open) { try { dlg.showModal(); } catch (e) { /* already open */ } }
+  toast("Console locked. Paste the console token to reopen it.");
 }
 
 async function api(path, opts = {}) {
@@ -333,7 +404,11 @@ async function api(path, opts = {}) {
   });
   let data = {};
   try { data = await res.json(); } catch (e) { data = { error: "not JSON: " + res.status }; }
-  if (res.status === 401) { $("#tokdlg").showModal(); throw new Error("token required"); }
+  if (res.status === 401) {
+    const dlg = $("#tokdlg");
+    if (dlg && dlg.showModal && !dlg.open) { try { dlg.showModal(); } catch (e) { /* already open */ } }
+    throw new Error("token required");
+  }
   if (!res.ok) throw Object.assign(new Error(data.error || ("HTTP " + res.status)), { data, status: res.status });
   return data;
 }
@@ -455,6 +530,29 @@ const AREAS = [
 
 let page = "overview";
 
+function hashParam(name) {
+  const m = String(location.hash || "").match(new RegExp("(?:#|&)" + name + "=([^&]+)"));
+  if (!m) return "";
+  try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
+}
+
+function pageFromHash() {
+  const id = hashParam("page");
+  return AREAS.some(([candidate]) => candidate === id) ? id : "";
+}
+
+function storedPage() {
+  try {
+    const id = localStorage.getItem("umbra.page") || "";
+    return AREAS.some(([candidate]) => candidate === id) ? id : "";
+  } catch (e) { return ""; }
+}
+
+function writeHash(hash) {
+  if (history.pushState) history.pushState(null, "", hash);
+  else history.replaceState(null, "", hash);
+}
+
 function drawNav() {
   const nav = $("#nav");
   nav.replaceChildren();
@@ -470,13 +568,23 @@ function drawNav() {
 
 // `go(page, params)` -- the params are a way to say "this page, about this
 // thing" (one host, one case) without a router.  They land in the hash so a
-// link to a page is a link to what is on it.
+// link to a page is a link to what is on it, and the page itself is in the
+// hash too (`#page=agent&agent=h1`): a reload, a copied link and the back
+// button all reopen the same host instead of dropping back on Overview.
 function go(id, params) {
   page = id;
-  const hash = Object.entries(params || {})
+  const next = { ...(params || {}) };
+  if (id === "agent") {
+    // Rows have historically passed the host as `id`; the beacon page reads
+    // `agent`.  Normalise here, in the one place every link passes through,
+    // so a session row always lands on the host that was clicked.
+    if (next.id && !next.agent) next.agent = next.id;
+    delete next.id;
+  }
+  const hash = "#" + Object.entries({ page: id, ...next })
     .map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
-  if (hash) history.replaceState(null, "", "#" + hash);
-  else history.replaceState(null, "", location.pathname);
+  try { localStorage.setItem("umbra.page", id); } catch (e) { /* the hash still carries the page */ }
+  if (location.hash !== hash) writeHash(hash);
   drawNav(); render(); $("#view").scrollTop = 0;
 }
 
@@ -3096,6 +3204,44 @@ VIEWS.server = (view) => areaPage(view, "Server",
 // Team server
 // ---------------------------------------------------------------------------
 const conn = { state: null };
+const healthState = { data: null, lastOk: 0 };
+
+function formatUptime(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  if (s < 60) return s + "s";
+  if (s < 3600) return Math.floor(s / 60) + "m";
+  if (s < 86400) return Math.floor(s / 3600) + "h " + Math.floor((s % 3600) / 60) + "m";
+  return Math.floor(s / 86400) + "d";
+}
+
+async function refreshHealth() {
+  const pill = $("#healthpill");
+  if (!TOKEN) {
+    if (pill) { pill.textContent = "console locked"; pill.className = "pill out"; }
+    return healthState.data;
+  }
+  try {
+    const health = await api("/api/health");
+    healthState.data = health;
+    healthState.lastOk = Date.now();
+    if (pill) {
+      const uptime = typeof health.uptime_s === "number" ? " · up " + formatUptime(health.uptime_s) : "";
+      pill.textContent = "console " + (health.version || "") + uptime;
+      pill.className = "pill ok";
+      if (pill.setAttribute) pill.setAttribute("title",
+        "local console process · " + (health.commands || 0) + " commands · "
+        + (health.runnable || 0) + " runnable from the browser");
+    }
+    return health;
+  } catch (e) {
+    if (pill) {
+      pill.textContent = e && e.message === "token required" ? "console token required" : "console offline";
+      pill.className = "pill bad";
+      if (pill.setAttribute) pill.setAttribute("title", e && e.message ? String(e.message) : "health check failed");
+    }
+    return null;
+  }
+}
 
 async function refreshTeam() {
   conn.state = await api("/api/team").catch(() => ({ connected: false }));
@@ -5798,6 +5944,8 @@ VIEWS.agent = (view) => {
 let selected = null;
 
 VIEWS.commands = async (view) => {
+  const wantedCommand = hashParam("command");
+  if (wantedCommand) selected = wantedCommand;
   if (!CATALOG) CATALOG = await api("/api/catalog");
   const groups = CATALOG.groups;
   const list = el("div", { class: "list" });
@@ -6167,8 +6315,13 @@ VIEWS.ledger = async (view) => {
 // ---------------------------------------------------------------------------
 $("#tokok").onclick = () => {
   TOKEN = $("#tokinput").value.trim();
-  localStorage.setItem("umbra.token", TOKEN);
-  $("#tokdlg").close(); render();
+  if (!TOKEN) { toast("Paste the console token first.", "bad"); return; }
+  try { localStorage.setItem("umbra.token", TOKEN); } catch (e) { /* this tab still has the token */ }
+  $("#tokdlg").close();
+  toast("Console unlocked.");
+  refreshHealth().catch(() => {});
+  refreshTeam().catch(() => {});
+  render();
 };
 // ---------------------------------------------------------------------------
 // The chrome: menu bar, toolbar, help and shortcuts
@@ -6179,6 +6332,131 @@ $("#tokok").onclick = () => {
 // (onclick assignment, className) and every global listener is guarded:
 // the page test's DOM has no document.addEventListener, and a browser
 // that has one gets the shortcuts.
+let PALETTE_ITEMS = [];
+let paletteIndex = 0;
+let paletteLoading = false;
+
+async function loadPaletteItems() {
+  const items = [];
+  for (const [id, label, group] of AREAS) {
+    items.push({
+      label,
+      hint: group === "ops" ? "operations" : "detection pack",
+      search: `${label} ${id} ${group}`,
+      run: () => go(id),
+    });
+  }
+  items.push({
+    label: "Team server",
+    hint: "connection",
+    search: "team server connect operator token",
+    run: () => go("team"),
+  });
+  items.push({
+    label: "Lock console",
+    hint: "forget browser token",
+    search: "lock logout token forget",
+    run: lockConsole,
+  });
+  if (!CATALOG) {
+    try { CATALOG = await api("/api/catalog"); } catch (e) { /* pages still work without the catalogue */ }
+  }
+  if (CATALOG && CATALOG.groups) {
+    for (const cmds of Object.values(CATALOG.groups)) {
+      for (const command of cmds) {
+        items.push({
+          label: command.path,
+          hint: command.runnable ? "command" : "command (not runnable here)",
+          search: `${command.path} ${command.group || ""} ${command.help || ""}`,
+          run: () => { selected = command.path; go("commands", { command: command.path }); },
+        });
+      }
+    }
+  }
+  if (conn.state && conn.state.connected) {
+    try {
+      const reply = await api("/api/agents");
+      const data = (reply && reply.data) || {};
+      const rows = data.agents || data.rows || (reply && reply.agents) || [];
+      for (const agent of rows) {
+        const id = String(agent.id || agent.agent || "");
+        if (!id) continue;
+        const host = agent.host || agent.hostname || agent.name || "";
+        items.push({
+          label: id,
+          hint: host ? "host " + host : "host",
+          search: `${id} ${host} ${agent.os || ""} ${agent.state || ""}`,
+          run: () => go("agent", { agent: id }),
+        });
+      }
+    } catch (e) { /* a palette without hosts is still a palette */ }
+  }
+  return items;
+}
+
+function paletteMatches(query) {
+  const needle = String(query || "").trim().toLowerCase();
+  if (!needle) return PALETTE_ITEMS.slice(0, 14);
+  const tokens = needle.split(/\s+/);
+  return PALETTE_ITEMS
+    .filter((item) => tokens.every((token) => item.search.toLowerCase().includes(token)))
+    .slice(0, 20);
+}
+
+function closePalette() {
+  const dialog = $("#palette");
+  if (dialog && dialog.close) dialog.close();
+}
+
+function runPaletteItem(item) {
+  closePalette();
+  if (item && item.run) item.run();
+}
+
+function drawPalette() {
+  const input = $("#palinput");
+  const box = $("#palresults");
+  if (!box) return;
+  const matches = paletteMatches(input ? input.value : "");
+  if (paletteIndex >= matches.length) paletteIndex = 0;
+  if (!matches.length) {
+    box.replaceChildren(el("div", { class: "empty", style: "padding:12px" },
+      paletteLoading ? "loading…" : "no matches"));
+    return;
+  }
+  box.replaceChildren(...matches.map((item, index) => el("button", {
+    class: index === paletteIndex ? "on" : "",
+    onclick: (ev) => { if (ev && ev.preventDefault) ev.preventDefault(); runPaletteItem(item); },
+  }, el("span", {}, item.label), item.hint ? el("span", {}, item.hint) : null)));
+}
+
+async function openPalette() {
+  if (!TOKEN) { lockConsole(); return; }
+  const dialog = $("#palette");
+  const input = $("#palinput");
+  if (dialog && dialog.showModal && !dialog.open) {
+    try { dialog.showModal(); } catch (e) { /* already open */ }
+  }
+  if (input) {
+    input.value = "";
+    if (input.focus) input.focus();
+  }
+  paletteIndex = 0;
+  paletteLoading = true;
+  drawPalette();
+  try {
+    PALETTE_ITEMS = await loadPaletteItems();
+  } catch (e) {
+    PALETTE_ITEMS = AREAS.map(([id, label]) => ({
+      label, hint: id, search: `${label} ${id}`, run: () => go(id),
+    }));
+  } finally {
+    paletteLoading = false;
+  }
+  paletteIndex = 0;
+  drawPalette();
+}
+
 function openHelp() {
   const d = $("#helpdlg");
   if (d && d.showModal) d.showModal();
@@ -6212,6 +6490,30 @@ function wireChrome() {
     const d = $("#helpdlg");
     if (d && d.close) d.close();
   };
+  const lockBtn = $("#lockbtn");
+  if (lockBtn) lockBtn.onclick = lockConsole;
+  const paletteBtn = $("#tb-palette");
+  if (paletteBtn) paletteBtn.onclick = () => { closeMenus(); openPalette(); };
+  const paletteInput = $("#palinput");
+  if (paletteInput) {
+    paletteInput.oninput = () => { paletteIndex = 0; drawPalette(); };
+    paletteInput.onkeydown = (ev) => {
+      if (!ev) return;
+      const matches = paletteMatches(paletteInput.value);
+      if (ev.key === "ArrowDown") {
+        if (ev.preventDefault) ev.preventDefault();
+        paletteIndex = matches.length ? Math.min(paletteIndex + 1, matches.length - 1) : 0;
+        drawPalette();
+      } else if (ev.key === "ArrowUp") {
+        if (ev.preventDefault) ev.preventDefault();
+        paletteIndex = Math.max(0, paletteIndex - 1);
+        drawPalette();
+      } else if (ev.key === "Enter") {
+        if (ev.preventDefault) ev.preventDefault();
+        runPaletteItem(matches[paletteIndex]);
+      }
+    };
+  }
   const mgShortcuts = $("#mg-help-shortcuts");
   if (mgShortcuts) mgShortcuts.onclick = () => { closeMenus(); openHelp(); };
   const mgAbout = $("#mg-help-about");
@@ -6220,6 +6522,11 @@ function wireChrome() {
     document.addEventListener("click", closeMenus);
     document.addEventListener("keydown", (ev) => {
       if (!ev) return;
+      if ((ev.ctrlKey || ev.metaKey) && String(ev.key || "").toLowerCase() === "k") {
+        if (ev.preventDefault) ev.preventDefault();
+        openPalette();
+        return;
+      }
       if (ev.key === "Escape") { closeMenus(); return; }
       const tag = ev.target && ev.target.tagName
         ? String(ev.target.tagName).toUpperCase() : "";
@@ -6234,13 +6541,29 @@ function wireChrome() {
       }
     });
   }
+  if (typeof window !== "undefined" && window && typeof window.addEventListener === "function") {
+    window.addEventListener("popstate", () => {
+      const restored = pageFromHash();
+      if (restored && restored !== page) {
+        page = restored;
+        drawNav(); render();
+      }
+    });
+  }
 }
 wireChrome();
 
+readToken();
+const restoredPage = pageFromHash()
+  || (hashParam("agent") ? "agent" : "")
+  || (hashParam("command") ? "commands" : "")
+  || storedPage();
+if (restoredPage) page = restoredPage;
 drawNav();
-if (!readToken()) { $("#tokdlg").showModal(); } else { render(); }
+if (!TOKEN) { $("#tokdlg").showModal(); } else { render(); }
+refreshHealth().catch(() => {});
 refreshTeam().catch(() => {});
-setInterval(() => refreshTeam().catch(() => {}), 5000);
+setInterval(() => { refreshHealth().catch(() => {}); refreshTeam().catch(() => {}); }, 5000);
 </script>
 </body>
 </html>
