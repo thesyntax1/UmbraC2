@@ -201,7 +201,9 @@ fn png_unwrap(body: &[u8]) -> Result<Vec<u8>, String> {
         let size = u32::from_be_bytes(len_bytes) as usize;
         let kind = &body[offset + 4..offset + 8];
         let start = offset + 8;
-        let end = start.checked_add(size).ok_or("png cover: chunk length overflow")?;
+        let end = start
+            .checked_add(size)
+            .ok_or("png cover: chunk length overflow")?;
         if end + 4 > body.len() {
             return Err("png cover: truncated chunk".to_string());
         }
@@ -238,7 +240,8 @@ fn png_unwrap(body: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Read a JS/CSS cover body: the hex between two fixed markers.
 fn cover_unwrap(body: &[u8], prefix: &[u8], suffix: &[u8]) -> Result<Vec<u8>, String> {
-    let found = find_subslice(body, prefix).ok_or("cover body: opening marker not found")?;
+    let found = find_subslice(body, prefix)
+        .ok_or("cover body: opening marker not found")?;
     let start = found + prefix.len();
     let rest = &body[start..];
     let end = find_subslice(rest, suffix).ok_or("cover body: closing marker not found")?;

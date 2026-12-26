@@ -90,12 +90,8 @@ func newHTTPSCarrier(url string, timeout time.Duration, tlsConf *tls.Config) *ht
 	if tlsConf != nil {
 		transport.TLSClientConfig = tlsConf
 	}
-	return &httpsCarrier{
-		// url is the resolver endpoint.
-		url: url,
-		// client carries the posts, deadline included.
-		client: &http.Client{Timeout: timeout, Transport: transport},
-	}
+	client := &http.Client{Timeout: timeout, Transport: transport}
+	return &httpsCarrier{url: url, client: client}
 }
 
 func (h *httpsCarrier) exchange(query []byte) ([]byte, error) {
@@ -169,20 +165,11 @@ func newDoHConn(carrier dnsCarrier, domain, agentID string, timeout time.Duratio
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
-	return &dohConn{
-		// carrier is how one query travels: UDP or HTTPS.
-		carrier: carrier,
-		// domain is the tunnel domain, normalised.
-		domain: strings.TrimSuffix(strings.ToLower(domain), "."),
-		// agent is the base32 label of the agent id.
-		agent: strings.ToLower(dohB32.EncodeToString([]byte(agentID))),
-		// label is reported by the address methods.
-		label: domain,
-		// timeout bounds one exchange.
-		timeout: timeout,
-		// pollDelay is the pause between empty polls.
-		pollDelay: 200 * time.Millisecond,
-	}
+	conn := &dohConn{carrier: carrier, label: domain, timeout: timeout}
+	conn.domain = strings.TrimSuffix(strings.ToLower(domain), ".")
+	conn.agent = strings.ToLower(dohB32.EncodeToString([]byte(agentID)))
+	conn.pollDelay = 200 * time.Millisecond
+	return conn
 }
 
 func (c *dohConn) Write(p []byte) (int, error) {
@@ -374,7 +361,8 @@ func parseTXTTxts(data []byte) []string {
 		if offset+rdlength > len(data) {
 			break
 		}
-		if rtype == 16 { // TXT
+		// rtype TXT carries one character-string per record.
+		if rtype == 16 {
 			rdata := data[offset : offset+rdlength]
 			if len(rdata) > 0 {
 				length := int(rdata[0])
