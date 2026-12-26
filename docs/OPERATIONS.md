@@ -2,6 +2,17 @@
 
 ## 1. First deployment
 
+On a Linux host, one command does all of it — build, configuration,
+fresh secrets, systemd unit:
+
+```bash
+sudo ./scripts/install.sh alice bob
+```
+
+The steps below are what it runs, written out, because an installer
+you cannot reproduce by hand is an installer you cannot audit.
+
+
 ```bash
 # 1. secrets (agent PSK and per-operator tokens are independent)
 ./scripts/gen-secrets.sh alice bob
@@ -20,6 +31,14 @@ chmod 600 /etc/umbra/server.env
 install -m 644 deploy/umbra-server.service /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now umbra-server
 journalctl -u umbra-server -f
+```
+
+Back the data set up with the server's own command (the keys stay
+out of it; see [BACKUP-RECOVERY.md](BACKUP-RECOVERY.md)):
+
+```bash
+umbra-server -config /etc/umbra/server.json -backup /var/backups/umbra
+umbra-server -config /etc/umbra/server.json -restore /var/backups/umbra
 ```
 
 The key is hex: the server decodes it and the beacons read it as hex, so
