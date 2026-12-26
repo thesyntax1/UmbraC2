@@ -49,6 +49,7 @@ fn run() -> Result<(), String> {
         cfg.transport = match v.as_str() {
             "tcp" => Transport::Tcp,
             "http" => Transport::Http,
+            "https" => Transport::Https,
             "dns" => Transport::Dns,
             "ws" | "websocket" => Transport::Ws,
             "smtp" | "mail" => Transport::Smtp,
@@ -342,7 +343,7 @@ USAGE:
 
 OPTIONS:
     -s, --server <host:port>   team server (default: compiled-in, 127.0.0.1:4001)
-    -t, --transport <tcp|http|dns|ws|smtp|s3|doh> transport to use (default: compiled-in, tcp)
+    -t, --transport <tcp|http|https|dns|ws|smtp|s3|doh> transport to use (default: compiled-in, tcp)
     --smtp <host:port>        the SMTP server of the mail transport
     --pop3 <host:port>        the POP3 server of the mail transport
     --s3 <host:port>          the endpoint of the object store

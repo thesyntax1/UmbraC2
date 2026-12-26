@@ -2,9 +2,8 @@
 //! message handling above this layer is identical for all of them.
 //!
 //! * `TcpChannel`  -- one connection per beacon cycle, frames in both directions.
-//! * `HttpChannel` -- frames inside HTTP POST bodies (plain HTTP/1.1 written by
-//!   hand, so no TLS/async runtime dependency; put it behind a TLS-terminating
-//!   reverse proxy or an HTTPS redirector for production).
+//! * `HttpChannel` -- frames inside HTTP POST bodies (HTTP/1.1 written by
+//!   hand; over a plain socket, or inside TLS when the transport is `https`).
 
 use std::io::{self, Read, Write};
 use std::net::ToSocketAddrs;
@@ -13,6 +12,53 @@ use std::time::Duration;
 /// The socket type the channels use. It is re-exported so the pivot code can
 /// hand a connected socket over to another component.
 pub use std::net::TcpStream;
+
+/// A connected byte stream: a socket, or a socket inside TLS.  The HTTP
+/// channel speaks over either, so the profile code above it never learns
+/// which one carried the bytes.
+pub trait Stream: Read + Write {}
+impl<T: Read + Write> Stream for T {}
+
+/// Wrap a connected socket in a TLS client stream to `host` -- the SNI
+/// and the certificate name -- trusting the public roots.
+///
+/// The android build has no TLS stack (ring does not cross-compile
+/// there); it answers with the honest error instead of a plain socket
+/// pretending to be encrypted.
+#[cfg(target_os = "android")]
+pub fn wrap_tls(stream: TcpStream, host: &str) -> io::Result<Box<dyn Stream + Send>> {
+    let _ = (stream, host);
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "tls: this build has no TLS stack",
+    ))
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn wrap_tls(stream: TcpStream, host: &str) -> io::Result<Box<dyn Stream + Send>> {
+    wrap_tls_inner(stream, host).map(|s| Box::new(s) as Box<dyn Stream + Send>)
+}
+
+#[cfg(not(target_os = "android"))]
+fn wrap_tls_inner(
+    stream: TcpStream,
+    host: &str,
+) -> io::Result<rustls::StreamOwned<rustls::ClientConnection, TcpStream>> {
+    // rustls needs a crypto provider installed before a config can be
+    // built; ring is the one this crate is compiled with.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let config = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let server_name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|_| {
+        io::Error::new(io::ErrorKind::InvalidInput, "tls: the host is not a server name")
+    })?;
+    let conn = rustls::ClientConnection::new(std::sync::Arc::new(config), server_name)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("tls: {e}")))?;
+    Ok(rustls::StreamOwned::new(conn, stream))
+}
 
 pub trait Channel {
     fn write_frame(&mut self, frame: &[u8]) -> io::Result<()>;
@@ -260,10 +306,12 @@ pub struct HttpChannel {
     sid: Option<String>,
     out: Vec<u8>,
     pending: std::collections::VecDeque<Vec<u8>>,
+    /// Encrypt the connection with TLS (the `https` transport).
+    tls: bool,
     /// Kept across the POSTs of one beacon cycle (handshake, CHECKIN,
     /// results+BYE), so a cycle costs one TCP connect instead of three. The
     /// channel is dropped when the cycle ends, so no idle socket outlives it.
-    stream: Option<TcpStream>,
+    stream: Option<Box<dyn Stream + Send>>,
     /// The shape of the request: method, URI, headers and body encoding.
     /// The stock profile is the channel this file had before profiles
     /// existed, so a beacon built with none behaves exactly as it did.
@@ -297,12 +345,21 @@ impl HttpChannel {
                 path.to_string()
             },
             host_header: host_header.to_string(),
+            tls: false,
             sid: None,
             out: Vec::new(),
             pending: std::collections::VecDeque::new(),
             stream: None,
             profile: crate::profile_http::Profile::default(),
         })
+    }
+
+    /// Encrypt the connection with TLS: the `https` transport decides,
+    /// the channel only carries it.  The SNI and certificate name are the
+    /// host the socket connects to, never the fronting Host header.
+    pub fn with_tls(mut self, tls: bool) -> Self {
+        self.tls = tls;
+        self
     }
 
     /// Speak this profile instead of the stock one.
@@ -320,7 +377,7 @@ impl HttpChannel {
         &self.profile
     }
 
-    fn connect(&self) -> io::Result<TcpStream> {
+    fn connect(&self) -> io::Result<Box<dyn Stream + Send>> {
         let mut stream = TcpStream::connect_timeout(
             &(self.host.as_str(), self.port)
                 .to_socket_addrs()?
@@ -330,7 +387,11 @@ impl HttpChannel {
         )?;
         stream.set_read_timeout(Some(IO_TIMEOUT))?;
         stream.set_write_timeout(Some(IO_TIMEOUT))?;
-        Ok(stream)
+        if self.tls {
+            wrap_tls(stream, &self.host)
+        } else {
+            Ok(Box::new(stream))
+        }
     }
 
     fn target(&self, body_len: usize) -> String {
@@ -360,7 +421,7 @@ impl HttpChannel {
         let (status, payload) = loop {
             let mut stream = self.stream.take().expect("stream checked above");
             let result = exchange(
-                &mut stream,
+                &mut *stream,
                 &target,
                 &self.host,
                 &self.host_header,
@@ -545,7 +606,7 @@ impl Channel for BatchChannel {
 /// ended the connection (chunked or close-delimited body, `Connection: close`),
 /// in which case the socket must not be used again.
 fn exchange(
-    stream: &mut TcpStream,
+    stream: &mut dyn Stream,
     target: &str,
     host: &str,
     host_header: &str,
@@ -621,7 +682,7 @@ fn read_body_to_eof<R: Read>(r: &mut R, body: &mut Vec<u8>, chunk: &mut [u8]) ->
 }
 
 /// Read one HTTP/1.1 response and return (status, body, reusable).
-fn read_http_response<R: Read>(r: &mut R) -> io::Result<(u16, Vec<u8>, bool)> {
+pub(crate) fn read_http_response<R: Read>(r: &mut R) -> io::Result<(u16, Vec<u8>, bool)> {
     let mut buf = Vec::with_capacity(8192);
     let mut chunk = [0u8; 4096];
 

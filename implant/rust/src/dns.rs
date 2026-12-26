@@ -20,7 +20,7 @@
 //! reassembled instead of breaking the stream.
 
 use std::io::{Read, Write};
-use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::time::Duration;
 
 use crate::transport::Channel;
@@ -52,6 +52,16 @@ const EDNS_UDP_SIZE: u16 = 1232;
 /// The alphabet of RFC 4648 base32.
 const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
+/// Where a `doh` channel posts its queries: the resolver endpoint's
+/// dialling parts, and the connection kept between polls.
+struct DohTarget {
+    tls: bool,
+    host: String,
+    port: u16,
+    path: String,
+    stream: Option<Box<dyn crate::transport::Stream + Send>>,
+}
+
 /// The DNS transport of the beacon.
 pub struct DnsChannel {
     resolver: SocketAddr,
@@ -63,6 +73,9 @@ pub struct DnsChannel {
     inbound: Vec<u8>,
     seq: u64,
     timeout: Duration,
+    /// The DoH resolver, when this channel posts instead of asking over
+    /// UDP.
+    doh: Option<DohTarget>,
 }
 
 impl DnsChannel {
@@ -81,6 +94,25 @@ impl DnsChannel {
             inbound: Vec::new(),
             seq: 0,
             timeout: Duration::from_secs(10),
+            doh: None,
+        })
+    }
+
+    /// Create a channel that posts its queries to a DoH resolver: the
+    /// same tunnel wire format, carried as RFC 8484 messages over HTTPS
+    /// (or HTTP, when the URL says so).
+    pub fn new_doh(doh_url: &str, domain: &str, agent_id: &str) -> Result<Self, String> {
+        let target = parse_doh_url(doh_url)?;
+        Ok(DnsChannel {
+            // Unused on the DoH path; the resolver field predates it.
+            resolver: "127.0.0.1:53".parse().unwrap(),
+            domain: domain.trim_end_matches('.').to_ascii_lowercase(),
+            agent: base32_encode(agent_id.as_bytes()),
+            out: Vec::new(),
+            inbound: Vec::new(),
+            seq: 0,
+            timeout: Duration::from_secs(10),
+            doh: Some(target),
         })
     }
 
@@ -108,7 +140,30 @@ impl DnsChannel {
         let chunk: Vec<u8> = self.out[..take].to_vec();
         let name = self.query_name(&chunk);
         let query = build_query(self.seq as u16, &name);
+        let wire = if self.doh.is_some() {
+            self.exchange_doh(&query)?
+        } else {
+            self.exchange_udp(&query)?
+        };
+        self.accept_answer(take, &wire);
+        Ok(())
+    }
 
+    /// Commit a successful exchange: the chunk leaves the buffer, the
+    /// sequence advances, and whatever the answer carried joins the
+    /// inbound stream.
+    fn accept_answer(&mut self, take: usize, wire: &[u8]) {
+        self.out.drain(..take);
+        self.seq = self.seq.wrapping_add(1);
+        for text in parse_txt(wire) {
+            if let Some(bytes) = base32_decode(&text) {
+                self.inbound.extend_from_slice(&bytes);
+            }
+        }
+    }
+
+    /// One query over UDP to the resolver, the classic tunnel shape.
+    fn exchange_udp(&self, query: &[u8]) -> Result<Vec<u8>, String> {
         let bind = if self.resolver.is_ipv6() {
             "[::]:0"
         } else {
@@ -119,7 +174,7 @@ impl DnsChannel {
             .set_read_timeout(Some(self.timeout))
             .map_err(|e| format!("dns: timeout: {e}"))?;
         socket
-            .send_to(&query, self.resolver)
+            .send_to(query, self.resolver)
             .map_err(|e| format!("dns: send: {e}"))?;
         let mut buf = vec![0u8; 4096];
         let (n, _) = socket
@@ -128,14 +183,49 @@ impl DnsChannel {
         if n >= 3 && buf[2] & 0x02 != 0 {
             return Err("dns: answer truncated (TC), resolver ignored the EDNS size".to_string());
         }
-        self.out.drain(..take);
-        self.seq = self.seq.wrapping_add(1);
-        for text in parse_txt(&buf[..n]) {
-            if let Some(bytes) = base32_decode(&text) {
-                self.inbound.extend_from_slice(&bytes);
-            }
+        Ok(buf[..n].to_vec())
+    }
+
+    /// One query posted to the DoH resolver over the kept connection.
+    /// A connection the server has closed is dropped and the next poll
+    /// dials a fresh one; the retry discipline of the read loop above
+    /// absorbs the loss.
+    fn exchange_doh(&mut self, query: &[u8]) -> Result<Vec<u8>, String> {
+        let timeout = self.timeout;
+        let target = self.doh.as_mut().expect("doh channel");
+        if target.stream.is_none() {
+            target.stream = Some(connect_doh(target, timeout)?);
         }
-        Ok(())
+        let mut stream = target.stream.take().expect("stream checked above");
+        let request = format!(
+            "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/dns-message\r\nAccept: application/dns-message\r\nContent-Length: {}\r\n\r\n",
+            target.path,
+            crate::config::host_port(&target.host, target.port),
+            query.len()
+        );
+        let outcome = stream
+            .write_all(request.as_bytes())
+            .map_err(|e| format!("doh: send: {e}"))
+            .and_then(|()| stream.write_all(query).map_err(|e| format!("doh: send: {e}")))
+            .and_then(|()| stream.flush().map_err(|e| format!("doh: send: {e}")))
+            .and_then(|()| {
+                crate::transport::read_http_response(&mut *stream)
+                    .map_err(|e| format!("doh: read: {e}"))
+            });
+        match outcome {
+            Ok((status, body, reusable)) => {
+                if status != 200 {
+                    return Err(format!("doh: resolver answered {status}"));
+                }
+                if reusable {
+                    if let Some(target) = self.doh.as_mut() {
+                        target.stream = Some(stream);
+                    }
+                }
+                Ok(body)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Take a complete frame out of the reassembly buffer.
@@ -214,6 +304,63 @@ impl Channel for DnsChannel {
     fn close(&mut self) {
         self.out.clear();
         self.inbound.clear();
+    }
+}
+
+/// The dialling parts of a DoH resolver URL.
+fn parse_doh_url(url: &str) -> Result<DohTarget, String> {
+    let (tls, rest) = if let Some(r) = url.strip_prefix("https://") {
+        (true, r)
+    } else if let Some(r) = url.strip_prefix("http://") {
+        (false, r)
+    } else {
+        return Err(format!(
+            "doh: the resolver url must start with http:// or https://: {url}"
+        ));
+    };
+    let (authority, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], rest[i..].to_string()),
+        None => (rest, "/dns-query".to_string()),
+    };
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) if !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) => (
+            h.to_string(),
+            p.parse::<u16>()
+                .map_err(|_| format!("doh: bad port in {url}"))?,
+        ),
+        _ => (authority.to_string(), if tls { 443 } else { 80 }),
+    };
+    if host.is_empty() {
+        return Err(format!("doh: the resolver url has no host: {url}"));
+    }
+    Ok(DohTarget {
+        tls,
+        host,
+        port,
+        path,
+        stream: None,
+    })
+}
+
+/// Connect to the DoH resolver, inside TLS when the URL asks for it.
+fn connect_doh(
+    target: &DohTarget,
+    timeout: Duration,
+) -> Result<Box<dyn crate::transport::Stream + Send>, String> {
+    let addr = (target.host.as_str(), target.port)
+        .to_socket_addrs()
+        .map_err(|e| format!("doh: resolve {}: {e}", target.host))?
+        .next()
+        .ok_or_else(|| format!("doh: {} has no address", target.host))?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(15))
+        .map_err(|e| format!("doh: connect to {}: {e}", target.host))?;
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    if target.tls {
+        crate::transport::wrap_tls(stream, &target.host)
+            .map_err(|e| format!("doh: tls to {}: {e}", target.host))
+    } else {
+        Ok(Box::new(stream))
     }
 }
 
@@ -390,6 +537,7 @@ mod tests {
             inbound: Vec::new(),
             seq: 0,
             timeout: Duration::from_secs(1),
+            doh: None,
         };
         channel.write_frame(b"hello").unwrap();
         assert_eq!(channel.out.len(), 9);

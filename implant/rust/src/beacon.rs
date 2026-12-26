@@ -431,7 +431,8 @@ impl Beacon {
                 c.connect().map_err(|e| format!("connect {server}: {e}"))?;
                 Box::new(c)
             }
-            Transport::Http => {
+            Transport::Http | Transport::Https => {
+                let tls = self.cfg.transport == Transport::Https;
                 let channel =
                     HttpChannel::new(server, &self.cfg.http_path, &self.cfg.http_host_header)
                         .map_err(|e| format!("http channel: {e}"))?;
@@ -440,7 +441,7 @@ impl Beacon {
                 // beacon that looks configured and speaks the stock shape.
                 let profile = crate::profile_http::resolve(&self.cfg.http_profile, "")
                     .map_err(|e| format!("http profile: {e}"))?;
-                Box::new(channel.with_profile(profile))
+                Box::new(channel.with_profile(profile).with_tls(tls))
             }
             Transport::Dns => Box::new(
                 crate::dns::DnsChannel::new(
@@ -450,13 +451,14 @@ impl Beacon {
                 )
                 .map_err(|e| format!("dns channel: {e}"))?,
             ),
-            Transport::Doh => {
-                return Err(
-                    "doh transport: the Rust beacon has no TLS stack, so DNS over HTTPS \
-                     belongs to the Go beacon (UMBRA_TRANSPORT=doh there)"
-                        .to_string(),
+            Transport::Doh => Box::new(
+                crate::dns::DnsChannel::new_doh(
+                    &self.cfg.doh_url,
+                    &self.cfg.dns_domain,
+                    &self.cfg.agent_id,
                 )
-            }
+                .map_err(|e| format!("doh channel: {e}"))?,
+            ),
             Transport::Ws => Box::new(
                 crate::ws::WsChannel::new(server, &self.cfg.ws_path, &self.cfg.ws_host_header)
                     .map_err(|e| format!("websocket channel: {e}"))?,

@@ -50,6 +50,10 @@ pub const COMPILED_DNS_DOMAIN: &str = match option_env!("UMBRA_DNS_DOMAIN") {
     Some(v) => v,
     None => "umbra.local",
 };
+pub const COMPILED_DOH_URL: &str = match option_env!("UMBRA_DOH_URL") {
+    Some(v) => v,
+    None => "",
+};
 pub const COMPILED_WS_PATH: &str = match option_env!("UMBRA_WS_PATH") {
     Some(v) => v,
     None => "/api/v1/beacon",
@@ -88,6 +92,8 @@ pub const COMPILED_HTTP_HOST_HEADER: &str = match option_env!("UMBRA_HTTP_HOST_H
 pub enum Transport {
     Tcp,
     Http,
+    /// The HTTP profile shapes inside TLS.
+    Https,
     /// The DNS tunnel: the frames travel inside TXT records.
     Dns,
     /// The WebSocket transport: the frames travel in binary WebSocket frames.
@@ -98,11 +104,8 @@ pub enum Transport {
     /// The object transport: the frames travel through an object store.
     S3,
     /// DNS over HTTPS: the tunnel queries of `dns` carried as RFC 8484
-    /// `application/dns-message` posts.  The Rust beacon has no TLS stack
-    /// and deliberately does not grow one, so this transport exists here
-    /// as a name the route policy may carry: opening it fails with an
-    /// error that says so, and the beacon falls back.  The Go beacon
-    /// speaks it for real.
+    /// `application/dns-message` posts, inside TLS where the platform
+    /// has it (everywhere but android).
     Doh,
 }
 
@@ -115,7 +118,8 @@ impl Transport {
     pub fn parse(name: &str) -> Option<Transport> {
         match name.trim().to_ascii_lowercase().as_str() {
             "tcp" => Some(Transport::Tcp),
-            "http" | "https" => Some(Transport::Http),
+            "http" => Some(Transport::Http),
+            "https" => Some(Transport::Https),
             "dns" => Some(Transport::Dns),
             "ws" | "websocket" => Some(Transport::Ws),
             "smtp" | "mail" => Some(Transport::Smtp),
@@ -130,6 +134,7 @@ impl Transport {
         match self {
             Transport::Tcp => "tcp",
             Transport::Http => "http",
+            Transport::Https => "https",
             Transport::Dns => "dns",
             Transport::Ws => "ws",
             Transport::Smtp => "smtp",
@@ -153,6 +158,8 @@ pub struct Config {
     pub dns_resolver: String,
     /// The domain the tunnel answers for.
     pub dns_domain: String,
+    /// The DoH resolver endpoint (the `doh` transport).
+    pub doh_url: String,
     /// The route of the WebSocket upgrade request.
     pub ws_path: String,
     /// The Host header of the WebSocket upgrade request (domain fronting).
@@ -253,7 +260,8 @@ impl Config {
         let transport_raw = pick("UMBRA_TRANSPORT", COMPILED_TRANSPORT).to_ascii_lowercase();
         let transport = match transport_raw.as_str() {
             "tcp" => Transport::Tcp,
-            "http" | "https" => Transport::Http,
+            "http" => Transport::Http,
+            "https" => Transport::Https,
             "dns" => Transport::Dns,
             "ws" | "websocket" => Transport::Ws,
             "smtp" | "mail" => Transport::Smtp,
@@ -312,6 +320,7 @@ impl Config {
             verbose: env::var("UMBRA_VERBOSE").map(|v| v == "1").unwrap_or(false),
             dns_resolver: pick("UMBRA_DNS_RESOLVER", COMPILED_DNS_RESOLVER),
             dns_domain: pick("UMBRA_DNS_DOMAIN", COMPILED_DNS_DOMAIN),
+            doh_url: pick("UMBRA_DOH_URL", COMPILED_DOH_URL),
             ws_path: pick("UMBRA_WS_PATH", COMPILED_WS_PATH),
             ws_host_header: pick("UMBRA_WS_HOST_HEADER", COMPILED_WS_HOST_HEADER),
             http_host_header: pick("UMBRA_HTTP_HOST_HEADER", COMPILED_HTTP_HOST_HEADER),
@@ -388,6 +397,9 @@ impl Config {
         }
         if !self.dns_domain.is_empty() {
             env.push(("UMBRA_DNS_DOMAIN".to_string(), self.dns_domain.clone()));
+        }
+        if !self.doh_url.is_empty() {
+            env.push(("UMBRA_DOH_URL".to_string(), self.doh_url.clone()));
         }
         if !self.smtp_addr.is_empty() {
             env.push(("UMBRA_SMTP_ADDR".to_string(), self.smtp_addr.clone()));
