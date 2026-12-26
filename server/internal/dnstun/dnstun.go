@@ -25,6 +25,7 @@
 package dnstun
 
 import (
+	"bytes"
 	"encoding/base32"
 	"encoding/binary"
 	"errors"
@@ -108,10 +109,15 @@ type Channel struct {
 	createdAt time.Time
 
 	// The sequence number of the last query whose chunk was taken, and
-	// whether one has been taken at all.  A query that arrives again with
-	// the same number is the same query: see PushSequence.
-	seenSeq uint64
-	seenAny bool
+	// whether one has been taken at all.  A query that arrives again
+	// with the same number *and the same chunk* is the same query: see
+	// PushSequence.  The chunk is kept because a restarted agent
+	// numbers from zero again, and its fresh query can land on the
+	// last sequence number the old process used, carrying different
+	// bytes.
+	seenSeq   uint64
+	seenAny   bool
+	seenChunk []byte
 
 	// The chunks that were filled in for the next query, and which of them
 	// carry new bytes.  They are put in the frame when a *new* query asks
@@ -174,14 +180,22 @@ func (c *Channel) push(data []byte, seq uint64, sequenced bool) bool {
 	// answered with the *next* chunks and the answer the agent missed is
 	// gone.
 	if sequenced && c.seenAny && seq == c.seenSeq {
-		// The same query again: the answer was lost, the bytes were not.
-		c.lastSeen = time.Now()
-		c.mu.Unlock()
-		return true
+		if bytes.Equal(data, c.seenChunk) {
+			// The same query again: the answer was lost, the bytes
+			// were not.
+			c.lastSeen = time.Now()
+			c.mu.Unlock()
+			return true
+		}
+		// Same number, different bytes: an agent that restarted and
+		// numbered its way back to this sequence, or a colliding
+		// sender.  These bytes are new and have to land in the buffer
+		// below; falling through takes them.
 	}
 	if sequenced {
 		c.seenSeq = seq
 		c.seenAny = true
+		c.seenChunk = append(c.seenChunk[:0], data...)
 	}
 	if len(data) == 0 {
 		if sequenced {

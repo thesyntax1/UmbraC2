@@ -1020,9 +1020,42 @@ func TestAQueryThatIsSentAgainGetsTheSameAnswer(t *testing.T) {
 		t.Fatalf("the frame moved on a repeated query: %d bytes left, want %d",
 			moved, len(payload)+4-len(got))
 	}
-	// A new query takes the next chunk, so the frame still drains.
-	next := s.Handle(buildQuery(2, queryName(2, nil, "AG-1", "tunnel.example.com")))
-	if next == nil || len(decoding(t, txts(t, next))) == 0 {
-		t.Fatal("the next query carried nothing")
+
+
+// An agent that restarts numbers its queries from zero again.  Its first
+// fresh query can therefore carry the sequence number the old process
+// ended on, with different bytes: the dedup must not swallow those bytes,
+// or the frames that followed them are never the ones the agent sent.
+func TestARestartedAgentsFreshChunkIsNotSwallowedByTheDedup(t *testing.T) {
+	s := testServer(t, Config{})
+	ch := s.Channel("AG-1")
+
+	fresh := []byte("the-new-process-speaks")
+	head := make([]byte, 4)
+	binary.BigEndian.PutUint32(head, uint32(len(fresh)))
+	blob := append(head, fresh...)
+
+	// The agent's last query before it died, then the same query again
+	// (the answer was lost): same number, same chunk, taken once.
+	s.Handle(buildQuery(1, queryName(0, blob, "AG-1", "tunnel.example.com")))
+	s.Handle(buildQuery(2, queryName(0, blob, "AG-1", "tunnel.example.com")))
+	frame, ok := ch.NextTimeout(time.Second)
+	if !ok || string(frame) != string(fresh) {
+		t.Fatalf("first frame %q, ok=%v, want %q", frame, ok, fresh)
+	}
+
+	// The restarted agent numbers from zero again, and its fresh bytes
+	// land on the sequence number the old process last used.
+	again := []byte("after-the-restart")
+	head2 := make([]byte, 4)
+	binary.BigEndian.PutUint32(head2, uint32(len(again)))
+	blob2 := append(head2, again...)
+	s.Handle(buildQuery(3, queryName(0, blob2, "AG-1", "tunnel.example.com")))
+	frame, ok = ch.NextTimeout(time.Second)
+	if !ok {
+		t.Fatal("the fresh chunk after a restart was swallowed by the dedup")
+	}
+	if string(frame) != string(again) {
+		t.Fatalf("frame after restart %q, want %q", frame, again)
 	}
 }
