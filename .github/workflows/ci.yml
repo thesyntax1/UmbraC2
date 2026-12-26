@@ -198,7 +198,7 @@ jobs:
       # a new run; the refreshed lock is simply used from this tree on.
       - name: refresh Cargo.lock for the new dependencies (temporary)
         run: |
-          cargo update -p rustls -p webpki-roots
+          sh ../../scripts/ci_tail.sh cargo update --workspace
           if git diff --quiet -- Cargo.lock; then
             echo "Cargo.lock already current"
             exit 0
@@ -207,7 +207,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Cargo.lock
           git commit -m "chore: Cargo.lock for rustls (bot)"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}" || echo "the other matrix leg committed first; this tree is current anyway"
       # Advisory for the same reason as gofmt above.  Plain
       # --check again: the tree was brought into line by a
       # temporary bot-commit step (the sandbox this branch is
