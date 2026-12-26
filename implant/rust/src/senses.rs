@@ -764,24 +764,59 @@ pub fn browser_creds() -> Result<(String, Vec<Credential>), String> {
 /// The login databases of the Chromium browsers.
 fn browser_files() -> Vec<(String, PathBuf)> {
     let mut out: Vec<(String, PathBuf)> = Vec::new();
-    let local = if cfg!(target_os = "windows") {
-        std::env::var("LOCALAPPDATA")
+    // The profile roots of the Chromium browsers, once per platform:
+    // every profile directory under a root (Default, Profile 1, ...) with
+    // a Login Data database is one.
+    let roots: Vec<(&str, PathBuf)> = if cfg!(target_os = "windows") {
+        let local = std::env::var("LOCALAPPDATA")
             .map(PathBuf::from)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        vec![
+            ("chrome", local.join("Google").join("Chrome").join("User Data")),
+            (
+                "edge",
+                local.join("Microsoft").join("Edge").join("User Data"),
+            ),
+            (
+                "brave",
+                local
+                    .join("BraveSoftware")
+                    .join("Brave-Browser")
+                    .join("User Data"),
+            ),
+            ("chromium", local.join("Chromium").join("User Data")),
+        ]
     } else if cfg!(target_os = "macos") {
-        home().join("Library/Application Support")
+        let base = home().join("Library/Application Support");
+        vec![
+            ("chrome", base.join("Google").join("Chrome")),
+            ("edge", base.join("Microsoft Edge")),
+            ("brave", base.join("BraveSoftware").join("Brave-Browser")),
+            ("chromium", base.join("Chromium")),
+        ]
     } else {
-        home().join(".config")
+        let base = home().join(".config");
+        vec![
+            ("chrome", base.join("google-chrome")),
+            ("edge", base.join("microsoft-edge")),
+            ("brave", base.join("BraveSoftware").join("Brave-Browser")),
+            ("chromium", base.join("chromium")),
+        ]
     };
-    for (name, folder) in [
-        ("chrome", "Google/Chrome"),
-        ("edge", "Microsoft/Edge"),
-        ("brave", "BraveSoftware/Brave-Browser"),
-        ("chromium", "chromium"),
-    ] {
-        let base = local.join(folder).join("Default").join("Login Data");
-        if base.exists() {
-            out.push((name.to_string(), base));
+    for (name, root) in roots {
+        if let Ok(dirs) = std::fs::read_dir(&root) {
+            let mut profiles: Vec<PathBuf> = dirs
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect();
+            profiles.sort();
+            for profile in profiles {
+                let login = profile.join("Login Data");
+                if login.exists() {
+                    out.push((name.to_string(), login));
+                }
+            }
         }
     }
     out
@@ -820,7 +855,47 @@ fn firefox_logins() -> Vec<(String, PathBuf)> {
 /// knows how to open one.
 fn chrome_login_data(path: &PathBuf, browser: &str) -> Result<Vec<Credential>, String> {
     let data = std::fs::read(path).map_err(|e| format!("the database could not be read: {e}"))?;
-    let strings = scan_strings(&data);
+    let master = chrome_master_key(path);
+    match sqlite_login_rows(&data) {
+        Ok(rows) => {
+            let mut out = Vec::new();
+            for row in rows {
+                if row.user.is_empty() && row.blob.is_empty() {
+                    // A row the user blacklisted keeps no password to open.
+                    continue;
+                }
+                let mut entry = Credential::new("password", browser)
+                    .with_target(&row.url)
+                    .with_account(&row.user);
+                entry = match chrome_password(master.as_deref(), &row.blob) {
+                    Some(plain) => entry
+                        .with_confidence(95)
+                        .with_note("the password of the browser, decrypted")
+                        .with_bytes(&plain),
+                    None => entry
+                        .with_confidence(50)
+                        .with_note("the password is stored encrypted and did not open"),
+                };
+                out.push(entry);
+            }
+            if out.is_empty() {
+                return Err("the database holds no password of this user".to_string());
+            }
+            Ok(out)
+        }
+        Err(e) => chrome_login_data_heuristic(&data, browser, &e),
+    }
+}
+
+/// The fallback when the database does not parse as SQLite: the strings
+/// and DPAPI-marked blobs of the old shape, paired by position.  Keeps
+/// the report honest about the confidence either way.
+fn chrome_login_data_heuristic(
+    data: &[u8],
+    browser: &str,
+    parse_error: &str,
+) -> Result<Vec<Credential>, String> {
+    let strings = scan_strings(data);
     let mut addresses: Vec<String> = Vec::new();
     for text in &strings {
         if text.starts_with("http://") || text.starts_with("https://") {
@@ -829,7 +904,7 @@ fn chrome_login_data(path: &PathBuf, browser: &str) -> Result<Vec<Credential>, S
             }
         }
     }
-    let blobs = dpapi_blobs(&data);
+    let blobs = dpapi_blobs(data);
     let mut out: Vec<Credential> = Vec::new();
     for (index, blob) in blobs.iter().enumerate() {
         let target = addresses.get(index).cloned().unwrap_or_default();
@@ -840,7 +915,9 @@ fn chrome_login_data(path: &PathBuf, browser: &str) -> Result<Vec<Credential>, S
         if let Some(plain) = open_dpapi(blob) {
             entry = entry.with_bytes(&plain);
         } else {
-            entry = entry.with_note("the password is a blob of the platform and it did not open");
+            entry = entry.with_note(&format!(
+                "the password is a blob of the platform and it did not open (database parse: {parse_error})"
+            ));
         }
         out.push(entry);
     }
@@ -848,6 +925,394 @@ fn chrome_login_data(path: &PathBuf, browser: &str) -> Result<Vec<Credential>, S
         return Err("the database holds no password of this user".to_string());
     }
     Ok(out)
+}
+
+/// One row of a Chromium logins table: where, who, and the encrypted
+/// password blob exactly as stored.
+struct LoginRow {
+    url: String,
+    user: String,
+    blob: Vec<u8>,
+}
+
+/// The rows of the `logins` table, read with a small read-only SQLite
+/// reader: the database is the browser's own, and the reader takes no
+/// dependency for it.  Only what a Login Data file needs is implemented:
+/// table b-trees (interior and leaf pages), overflow chains, and record
+/// decoding.
+fn sqlite_login_rows(data: &[u8]) -> Result<Vec<LoginRow>, String> {
+    let db = SqliteDb::open(data)?;
+    let (root, columns) = db.table("logins")?;
+    let url_at = column_index(&columns, "origin_url")?;
+    let user_at = column_index(&columns, "username_value")?;
+    let pass_at = column_index(&columns, "password_value")?;
+    let mut rows = Vec::new();
+    for record in db.rows(root)? {
+        rows.push(LoginRow {
+            url: record_text(&record, url_at),
+            user: record_text(&record, user_at),
+            blob: record_blob(&record, pass_at),
+        });
+    }
+    Ok(rows)
+}
+
+/// One decoded SQLite value.
+enum Value {
+    Null,
+    Int(i64),
+    Float(f64),
+    Text(String),
+    Blob(Vec<u8>),
+}
+
+struct SqliteDb<'a> {
+    data: &'a [u8],
+    page_size: usize,
+    usable: usize,
+}
+
+impl<'a> SqliteDb<'a> {
+    fn open(data: &'a [u8]) -> Result<Self, String> {
+        if data.len() < 100 || &data[..16] != b"SQLite format 3\0" {
+            return Err("not an sqlite database".to_string());
+        }
+        let raw = u16::from_be_bytes([data[16], data[17]]) as usize;
+        let page_size = if raw == 1 { 65536 } else { raw };
+        if page_size < 512 || !page_size.is_power_of_two() {
+            return Err(format!("odd sqlite page size {page_size}"));
+        }
+        let usable = page_size - data[20] as usize;
+        Ok(SqliteDb {
+            data,
+            page_size,
+            usable,
+        })
+    }
+
+    fn page(&self, n: usize) -> Result<&'a [u8], String> {
+        if n == 0 {
+            return Err("sqlite page 0".to_string());
+        }
+        let start = (n - 1) * self.page_size;
+        let end = start + self.page_size;
+        if end > self.data.len() {
+            return Err(format!("sqlite page {n} is past the file"));
+        }
+        Ok(&self.data[start..end])
+    }
+
+    fn u16(&self, page: &[u8], at: usize) -> Result<u16, String> {
+        page.get(at..at + 2)
+            .map(|b| u16::from_be_bytes([b[0], b[1]]))
+            .ok_or_else(|| "sqlite read past a page".to_string())
+    }
+
+    fn u32(&self, page: &[u8], at: usize) -> Result<u32, String> {
+        page.get(at..at + 4)
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+            .ok_or_else(|| "sqlite read past a page".to_string())
+    }
+
+    /// The root page and column names of one table, from sqlite_master.
+    fn table(&self, name: &str) -> Result<(usize, Vec<String>), String> {
+        for record in self.rows(1)? {
+            if record_text(&record, 0) == "table" && record_text(&record, 1) == name {
+                let root = record_int(&record, 3);
+                if root <= 0 {
+                    return Err(format!("the {name} table has no root page"));
+                }
+                let columns = column_names(&record_text(&record, 4))?;
+                return Ok((root as usize, columns));
+            }
+        }
+        Err(format!("the database has no {name} table"))
+    }
+
+    /// Every record of a table b-tree, in rowid order.
+    fn rows(&self, root: usize) -> Result<Vec<Vec<Value>>, String> {
+        let mut out = Vec::new();
+        self.walk(root, &mut out)?;
+        Ok(out)
+    }
+
+    fn walk(&self, page_no: usize, out: &mut Vec<Vec<Value>>) -> Result<(), String> {
+        let page = self.page(page_no)?;
+        let hdr = if page_no == 1 { 100 } else { 0 };
+        match page.get(hdr) {
+            Some(0x05) => {
+                // Interior table page: child pointers, then the rightmost.
+                let ncell = self.u16(page, hdr + 3)? as usize;
+                let rightmost = self.u32(page, hdr + 8)? as usize;
+                for i in 0..ncell {
+                    let at = self.u16(page, hdr + 12 + i * 2)? as usize;
+                    let child = self.u32(page, at)? as usize;
+                    self.walk(child, out)?;
+                }
+                self.walk(rightmost, out)
+            }
+            Some(0x0d) => {
+                // Leaf table page: cells of complete records.
+                let ncell = self.u16(page, hdr + 3)? as usize;
+                for i in 0..ncell {
+                    let at = self.u16(page, hdr + 8 + i * 2)? as usize;
+                    out.push(self.leaf_record(page, at)?);
+                }
+                Ok(())
+            }
+            Some(other) => Err(format!(
+                "sqlite page {page_no} is a {other:#x} page, not a table page"
+            )),
+            None => Err(format!("sqlite page {page_no} has no room for a header")),
+        }
+    }
+
+    fn leaf_record(&self, page: &[u8], at: usize) -> Result<Vec<Value>, String> {
+        let (payload_len, at) = varint(page, at)?;
+        let (_rowid, at) = varint(page, at)?;
+        let payload_len = payload_len as usize;
+        // The local-payload rule of the format: most of a large payload
+        // lives on overflow pages, chained by a four-byte pointer.
+        let usable = self.usable;
+        let x = usable - 35;
+        let local = if payload_len <= x {
+            payload_len
+        } else {
+            let m = ((usable - 12) * 32 / 255) - 23;
+            let k = m + (payload_len - m) % (usable - 4);
+            if k <= x {
+                k
+            } else {
+                m
+            }
+        };
+        let mut payload = page
+            .get(at..at + local)
+            .ok_or_else(|| "sqlite cell past its page".to_string())?
+            .to_vec();
+        if payload_len > local {
+            let mut next = self.u32(page, at + local)? as usize;
+            while payload.len() < payload_len && next != 0 {
+                let opage = self.page(next)?;
+                let following = self.u32(opage, 0)? as usize;
+                let take = (payload_len - payload.len()).min(self.usable - 4);
+                let piece = opage
+                    .get(4..4 + take)
+                    .ok_or_else(|| "sqlite overflow past its page".to_string())?;
+                payload.extend_from_slice(piece);
+                next = following;
+            }
+            if payload.len() < payload_len {
+                return Err("sqlite overflow chain ended early".to_string());
+            }
+        }
+        parse_record(&payload)
+    }
+}
+
+/// One SQLite varint: big-endian, seven bits a byte, up to nine bytes.
+fn varint(data: &[u8], mut at: usize) -> Result<(i64, usize), String> {
+    let mut value: i64 = 0;
+    for i in 0..9 {
+        let byte = *data
+            .get(at)
+            .ok_or_else(|| "sqlite varint past the page".to_string())?;
+        at += 1;
+        if i == 8 {
+            value = (value << 8) | i64::from(byte);
+            return Ok((value, at));
+        }
+        value = (value << 7) | i64::from(byte & 0x7f);
+        if byte & 0x80 == 0 {
+            return Ok((value, at));
+        }
+    }
+    Err("sqlite varint too long".to_string())
+}
+
+/// One record: a header of serial types, then the values it announces.
+fn parse_record(payload: &[u8]) -> Result<Vec<Value>, String> {
+    let (header_len, mut at) = varint(payload, 0)?;
+    let header_len = header_len as usize;
+    if header_len > payload.len() {
+        return Err("sqlite record header past the record".to_string());
+    }
+    let mut types = Vec::new();
+    while at < header_len {
+        let (serial, next) = varint(payload, at)?;
+        types.push(serial);
+        at = next;
+    }
+    let mut at = header_len;
+    let mut out = Vec::with_capacity(types.len());
+    for serial in types {
+        let (value, size) = record_value(payload, at, serial)?;
+        out.push(value);
+        at += size;
+    }
+    Ok(out)
+}
+
+fn record_value(payload: &[u8], at: usize, serial: i64) -> Result<(Value, usize), String> {
+    let take = |n: usize| -> Result<&[u8], String> {
+        payload
+            .get(at..at + n)
+            .ok_or_else(|| "sqlite value past the record".to_string())
+    };
+    Ok(match serial {
+        0 => (Value::Null, 0),
+        1..=6 => {
+            let n = [0usize, 1, 2, 3, 4, 6, 8][serial as usize];
+            let bytes = take(n)?;
+            let mut v: i64 = bytes.iter().fold(0i64, |acc, b| (acc << 8) | i64::from(*b));
+            if n < 8 && !bytes.is_empty() && bytes[0] & 0x80 != 0 {
+                v -= 1i64 << (8 * n);
+            }
+            (Value::Int(v), n)
+        }
+        7 => {
+            let bytes = take(8)?;
+            let mut raw = [0u8; 8];
+            raw.copy_from_slice(bytes);
+            (Value::Float(f64::from_be_bytes(raw)), 8)
+        }
+        8 => (Value::Int(0), 0),
+        9 => (Value::Int(1), 0),
+        s if s >= 12 && s % 2 == 0 => {
+            let n = ((s - 12) / 2) as usize;
+            (Value::Blob(take(n)?.to_vec()), n)
+        }
+        s if s >= 13 => {
+            let n = ((s - 13) / 2) as usize;
+            (Value::Text(String::from_utf8_lossy(take(n)?).to_string()), n)
+        }
+        other => return Err(format!("sqlite serial type {other}")),
+    })
+}
+
+/// The column names of a CREATE TABLE statement, in declaration order,
+/// lowercased.  Constraint clauses are not columns and are skipped.
+fn column_names(sql: &str) -> Result<Vec<String>, String> {
+    let open = sql
+        .find('(')
+        .ok_or_else(|| "the table statement has no column list".to_string())?;
+    let close = sql
+        .rfind(')')
+        .ok_or_else(|| "the table statement has no column list".to_string())?;
+    let mut names = Vec::new();
+    let mut depth = 0i32;
+    let mut current = String::new();
+    for ch in sql[open + 1..close].chars() {
+        match ch {
+            '(' => {
+                depth += 1;
+                current.push(ch);
+            }
+            ')' => {
+                depth -= 1;
+                current.push(ch);
+            }
+            ',' if depth == 0 => {
+                push_column_name(&mut names, &current);
+                current.clear();
+            }
+            _ => current.push(ch),
+        }
+    }
+    push_column_name(&mut names, &current);
+    Ok(names)
+}
+
+fn push_column_name(names: &mut Vec<String>, part: &str) {
+    let name = part.trim().split_whitespace().next().unwrap_or("");
+    let name = name.trim_matches(|c| c == '"' || c == '`' || c == '[' || c == ']' || c == '\'');
+    let lower = name.to_ascii_lowercase();
+    if !lower.is_empty()
+        && !["primary", "foreign", "unique", "constraint", "check"].contains(&lower.as_str())
+    {
+        names.push(lower);
+    }
+}
+
+fn column_index(columns: &[String], name: &str) -> Result<usize, String> {
+    columns
+        .iter()
+        .position(|c| c == name)
+        .ok_or_else(|| format!("the logins table has no {name} column"))
+}
+
+fn record_text(record: &[Value], index: usize) -> String {
+    match record.get(index) {
+        Some(Value::Text(s)) => s.clone(),
+        Some(Value::Blob(b)) => String::from_utf8_lossy(b).to_string(),
+        _ => String::new(),
+    }
+}
+
+fn record_blob(record: &[Value], index: usize) -> Vec<u8> {
+    match record.get(index) {
+        Some(Value::Blob(b)) => b.clone(),
+        Some(Value::Text(s)) => s.as_bytes().to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+fn record_int(record: &[Value], index: usize) -> i64 {
+    match record.get(index) {
+        Some(Value::Int(v)) => *v,
+        _ => 0,
+    }
+}
+
+/// The Chromium master key of a profile.  The "Local State" file of the
+/// browser root holds os_crypt.encrypted_key: base64 of the word "DPAPI"
+/// plus a DPAPI blob that unwraps to the 32-byte AES key.  None off
+/// Windows, and None when there is nothing to read.
+fn chrome_master_key(login_data: &PathBuf) -> Option<Vec<u8>> {
+    let profile = login_data.parent()?;
+    let root = profile.parent()?;
+    for dir in [root, profile] {
+        let raw = std::fs::read_to_string(dir.join("Local State")).ok()?;
+        let encoded = json_string_field(&raw, "encrypted_key")?;
+        let blob = crate::ws::base64_decode(&encoded)?;
+        let blob = blob.strip_prefix(b"DPAPI")?;
+        if let Some(key) = open_dpapi(blob) {
+            if key.len() == 32 {
+                return Some(key);
+            }
+        }
+    }
+    None
+}
+
+/// One string field of a JSON text, found by its key.  Enough for the one
+/// field of Local State this reads; no JSON parser comes with it.
+fn json_string_field(text: &str, field: &str) -> Option<String> {
+    let needle = format!("\"{field}\"");
+    let at = text.find(&needle)?;
+    let rest = &text[at + needle.len()..];
+    let colon = rest.find(':')?;
+    let rest = rest[colon + 1..].trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+/// One Chromium password, opened.  A v10/v11 value is AES-256-GCM under
+/// the master key: the nonce follows the prefix, the tag rides inside
+/// the ciphertext, and there is no additional data.  An older value is a
+/// DPAPI blob of the password itself.
+fn chrome_password(master: Option<&[u8]>, blob: &[u8]) -> Option<Vec<u8>> {
+    if let Some(rest) = blob.strip_prefix(b"v10").or_else(|| blob.strip_prefix(b"v11")) {
+        let key = master?;
+        if rest.len() < 12 {
+            return None;
+        }
+        let (nonce, ct) = rest.split_at(12);
+        return crate::crypto::aead_decrypt(crate::wire::SUITE_AES256_GCM, key, nonce, b"", ct)
+            .ok();
+    }
+    open_dpapi(blob)
 }
 
 /// The entries of the Firefox login file.
@@ -1347,4 +1812,63 @@ fn home() -> PathBuf {
         .or_else(|_| std::env::var("USERPROFILE"))
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sqlite_reader_walks_a_multi_page_logins_table() {
+        // The fixture: page size 512, columns out of Chrome's order, a
+        // 2015-byte value on the overflow chain, and enough rows to force
+        // an interior root page.
+        let data = include_bytes!("fixtures/login_data.sqlite");
+        let rows = sqlite_login_rows(data).unwrap();
+        assert_eq!(rows.len(), 63);
+        let alice = rows.iter().find(|r| r.user == "alice").unwrap();
+        assert_eq!(alice.url, "https://example.com/login");
+        let mut want: Vec<u8> = b"v10".to_vec();
+        want.extend(0u8..12);
+        want.extend_from_slice(b"ciphertext-bytes-here");
+        assert_eq!(alice.blob, want);
+        let bob = rows.iter().find(|r| r.user == "bob").unwrap();
+        let mut want_big: Vec<u8> = b"v10".to_vec();
+        want_big.extend_from_slice(&[b'N'; 12]);
+        want_big.extend(std::iter::repeat(b'B').take(2000));
+        assert_eq!(bob.blob, want_big);
+    }
+
+    #[test]
+    fn chromium_v10_passwords_open_with_the_master_key() {
+        let key = [7u8; 32];
+        let nonce = [3u8; 12];
+        let ct = crate::crypto::aead_encrypt(
+            crate::wire::SUITE_AES256_GCM,
+            &key,
+            &nonce,
+            b"",
+            b"hunter2",
+        )
+        .unwrap();
+        let mut blob: Vec<u8> = b"v10".to_vec();
+        blob.extend_from_slice(&nonce);
+        blob.extend_from_slice(&ct);
+        assert_eq!(
+            chrome_password(Some(&key), &blob).unwrap(),
+            b"hunter2".to_vec()
+        );
+        assert!(chrome_password(Some(&[9u8; 32]), &blob).is_none());
+        assert!(chrome_password(None, &blob).is_none());
+    }
+
+    #[test]
+    fn local_state_key_field_is_found_by_name() {
+        let text = r#"{"os_crypt":{"audit_enabled":true,"encrypted_key":"RFBBUEk="}}"#;
+        assert_eq!(
+            json_string_field(text, "encrypted_key").unwrap(),
+            "RFBBUEk="
+        );
+        assert!(json_string_field(text, "missing").is_none());
+    }
 }

