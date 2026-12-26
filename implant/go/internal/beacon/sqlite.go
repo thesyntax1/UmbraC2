@@ -89,12 +89,12 @@ func (db *sqliteDB) table(name string) (int, []string, error) {
 		return 0, nil, err
 	}
 	for _, record := range master {
-		if sqliteText(record, 0) == "table" && sqliteText(record, 1) == name {
-			root := sqliteInt(record, 3)
+		if cellText(record, 0) == "table" && cellText(record, 1) == name {
+			root := cellInt(record, 3)
 			if root <= 0 {
 				return 0, nil, fmt.Errorf("the %s table has no root page", name)
 			}
-			columns, err := sqliteColumnNames(sqliteText(record, 4))
+			columns, err := sqliteColumnNames(cellText(record, 4))
 			if err != nil {
 				return 0, nil, err
 			}
@@ -392,7 +392,7 @@ func sqliteColumnName(part string) string {
 }
 
 // sqliteText reads one column as text; anything else is empty.
-func sqliteText(record []sqliteValue, at int) string {
+func cellText(record []sqliteValue, at int) string {
 	if at < 0 || at >= len(record) {
 		return ""
 	}
@@ -420,7 +420,7 @@ func sqliteBlobOf(record []sqliteValue, at int) []byte {
 }
 
 // sqliteInt reads one column as an integer.
-func sqliteInt(record []sqliteValue, at int) int64 {
+func cellInt(record []sqliteValue, at int) int64 {
 	if at < 0 || at >= len(record) {
 		return 0
 	}

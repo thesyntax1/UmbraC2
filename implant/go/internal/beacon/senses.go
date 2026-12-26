@@ -1017,8 +1017,8 @@ func chromiumCookies(path, browser string) ([]credentialRecord, error) {
 	}
 	var out []credentialRecord
 	for _, row := range rows {
-		host := sqliteText(row, hostAt)
-		name := sqliteText(row, nameAt)
+		host := cellText(row, hostAt)
+		name := cellText(row, nameAt)
 		if host == "" && name == "" {
 			continue
 		}
@@ -1029,7 +1029,7 @@ func chromiumCookies(path, browser string) ([]credentialRecord, error) {
 			Account: name,
 		}
 		blob := sqliteBlobOf(row, encAt)
-		plain := sqliteText(row, plainAt)
+		plain := cellText(row, plainAt)
 		switch {
 		case len(blob) > 0:
 			record.Confidence = 40
@@ -1101,9 +1101,9 @@ func firefoxCookies(path string) ([]credentialRecord, error) {
 	}
 	var out []credentialRecord
 	for _, row := range rows {
-		host := sqliteText(row, hostAt)
-		name := sqliteText(row, nameAt)
-		value := sqliteText(row, valueAt)
+		host := cellText(row, hostAt)
+		name := cellText(row, nameAt)
+		value := cellText(row, valueAt)
 		if host == "" && name == "" {
 			continue
 		}
