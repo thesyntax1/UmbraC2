@@ -62,6 +62,17 @@ func buildQuery(id uint16, name string) []byte {
 	return append(out, tail...)
 }
 
+// buildQueryEDNS is buildQuery with an EDNS OPT record advertising size.
+func buildQueryEDNS(id uint16, name string, size uint16) []byte {
+	out := buildQuery(id, name)
+	binary.BigEndian.PutUint16(out[10:12], 1) // one additional
+	out = append(out, 0)
+	tail := make([]byte, 10)
+	binary.BigEndian.PutUint16(tail[0:2], 41)
+	binary.BigEndian.PutUint16(tail[2:4], size)
+	return append(out, tail...)
+}
+
 // txts reads the TXT payloads back out of a response, refusing anything the
 // server must not have written.
 func txts(t *testing.T, response []byte) []string {
@@ -853,6 +864,48 @@ func TestTheAnswerFitsInAUDPPacketForALongName(t *testing.T) {
 	}
 	if len(response) > 512 {
 		t.Fatalf("the answer is %d bytes, past the 512 a resolver will carry", len(response))
+	}
+}
+
+// TestAnEDNSAnswerMayUseTheAdvertisedSize.
+//
+// A query that advertises a larger UDP payload gets an answer that uses
+// it: more records per answer, a full frame in fewer queries.  The size
+// is still honoured as a ceiling, and a query that advertises less than
+// 512 is answered at 512, the floor.
+func TestAnEDNSAnswerMayUseTheAdvertisedSize(t *testing.T) {
+	s := testServer(t, Config{})
+	ch := s.Channel("AG-1")
+	payload := make([]byte, 4000)
+	if err := ch.Send(payload); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	response := s.Handle(buildQueryEDNS(1, queryName(1, nil, "AG-1", "tunnel.example.com"), 1232))
+	if len(response) <= 512 {
+		t.Fatalf("the EDNS answer is %d bytes, want more than 512", len(response))
+	}
+	if len(response) > 1232 {
+		t.Fatalf("the EDNS answer is %d bytes, past the advertised 1232", len(response))
+	}
+	if records := txts(t, response); len(records) <= 8 {
+		t.Fatalf("%d TXT records, want more than the old eight", len(records))
+	}
+
+	// The same frame comes back whole through EDNS queries.
+	ch2 := s.Channel("AG-2")
+	if err := ch2.Send(payload); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	var got []byte
+	for i := 0; i < 20 && len(got) < 4+len(payload); i++ {
+		r := s.Handle(buildQueryEDNS(uint16(i), queryName(uint64(i), nil, "AG-2", "tunnel.example.com"), 1232))
+		if r == nil {
+			t.Fatal("an EDNS poll was not answered")
+		}
+		got = append(got, decoding(t, txts(t, r))...)
+	}
+	if len(got) != 4+len(payload) {
+		t.Fatalf("the frame came back as %d bytes, want %d", len(got), 4+len(payload))
 	}
 }
 

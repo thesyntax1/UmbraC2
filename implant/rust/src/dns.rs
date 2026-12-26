@@ -42,6 +42,13 @@ const EMPTY_LABEL: &str = "-";
 /// answer is ordinary on UDP, a dead resolver is a failed cycle.
 const MAX_POLL_FAILURES: u32 = 4;
 
+/// The UDP payload size the query advertises with EDNS: large enough
+/// that an answer carries a dozen chunks, small enough that every
+/// resolver since the 2019 flag day honours it.  A resolver that
+/// truncates anyway answers with TC set, and the poll refuses the
+/// answer instead of committing the chunk against half of it.
+const EDNS_UDP_SIZE: u16 = 1232;
+
 /// The alphabet of RFC 4648 base32.
 const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -118,6 +125,9 @@ impl DnsChannel {
         let (n, _) = socket
             .recv_from(&mut buf)
             .map_err(|e| format!("dns: no answer: {e}"))?;
+        if n >= 3 && buf[2] & 0x02 != 0 {
+            return Err("dns: answer truncated (TC), resolver ignored the EDNS size".to_string());
+        }
         self.out.drain(..take);
         self.seq = self.seq.wrapping_add(1);
         for text in parse_txt(&buf[..n]) {
@@ -211,12 +221,12 @@ impl Channel for DnsChannel {
 fn build_query(id: u16, name: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(64);
     out.extend_from_slice(&id.to_be_bytes());
-    // RD=1, everything else zero.
+    // RD=1, one question and one additional: the EDNS OPT at the end.
     out.extend_from_slice(&0x0100u16.to_be_bytes());
     out.extend_from_slice(&1u16.to_be_bytes()); // QDCOUNT
     out.extend_from_slice(&0u16.to_be_bytes()); // ANCOUNT
     out.extend_from_slice(&0u16.to_be_bytes()); // NSCOUNT
-    out.extend_from_slice(&0u16.to_be_bytes()); // ARCOUNT
+    out.extend_from_slice(&1u16.to_be_bytes()); // ARCOUNT
     for label in name.split('.') {
         if label.is_empty() {
             continue;
@@ -229,6 +239,14 @@ fn build_query(id: u16, name: &str) -> Vec<u8> {
     out.push(0);
     out.extend_from_slice(&TYPE_TXT.to_be_bytes());
     out.extend_from_slice(&CLASS_IN.to_be_bytes());
+    // The EDNS OPT record: the root name, type 41, the payload size the
+    // resolver may answer with, no options.  Without it the answer is
+    // capped at 512 bytes and a frame drains a few chunks per query.
+    out.push(0);
+    out.extend_from_slice(&41u16.to_be_bytes());
+    out.extend_from_slice(&EDNS_UDP_SIZE.to_be_bytes());
+    out.extend_from_slice(&0u32.to_be_bytes());
+    out.extend_from_slice(&0u16.to_be_bytes());
     out
 }
 

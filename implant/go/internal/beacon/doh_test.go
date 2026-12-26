@@ -22,10 +22,17 @@ type fakeCarrier struct {
 	answers [][]byte
 	queries [][]byte
 	err     error
+	// failFirst loses this many exchanges before answering: the packet
+	// loss a UDP resolver hands out for free.
+	failFirst int
 }
 
 func (f *fakeCarrier) exchange(query []byte) ([]byte, error) {
 	f.queries = append(f.queries, append([]byte(nil), query...))
+	if f.failFirst > 0 {
+		f.failFirst--
+		return nil, errors.New("packet lost")
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -172,10 +179,55 @@ func TestBuildDNSQueryShape(t *testing.T) {
 	if !bytes.Contains(query, []byte("tunnel")) {
 		t.Fatal("the name is missing from the query")
 	}
-	// the last four bytes are qtype TXT, qclass IN
-	if binary.BigEndian.Uint16(query[len(query)-4:len(query)-2]) != 16 ||
-		binary.BigEndian.Uint16(query[len(query)-2:]) != 1 {
+	// the last eleven bytes are the EDNS OPT record
+	opt := query[len(query)-11:]
+	if opt[0] != 0 || binary.BigEndian.Uint16(opt[1:3]) != 41 ||
+		binary.BigEndian.Uint16(opt[3:5]) != ednsUDPSize {
+		t.Fatal("the EDNS OPT record is missing")
+	}
+	if binary.BigEndian.Uint16(query[10:12]) != 1 {
+		t.Fatal("ARCOUNT is not 1")
+	}
+	// just before it, qtype TXT, qclass IN
+	if binary.BigEndian.Uint16(query[len(query)-15:len(query)-13]) != 16 ||
+		binary.BigEndian.Uint16(query[len(query)-13:len(query)-11]) != 1 {
 		t.Fatal("the question is not TXT/IN")
+	}
+}
+
+// The stream survives lost answers: a poll whose exchange failed
+// committed nothing, so the retry carries the same chunk under the same
+// sequence number, and the server answers the repeat with the bytes it
+// built for it the first time.
+func TestTunnelConnSurvivesLostAnswers(t *testing.T) {
+	serverFrame := []byte{0, 0, 0, 3, 'b', 'y', 'e'}
+	fake := &fakeCarrier{
+		failFirst: 2,
+		answers: [][]byte{
+			dohAnswerWire(strings.ToLower(dohB32.EncodeToString(serverFrame))),
+		},
+	}
+	conn := newDoHConn(fake, "tunnel.example.com", "agent-doh-1", time.Second)
+	conn.pollDelay = time.Millisecond
+	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Write([]byte{0, 0, 0, 5, 'h', 'e', 'l', 'l', 'o'}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	buf := make([]byte, 64)
+	n, err := conn.Read(buf)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !bytes.Equal(buf[:n], serverFrame) {
+		t.Fatalf("read back %v, want %v", buf[:n], serverFrame)
+	}
+	if len(fake.queries) != 3 {
+		t.Fatalf("%d queries went out, want 3 (two lost, one answered)", len(fake.queries))
+	}
+	if !bytes.Equal(fake.queries[0], fake.queries[1]) || !bytes.Equal(fake.queries[1], fake.queries[2]) {
+		t.Fatal("the retries did not repeat the same query")
 	}
 }
 

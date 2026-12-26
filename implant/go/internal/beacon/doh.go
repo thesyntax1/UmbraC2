@@ -40,6 +40,13 @@ import (
 // dohChunkSize is the payload of one query, the tunnel's 32 bytes.
 const dohChunkSize = 32
 
+// ednsUDPSize is the UDP payload size the query advertises with EDNS:
+// large enough that an answer carries a dozen chunks, small enough that
+// every resolver since the 2019 flag day honours it.  A resolver that
+// truncates anyway answers with TC set, and the carrier refuses the
+// answer instead of committing the chunk against half of it.
+const ednsUDPSize = 1232
+
 // maxPollFailures is how many exchanges in a row may fail before a Read
 // gives up: a lost answer is ordinary on UDP, a dead resolver is a
 // failed cycle.
@@ -82,6 +89,11 @@ func (u udpCarrier) exchange(query []byte) ([]byte, error) {
 	n, err := conn.Read(buf)
 	if err != nil {
 		return nil, fmt.Errorf("dns: no answer: %w", err)
+	}
+	// A truncated answer carries only part of what the server built, and
+	// committing the chunk against it would lose the rest silently.
+	if n >= 3 && buf[2]&0x02 != 0 {
+		return nil, fmt.Errorf("dns: answer truncated (TC) by %s", u.addr)
 	}
 	return buf[:n], nil
 }
@@ -383,12 +395,12 @@ func buildDNSQuery(id uint16, name string) []byte {
 		out = append(out, word[:]...)
 	}
 	put(id)
-	// RD=1 and one question; no answer, authority or additional counts.
+	// RD=1, one question and one additional: the EDNS OPT below.
 	put(0x0100)
 	put(1)
 	put(0)
 	put(0)
-	put(0)
+	put(1)
 	for _, label := range strings.Split(name, ".") {
 		if label == "" {
 			continue
@@ -404,6 +416,15 @@ func buildDNSQuery(id uint16, name string) []byte {
 	// qtype TXT, qclass IN.
 	put(16)
 	put(1)
+	// The EDNS OPT record: the root name, type 41, the payload size the
+	// resolver may answer with, no options.  Without it the answer is
+	// capped at 512 bytes and a frame drains a few chunks per query.
+	out = append(out, 0)
+	put(41)
+	put(ednsUDPSize)
+	put(0)
+	put(0)
+	put(0)
 	return out
 }
 

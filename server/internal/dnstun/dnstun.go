@@ -61,8 +61,9 @@ const (
 	MaxName = 255
 	// DefaultTTL is how long a resolver may cache an answer.
 	DefaultTTL = 5
-	// MaxRecords is the number of TXT records one answer carries.
-	MaxRecords = 8
+	// MaxRecords bounds the TXT records one answer carries.  The packet
+	// size the query advertises decides first; this is the backstop.
+	MaxRecords = 64
 	// EmptyLabel stands for "no payload".  A DNS label cannot be empty, so
 	// the queries that carry nothing need a placeholder.
 	EmptyLabel = "-"
@@ -593,11 +594,16 @@ func (s *Server) Handle(query []byte) []byte {
 	// How many chunks fit is decided before any is taken: NextChunk moves
 	// the frame forward, so a chunk that is read and then cannot be put in
 	// the answer is a chunk lost from the middle of the stream.  The answer
-	// has to fit in 512 bytes -- the limit a resolver enforces when the
-	// query carries no EDNS -- and the question is echoed, so the room
-	// depends on the name the agent asked for.
+	// has to fit in what the query advertised: 512 bytes without EDNS, the
+	// advertised size with it (capped, so a query cannot talk the server
+	// into a datagram nobody will carry).  The question is echoed, so the
+	// room depends on the name the agent asked for.
+	limit := ednsSize(query)
+	if limit > 4096 {
+		limit = 4096
+	}
 	question := len(encodeName(name)) + 4
-	room := 512 - 12 - question
+	room := limit - 12 - question
 	chunkSize := s.cfg.ChunkSize
 	// The worst case for one record: the two byte owner pointer, the eight
 	// fixed bytes, the two byte rdata length, the one byte text length and
@@ -722,6 +728,85 @@ func parseQuery(data []byte) (id uint16, name string, qtype uint16, err error) {
 	qtype = binary.BigEndian.Uint16(data[offset : offset+2])
 	name = strings.Join(labels, ".")
 	return id, name, qtype, nil
+}
+
+// ednsSize returns the UDP payload size a query advertises with an EDNS
+// OPT record, or 512 when it carries none: 512 is what a resolver answers
+// without EDNS, and an answer past it is truncated away.  A size below
+// 512 is read as 512, the floor every resolver guarantees.
+func ednsSize(data []byte) int {
+	if len(data) < 12 {
+		return 512
+	}
+	offset := skipNameWire(data, 12)
+	if offset+4 > len(data) {
+		return 512
+	}
+	offset += 4
+	prior := int(binary.BigEndian.Uint16(data[6:8])) + int(binary.BigEndian.Uint16(data[8:10]))
+	for i := 0; i < prior; i++ {
+		next, ok := skipRecordWire(data, offset)
+		if !ok {
+			return 512
+		}
+		offset = next
+	}
+	additional := int(binary.BigEndian.Uint16(data[10:12]))
+	for i := 0; i < additional; i++ {
+		offset = skipNameWire(data, offset)
+		if offset+10 > len(data) {
+			return 512
+		}
+		rtype := binary.BigEndian.Uint16(data[offset : offset+2])
+		rclass := binary.BigEndian.Uint16(data[offset+2 : offset+4])
+		rdlen := int(binary.BigEndian.Uint16(data[offset+8 : offset+10]))
+		offset += 10
+		if offset+rdlen > len(data) {
+			return 512
+		}
+		if rtype == 41 {
+			// OPT: the class field is the payload size.
+			if rclass > 512 {
+				return int(rclass)
+			}
+			return 512
+		}
+		offset += rdlen
+	}
+	return 512
+}
+
+// skipNameWire returns the offset just past a wire-format name.  A
+// compression pointer ends the name where it stands.
+func skipNameWire(data []byte, offset int) int {
+	for offset < len(data) {
+		length := int(data[offset])
+		if length == 0 {
+			return offset + 1
+		}
+		if length&0xc0 == 0xc0 {
+			if offset+2 < len(data) {
+				return offset + 2
+			}
+			return len(data)
+		}
+		offset += 1 + length
+	}
+	return offset
+}
+
+// skipRecordWire returns the offset just past one resource record.
+func skipRecordWire(data []byte, offset int) (int, bool) {
+	offset = skipNameWire(data, offset)
+	if offset+10 > len(data) {
+		return offset, false
+	}
+	rdlen := int(binary.BigEndian.Uint16(data[offset+8 : offset+10]))
+	offset += 10
+	if offset+rdlen > len(data) {
+		return offset, false
+	}
+	return offset + rdlen, true
 }
 
 // buildResponse builds the answer of a query.
