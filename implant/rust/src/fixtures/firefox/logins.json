@@ -1,0 +1,37 @@
+{
+  "nextId": 4,
+  "logins": [
+    {
+      "id": 1,
+      "hostname": "https://example.com",
+      "httpRealm": null,
+      "formSubmitURL": null,
+      "usernameField": "user",
+      "passwordField": "pw",
+      "encryptedUsername": "MC8wCwYJYIZIAWUDBAEqBCARERERERERERERERERERERDAL7oCoCdHFEVriy+4XbLA==",
+      "encryptedPassword": "MD8wCwYJYIZIAWUDBAEqBDAiIiIiIiIiIiIiIiIiIiIiXoFcRKfJafayqvYM+V+S201rRzLMSN6FDULTCDZ+y3o=",
+      "guid": "{11111111-2222-3333-4444-555555555555}",
+      "encType": 1,
+      "timeCreated": 1700000000000,
+      "timeLastUsed": 1700000000000,
+      "timePasswordChanged": 1700000000000,
+      "timesUsed": 1
+    },
+    {
+      "id": 2,
+      "hostname": "https://bank.example.org",
+      "httpRealm": null,
+      "formSubmitURL": null,
+      "usernameField": "u",
+      "passwordField": "p",
+      "encryptedUsername": "MC8wCwYJYIZIAWUDBAEqBCAzMzMzMzMzMzMzMzMzMzMzITN+JObvcPXH9IcbnLAkmg==",
+      "encryptedPassword": "MD8wCwYJYIZIAWUDBAEqBDBEREREREREREREREREREREGUy/FalKn9oNzKl0talxOnTeQOuBHAEEEqdISrkOQL8=",
+      "guid": "{22222222-3333-4444-5555-666666666666}",
+      "encType": 1,
+      "timeCreated": 1700000001000,
+      "timeLastUsed": 1700000001000,
+      "timePasswordChanged": 1700000001000,
+      "timesUsed": 1
+    }
+  ]
+}

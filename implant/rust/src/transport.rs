@@ -44,12 +44,15 @@ fn wrap_tls_inner(
     stream: TcpStream,
     host: &str,
 ) -> io::Result<rustls::StreamOwned<rustls::ClientConnection, TcpStream>> {
-    // rustls needs a crypto provider installed before a config can be
-    // built; ring is the one this crate is compiled with.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // The provider is named explicitly: ring is the one this crate is
+    // compiled with, and naming it keeps the builder off the deprecated
+    // process-default path.
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = rustls::ClientConfig::builder()
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("tls: {e}")))?
         .with_root_certificates(roots)
         .with_no_client_auth();
     let server_name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|_| {
@@ -682,7 +685,7 @@ fn read_body_to_eof<R: Read>(r: &mut R, body: &mut Vec<u8>, chunk: &mut [u8]) ->
 }
 
 /// Read one HTTP/1.1 response and return (status, body, reusable).
-pub(crate) fn read_http_response<R: Read>(r: &mut R) -> io::Result<(u16, Vec<u8>, bool)> {
+pub(crate) fn read_http_response(r: &mut dyn Read) -> io::Result<(u16, Vec<u8>, bool)> {
     let mut buf = Vec::with_capacity(8192);
     let mut chunk = [0u8; 4096];
 

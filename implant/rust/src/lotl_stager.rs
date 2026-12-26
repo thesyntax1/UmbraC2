@@ -371,7 +371,7 @@ fn http_post(url: &str, body: &str) -> Result<String, String> {
         match stream.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => {
-                let room = (1 << 20).saturating_sub(raw.len());
+                let room = (1usize << 20).saturating_sub(raw.len());
                 raw.extend_from_slice(&chunk[..n.min(room)]);
             }
             Err(e) => return Err(format!("lotl: read the answer: {e}")),
@@ -662,6 +662,7 @@ pub fn phish_server(args: &Value) -> Result<(String, Vec<(&'static str, Value)>)
     // its own thread and every connection is handed to a worker.  The
     // task reports the bind and returns; the harvest continues after
     // the answer, which is the whole point of starting it.
+    let log_shown = log_path.clone();
     thread::spawn(move || {
         for conn in listener.incoming() {
             match conn {
@@ -675,7 +676,7 @@ pub fn phish_server(args: &Value) -> Result<(String, Vec<(&'static str, Value)>)
         }
     });
     Ok((
-        format!("phish server listening on {bind}, template={template_name}, harvesting to {log_path:?}"),
+        format!("phish server listening on {bind}, template={template_name}, harvesting to {log_shown:?}"),
         vec![("bind", upk::s(&bind)), ("template", upk::s(&template_name))],
     ))
 }

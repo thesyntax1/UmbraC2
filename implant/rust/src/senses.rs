@@ -20,7 +20,7 @@
 //! to give.
 
 use crate::creds::Credential;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -1317,37 +1317,290 @@ fn chrome_password(master: Option<&[u8]>, blob: &[u8]) -> Option<Vec<u8>> {
 
 /// The entries of the Firefox login file.
 ///
-/// The file is JSON and the addresses and the accounts are in the clear;
-/// the passwords are an encrypted blob of NSS, which needs the key
-/// database of the profile.
+/// The addresses are in the clear; the account names and the
+/// passwords are NSS blobs, opened with the key the profile's
+/// `key4.db` protects (see `firefox_master_key`).  When the key
+/// database is missing or the derivation does not open, the entry
+/// still names the host and the account stays an encrypted blob:
+/// metadata only, at the lower confidence, which is the honest
+/// description of what was recovered.
 fn firefox_entries(path: &PathBuf, browser: &str) -> Result<Vec<Credential>, String> {
     let raw =
         std::fs::read_to_string(path).map_err(|e| format!("the file could not be read: {e}"))?;
+    let keydb = path.parent().map(|dir| dir.join("key4.db"));
+    let master = keydb.as_deref().and_then(nss_master_key);
     let mut out: Vec<Credential> = Vec::new();
     for chunk in raw.split("\"hostname\"") {
         let host = chunk.split('"').nth(3).unwrap_or("").trim().to_string();
         if host.is_empty() {
             continue;
         }
-        let account = chunk
-            .split("\"encryptedUsername\"")
-            .nth(1)
-            .and_then(|rest| rest.split('"').nth(2))
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        out.push(
-            Credential::new("password", browser)
-                .with_target(&host)
-                .with_account(&account)
-                .with_confidence(60)
-                .with_note("the password of the browser is an encrypted blob of NSS"),
-        );
+        let enc_user = json_string_field(chunk, "encryptedUsername").unwrap_or_default();
+        let enc_pass = json_string_field(chunk, "encryptedPassword").unwrap_or_default();
+        let opened = master.as_deref().and_then(|key| {
+            let user = nss_decrypt_login(&enc_user, key)?;
+            let pass = nss_decrypt_login(&enc_pass, key)?;
+            Some((user, pass))
+        });
+        let mut cred = Credential::new("password", browser).with_target(&host);
+        cred = match opened {
+            Some((user, pass)) => cred
+                .with_account(&String::from_utf8_lossy(&user))
+                .with_secret(&String::from_utf8_lossy(&pass))
+                .with_confidence(95)
+                .with_note("decrypted with the profile key of key4.db"),
+            None => {
+                let account = chunk
+                    .split("\"encryptedUsername\"")
+                    .nth(1)
+                    .and_then(|rest| rest.split('"').nth(2))
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                cred.with_account(&account)
+                    .with_confidence(60)
+                    .with_note("the password of the browser is an encrypted blob of NSS")
+            }
+        };
+        out.push(cred);
     }
     if out.is_empty() {
         return Err("the file holds no login of this user".to_string());
     }
     Ok(out)
+}
+
+/// The master key of a Firefox profile, from its `key4.db`.
+///
+/// The database holds the key wrapped under a key derived from the
+/// (usually empty) master password: the `metadata` row named
+/// `password` carries the global salt and a check value that opens
+/// with the derived key, and the `nssPrivate` row carries the master
+/// key itself, wrapped the same way.  Both wrappers are the modern
+/// NSS shape — PBKDF2-HMAC-SHA256 under the SHA-256 of the global
+/// salt and the password, then AES-256-CBC — which is the only shape
+/// a current Firefox writes.  A database that does not open (a
+/// master password is set, an older schema) yields no key, and the
+/// caller falls back to metadata.
+fn nss_master_key(keydb: &Path) -> Option<[u8; 32]> {
+    let data = std::fs::read(keydb).ok()?;
+    nss_master_key_from_db(&data)
+}
+
+fn nss_master_key_from_db(data: &[u8]) -> Option<[u8; 32]> {
+    let db = SqliteDb::open(data).ok()?;
+    let password = b"";
+    let (meta_root, meta_cols) = db.table("metadata").ok()?;
+    let id_at = column_index(&meta_cols, "id").ok()?;
+    let salt_at = column_index(&meta_cols, "item1").ok()?;
+    let check_at = column_index(&meta_cols, "item2").ok()?;
+    let mut global_salt: Option<Vec<u8>> = None;
+    for row in db.rows(meta_root).ok()? {
+        if record_text(&row, id_at) == "password" {
+            let salt = record_blob(&row, salt_at);
+            let check = record_blob(&row, check_at);
+            let opened = nss_decrypt_wrapped(&check, &password, &salt)?;
+            if opened.as_slice() != b"password-check" {
+                return None;
+            }
+            global_salt = Some(salt);
+            break;
+        }
+    }
+    let global_salt = global_salt?;
+    let (priv_root, priv_cols) = db.table("nssPrivate").ok()?;
+    let a11_at = column_index(&priv_cols, "a11").ok()?;
+    for row in db.rows(priv_root).ok()? {
+        let wrapped = record_blob(&row, a11_at);
+        if wrapped.is_empty() {
+            continue;
+        }
+        let opened = nss_decrypt_wrapped(&wrapped, &password, &global_salt)?;
+        if opened.len() == 32 {
+            let mut key = [0u8; 32];
+            key.copy_from_slice(&opened);
+            return Some(key);
+        }
+    }
+    None
+}
+
+/// Open an NSS PBE value: a DER sequence of the algorithm identifier
+/// and the ciphertext (IV first).  The password derivation is the
+/// modern one described at `nss_master_key`.
+fn nss_decrypt_wrapped(der: &[u8], password: &[u8], global_salt: &[u8]) -> Option<Vec<u8>> {
+    let (alg, ciphertext) = der_encrypted_value(der)?;
+    let mut entry_salt: Vec<u8> = Vec::new();
+    let mut iterations: u32 = 0;
+    match alg {
+        DerAlg::Pbkdf2 { salt, count } => {
+            entry_salt = salt;
+            iterations = count;
+        }
+        DerAlg::Aes256Cbc => return None,
+    }
+    if ciphertext.len() < 16 {
+        return None;
+    }
+    let mut iv = [0u8; 16];
+    iv.copy_from_slice(&ciphertext[..16]);
+    let mut material = Vec::with_capacity(global_salt.len() + password.len());
+    material.extend_from_slice(global_salt);
+    material.extend_from_slice(password);
+    let hashed = crate::crypto::sha256(&material);
+    let key = crate::crypto::pbkdf2_sha256(&hashed, &entry_salt, iterations, 32);
+    crate::crypto::aes256_cbc_decrypt(&key, &iv, &ciphertext[16..])
+}
+
+/// Open one login field of `logins.json`: a base64 NSS value under
+/// the profile master key, AES-256-CBC.
+fn nss_decrypt_login(encoded: &str, master_key: &[u8]) -> Option<Vec<u8>> {
+    let der = crate::ws::base64_decode(encoded)?;
+    let (alg, ciphertext) = der_encrypted_value(&der)?;
+    if alg != DerAlg::Aes256Cbc || ciphertext.len() < 16 {
+        return None;
+    }
+    let mut iv = [0u8; 16];
+    iv.copy_from_slice(&ciphertext[..16]);
+    crate::crypto::aes256_cbc_decrypt(master_key, &iv, &ciphertext[16..])
+}
+
+#[derive(Debug, PartialEq)]
+enum DerAlg {
+    Pbkdf2 { salt: Vec<u8>, count: u32 },
+    Aes256Cbc,
+}
+
+/// Split an NSS encrypted value into its algorithm and its
+/// ciphertext: SEQUENCE { AlgorithmIdentifier, OCTET STRING }.
+fn der_encrypted_value(der: &[u8]) -> Option<(DerAlg, Vec<u8>)> {
+    let outer = der_children(der)?;
+    if outer.len() != 2 {
+        return None;
+    }
+    let alg_parts = der_children(outer[0].1)?;
+    if alg_parts.is_empty() {
+        return None;
+    }
+    let alg = match alg_parts[0].1 {
+        oid_bytes if oid_equals(oid_bytes, &[1, 2, 840, 113549, 1, 5, 13]) => {
+            // PBKDF2 parameters: salt, iteration count, key length, PRF.
+            let params = der_children(alg_parts[1].1)?;
+            if params.len() < 2 {
+                return None;
+            }
+            let salt = params[0].1.to_vec();
+            let count_bytes = params[1].1;
+            if count_bytes.is_empty() || count_bytes.len() > 4 {
+                return None;
+            }
+            let mut count: u32 = 0;
+            for &b in count_bytes {
+                count = (count << 8) | b as u32;
+            }
+            DerAlg::Pbkdf2 { salt, count }
+        }
+        oid_bytes if oid_equals(oid_bytes, &[2, 16, 840, 1, 101, 3, 4, 1, 42]) => {
+            DerAlg::Aes256Cbc
+        }
+        _ => return None,
+    };
+    Some((alg, outer[1].1.to_vec()))
+}
+
+/// The children of one DER SEQUENCE: (tag, content) per element.
+/// Lengths follow the DER short and long forms; anything malformed
+/// is refused rather than guessed at, because these bytes come from
+/// a database an attacker could have written.
+fn der_children(content: &[u8]) -> Option<Vec<(u8, &[u8])>> {
+    let mut out: Vec<(u8, &[u8])> = Vec::new();
+    let mut rest = content;
+    // A wrapping SEQUENCE is unwrapped by the caller passing its
+    // content; when the whole value is passed, unwrap it here.
+    if rest.len() >= 2 && rest[0] == 0x30 {
+        rest = der_content(rest)?;
+    }
+    while !rest.is_empty() {
+        if rest.len() < 2 {
+            return None;
+        }
+        let tag = rest[0];
+        let (len, header) = der_length(&rest[1..])?;
+        if rest.len() < 1 + header + len {
+            return None;
+        }
+        out.push((tag, &rest[1 + header..1 + header + len]));
+        rest = &rest[1 + header + len..];
+    }
+    Some(out)
+}
+
+fn der_length(bytes: &[u8]) -> Option<(usize, usize)> {
+    let first = *bytes.first()?;
+    if first & 0x80 == 0 {
+        return Some((first as usize, 1));
+    }
+    let count = (first & 0x7f) as usize;
+    if count == 0 || count > 4 || bytes.len() < 1 + count {
+        return None;
+    }
+    let mut len = 0usize;
+    for &b in &bytes[1..1 + count] {
+        len = (len << 8) | b as usize;
+    }
+    Some((len, 1 + count))
+}
+
+fn der_content(der: &[u8]) -> Option<&[u8]> {
+    if der.len() < 2 || der[0] != 0x30 {
+        return None;
+    }
+    let (len, header) = der_length(&der[1..])?;
+    if der.len() < 1 + header + len {
+        return None;
+    }
+    Some(&der[1 + header..1 + header + len])
+}
+
+/// Compare an OID value (without tag and length) with the dotted
+/// form, arc by arc.
+fn oid_equals(content: &[u8], arcs: &[u32]) -> bool {
+    if content.is_empty() || arcs.len() < 2 {
+        return false;
+    }
+    if content[0] as u32 != arcs[0] * 40 + arcs[1] {
+        return false;
+    }
+    let mut rest = &content[1..];
+    for &arc in &arcs[2..] {
+        let mut value: u32 = 0;
+        loop {
+            let byte = *rest.first()?;
+            rest = &rest[1..];
+            value = (value << 7) | (byte & 0x7f) as u32;
+            if byte & 0x80 == 0 {
+                break;
+            }
+        }
+        if value != arc {
+            return false;
+        }
+    }
+    rest.is_empty()
+}
+
+/// One JSON string field of a logins entry, by name — the same
+/// whitespace-free shapes `logins.json` is written in, and values
+/// that are base64 if they are anything.
+fn json_string_field(chunk: &str, name: &str) -> Option<String> {
+    let needle = format!("\"{name}\"");
+    let at = chunk.find(&needle)?;
+    let rest = &chunk[at + needle.len()..];
+    let colon = rest.find(':')?;
+    let rest = rest[colon + 1..].trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
 }
 
 /// The blobs of DPAPI in a file.
@@ -1860,6 +2113,37 @@ mod tests {
         );
         assert!(chrome_password(Some(&[9u8; 32]), &blob).is_none());
         assert!(chrome_password(None, &blob).is_none());
+    }
+
+    #[test]
+    fn firefox_key4_opens_the_logins_of_the_profile() {
+        // The fixture: a real key4.db and logins.json pair (empty master
+        // password, PBKDF2-HMAC-SHA256 + AES-256-CBC wrappers, the
+        // modern NSS shape), generated for this test.
+        let keydb = include_bytes!("fixtures/firefox/key4.db");
+        let master = nss_master_key_from_db(keydb).expect("the fixture key opens");
+        assert_eq!(master, [0u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31][..]);
+
+        let dir = std::env::temp_dir().join(format!("umbra-ff-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("key4.db"), keydb).unwrap();
+        let logins = dir.join("logins.json");
+        std::fs::write(&logins, include_bytes!("fixtures/firefox/logins.json")).unwrap();
+        let entries = firefox_entries(&logins, "firefox").unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(entries.len(), 2);
+        let alice = entries
+            .iter()
+            .find(|e| e.target.contains("example.com"))
+            .unwrap();
+        assert_eq!(alice.account, "alice");
+        assert_eq!(alice.secret, "secret-password-1");
+        let bob = entries
+            .iter()
+            .find(|e| e.target.contains("bank.example.org"))
+            .unwrap();
+        assert_eq!(bob.account, "bob@corp.local");
+        assert_eq!(bob.secret, "hunter2-but-longer");
     }
 
     #[test]

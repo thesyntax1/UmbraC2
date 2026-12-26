@@ -19,7 +19,7 @@
 //! front of every frame, so a chunk that ends in the middle of a frame is
 //! reassembled instead of breaking the stream.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::time::Duration;
 
