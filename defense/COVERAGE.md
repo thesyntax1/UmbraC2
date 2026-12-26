@@ -8,11 +8,11 @@ the number below can be argued with instead of trusted.
 
 | verdict | kinds | share | what it means |
 |---|---|---|---|
-| covered | 24 | 22% | a rule names the act and the source it reads is in the table |
-| partial | 29 | 26% | something of the act survives, not enough for an alert alone |
+| covered | 24 | 21% | a rule names the act and the source it reads is in the table |
+| partial | 30 | 27% | something of the act survives, not enough for an alert alone |
 | blind | 39 | 35% | nothing a stock host records, or nothing this pack reads |
 | out-of-scope | 19 | 17% | not an act on a target |
-| **total** | **111** | 100% | |
+| **total** | **112** | 100% | |
 
 The honest reading of the table: the pack covers the acts that touch the
 host's own boundaries -- persistence, credentials, injection, the way in and
@@ -117,6 +117,7 @@ reading files, and it would fire on every process on every host.
 | `screen.stream` | partial | UmbraC2_Behaviour_Screen_Capture | memory capture | YARA (files or a capture) | same |
 | `wifi.profiles` | partial | umbra_lateral_session | Sysmon 1 | sigma: eql, esql, lucene, splunk | netsh/wlancfg reads are noisy only if 4688 has command lines |
 | `browser.creds` | partial | umbra_credential_access | EDR | sigma: eql, esql, lucene, splunk | a read of the browser's secret store; DPAPI is in the credential rule |
+| `browser.cookies` | partial | umbra_credential_access | EDR | sigma: eql, esql, lucene, splunk | a read of the browser's cookie store; a session cookie is a credential that rides along |
 | `av.survey` | blind | — | — | — | a read of the security products |
 | `usb.history` | blind | — | — | — | a registry read |
 | `proc.memory` | partial | UmbraC2_Behaviour_Credential_Access | memory capture | YARA (files or a capture) | a dump of another process is a read of its memory |

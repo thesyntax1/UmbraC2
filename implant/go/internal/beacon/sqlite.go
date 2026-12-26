@@ -191,7 +191,7 @@ func (db *sqliteDB) leafRecord(page []byte, at int) ([]sqliteValue, error) {
 	x := usable - 35
 	local := payloadLen
 	if payloadLen > x {
-		m := ((usable-12)*32/255) - 23
+		m := ((usable - 12) * 32 / 255) - 23
 		k := m + (payloadLen-m)%(usable-4)
 		if k <= x {
 			local = k

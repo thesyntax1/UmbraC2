@@ -152,6 +152,7 @@ COVERED: dict[str, tuple[str, str, str, str]] = {
     "clipboard.sniff": ("blind", "—", "—", "same"),
     "wifi.profiles": ("partial", "umbra_lateral_session", "Sysmon 1", "netsh/wlancfg reads are noisy only if 4688 has command lines"),
     "browser.creds": ("partial", "umbra_credential_access", "EDR", "a read of the browser's secret store; DPAPI is in the credential rule"),
+    "browser.cookies": ("partial", "umbra_credential_access", "EDR", "a read of the browser's cookie store; a session cookie is a credential that rides along"),
     "av.survey": ("blind", "—", "—", "a read of the security products"),
     "usb.history": ("blind", "—", "—", "a registry read"),
     "registry": ("blind", "—", "—", "the read; the writes are covered by the persistence rules"),
