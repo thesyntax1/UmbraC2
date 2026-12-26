@@ -206,7 +206,11 @@ impl DnsChannel {
         let outcome = stream
             .write_all(request.as_bytes())
             .map_err(|e| format!("doh: send: {e}"))
-            .and_then(|()| stream.write_all(query).map_err(|e| format!("doh: send: {e}")))
+            .and_then(|()| {
+                stream
+                    .write_all(query)
+                    .map_err(|e| format!("doh: send: {e}"))
+            })
             .and_then(|()| stream.flush().map_err(|e| format!("doh: send: {e}")))
             .and_then(|()| {
                 super::transport::read_http_response(&mut *stream)

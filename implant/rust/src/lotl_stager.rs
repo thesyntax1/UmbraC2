@@ -728,7 +728,9 @@ mod tests {
                     }
                 }
                 *sink.lock().unwrap() = String::from_utf8_lossy(&buf).to_string();
-                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
             }
         });
         (format!("http://127.0.0.1:{port}"), captured)
@@ -790,7 +792,10 @@ mod tests {
         let result = telegram_checkin_to(&base, "bot123", "chat456", "alive").unwrap();
         assert!(result.contains("200"), "{result}");
         let sent = captured_text(&captured);
-        assert!(sent.contains("POST /botbot123/sendMessage HTTP/1.1"), "{sent}");
+        assert!(
+            sent.contains("POST /botbot123/sendMessage HTTP/1.1"),
+            "{sent}"
+        );
         assert!(sent.contains("\"chat_id\":\"chat456\""), "{sent}");
         assert!(sent.contains("alive"), "{sent}");
     }

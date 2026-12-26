@@ -288,12 +288,8 @@ fn aes_sboxes() -> ([u8; 256], [u8; 256]) {
     let mut inv = [0u8; 256];
     for (i, slot) in sbox.iter_mut().enumerate() {
         let x = gf_inverse(i as u8);
-        let s = x
-            ^ x.rotate_left(1)
-            ^ x.rotate_left(2)
-            ^ x.rotate_left(3)
-            ^ x.rotate_left(4)
-            ^ 0x63;
+        let s =
+            x ^ x.rotate_left(1) ^ x.rotate_left(2) ^ x.rotate_left(3) ^ x.rotate_left(4) ^ 0x63;
         *slot = s;
         inv[s as usize] = i as u8;
     }
@@ -371,12 +367,7 @@ fn inv_sub_bytes(state: &mut [u8; 16], inv_sbox: &[u8; 256]) {
 fn inv_mix_columns(state: &mut [u8; 16]) {
     for col in 0..4 {
         let i = col * 4;
-        let (a, b, c, d) = (
-            state[i],
-            state[i + 1],
-            state[i + 2],
-            state[i + 3],
-        );
+        let (a, b, c, d) = (state[i], state[i + 1], state[i + 2], state[i + 3]);
         state[i] = gf_mul(a, 14) ^ gf_mul(b, 11) ^ gf_mul(c, 13) ^ gf_mul(d, 9);
         state[i + 1] = gf_mul(a, 9) ^ gf_mul(b, 14) ^ gf_mul(c, 11) ^ gf_mul(d, 13);
         state[i + 2] = gf_mul(a, 13) ^ gf_mul(b, 9) ^ gf_mul(c, 14) ^ gf_mul(d, 11);
@@ -679,9 +670,18 @@ mod tests {
     fn pbkdf2_matches_rfc7677() {
         // RFC 7677, PBKDF2-HMAC-SHA256 with password "password", salt "salt".
         let vectors = [
-            (1u32, "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"),
-            (2, "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"),
-            (4096, "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"),
+            (
+                1u32,
+                "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b",
+            ),
+            (
+                2,
+                "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43",
+            ),
+            (
+                4096,
+                "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a",
+            ),
         ];
         for (count, want) in vectors {
             let dk = pbkdf2_sha256(b"password", b"salt", count, 32);
@@ -699,7 +699,10 @@ mod tests {
         iv.copy_from_slice(&(16u8..32).collect::<Vec<u8>>());
         let cases: [(&[u8], &str); 3] = [
             (b"test", "abfcfda35a656fb5946f0fcb517ef1f0"),
-            (b"0123456789abcdef", "879adb94b99e35f6f6d9680548bb71d1a509dfb8c1d49c21bd828cbaa86365eb"),
+            (
+                b"0123456789abcdef",
+                "879adb94b99e35f6f6d9680548bb71d1a509dfb8c1d49c21bd828cbaa86365eb",
+            ),
             (
                 b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "721e60c585fdbe8ef631cd482b8fb4bcd8d60bf693fa0db43cbea9af54dbcb16",

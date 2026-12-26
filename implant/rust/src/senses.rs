@@ -772,7 +772,10 @@ fn browser_files() -> Vec<(String, PathBuf)> {
             .map(PathBuf::from)
             .unwrap_or_default();
         vec![
-            ("chrome", local.join("Google").join("Chrome").join("User Data")),
+            (
+                "chrome",
+                local.join("Google").join("Chrome").join("User Data"),
+            ),
             (
                 "edge",
                 local.join("Microsoft").join("Edge").join("User Data"),
@@ -1184,7 +1187,10 @@ fn record_value(payload: &[u8], at: usize, serial: i64) -> Result<(Value, usize)
         }
         s if s >= 13 => {
             let n = ((s - 13) / 2) as usize;
-            (Value::Text(String::from_utf8_lossy(take(n)?).to_string()), n)
+            (
+                Value::Text(String::from_utf8_lossy(take(n)?).to_string()),
+                n,
+            )
         }
         other => return Err(format!("sqlite serial type {other}")),
     })
@@ -1303,7 +1309,10 @@ fn json_string_field(text: &str, field: &str) -> Option<String> {
 /// the ciphertext, and there is no additional data.  An older value is a
 /// DPAPI blob of the password itself.
 fn chrome_password(master: Option<&[u8]>, blob: &[u8]) -> Option<Vec<u8>> {
-    if let Some(rest) = blob.strip_prefix(b"v10").or_else(|| blob.strip_prefix(b"v11")) {
+    if let Some(rest) = blob
+        .strip_prefix(b"v10")
+        .or_else(|| blob.strip_prefix(b"v11"))
+    {
         let key = master?;
         if rest.len() < 12 {
             return None;
@@ -1500,9 +1509,7 @@ fn der_encrypted_value(der: &[u8]) -> Option<(DerAlg, Vec<u8>)> {
             }
             DerAlg::Pbkdf2 { salt, count }
         }
-        oid_bytes if oid_equals(oid_bytes, &[2, 16, 840, 1, 101, 3, 4, 1, 42]) => {
-            DerAlg::Aes256Cbc
-        }
+        oid_bytes if oid_equals(oid_bytes, &[2, 16, 840, 1, 101, 3, 4, 1, 42]) => DerAlg::Aes256Cbc,
         _ => return None,
     };
     Some((alg, outer[1].1.to_vec()))
@@ -2111,7 +2118,11 @@ mod tests {
         // modern NSS shape), generated for this test.
         let keydb = include_bytes!("fixtures/firefox/key4.db");
         let master = nss_master_key_from_db(keydb).expect("the fixture key opens");
-        assert_eq!(master, [0u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31][..]);
+        let mut want_key = [0u8; 32];
+        for (i, slot) in want_key.iter_mut().enumerate() {
+            *slot = i as u8;
+        }
+        assert_eq!(master, want_key);
 
         let dir = std::env::temp_dir().join(format!("umbra-ff-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
