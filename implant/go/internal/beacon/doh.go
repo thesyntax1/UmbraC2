@@ -121,7 +121,8 @@ func (h *httpsCarrier) exchange(query []byte) ([]byte, error) {
 type dohAddr struct{ label string }
 
 func (a dohAddr) Network() string { return "doh" }
-func (a dohAddr) String() string  { return a.label }
+
+func (a dohAddr) String() string { return a.label }
 
 // dohConn is a net.Conn over the tunnel: Writes queue stream bytes,
 // Reads poll them out chunk by chunk.
@@ -251,6 +252,7 @@ func (c *dohConn) Close() error {
 }
 
 func (c *dohConn) LocalAddr() net.Addr { return dohAddr{label: c.label} }
+
 func (c *dohConn) RemoteAddr() net.Addr { return dohAddr{label: c.label} }
 
 func (c *dohConn) SetDeadline(t time.Time) error {
