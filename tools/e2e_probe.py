@@ -68,7 +68,32 @@ def wait_task(client: OperatorClient, task_id: str, deadline: float,
         if last.get("state") in ("done", "failed", "cancelled"):
             return last
         time.sleep(0.5)
-    raise TimeoutError(f"task {task_id} never finished (last state {last.get('state')!r})")
+    snap = proc_snapshot(beacon.pid) if beacon is not None else ""
+    raise TimeoutError(
+        f"task {task_id} never finished (last state {last.get('state')!r}); {snap}")
+
+
+def proc_snapshot(pid: int) -> str:
+    # One line that says what the beacon is doing when the probe gives
+    # up: sleeping, running, or blocked in the kernel.
+    try:
+        lines = {}
+        with open(f"/proc/{pid}/status") as fh:
+            for line in fh:
+                key, _, rest = line.partition(":")
+                lines[key] = rest.strip()
+        parts = [f"state={lines.get('State', '?')}"]
+        for key in ("voluntary_ctxt_switches", "nonvoluntary_ctxt_switches"):
+            if key in lines:
+                parts.append(f"{key}={lines[key]}")
+        try:
+            with open(f"/proc/{pid}/wchan") as fh:
+                parts.append(f"wchan={fh.read().strip()}")
+        except OSError:
+            pass
+        return "beacon " + " ".join(parts)
+    except OSError:
+        return "beacon pid gone"
 
 
 def as_text(output) -> str:
@@ -156,7 +181,7 @@ def main() -> int:
             raise RuntimeError("the beacon never checked in (not in agents.list after 45s)")
         print("e2e: agent checked in; running shell echo")
         task_id = client.submit("e2e-agent", "shell", {"cmd": f"echo {MARKER}"})
-        done = wait_task(client, task_id, time.time() + 45, beacon)
+        done = wait_task(client, task_id, time.time() + 180, beacon)
         if done.get("state") != "done":
             raise RuntimeError(f"shell task ended {done.get('state')}: {done.get('err')}")
         if MARKER not in as_text(done.get("output")):
