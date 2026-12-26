@@ -50,6 +50,12 @@
          only (evade.suicide), so this is the narrow half of that contract. -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
+    <!-- The self-update: the implant installs a verified successor of
+         itself through the package installer.  The permission only
+         allows asking; the system still shows its confirmation, and the
+         `update` task says so when the phone has not allowed it. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- The hardware the senses want is not the hardware the implant
          needs.  A phone without a radio, or a tablet without a camera, runs
          the beacon and answers "the phone has no camera" when the operator
@@ -163,6 +169,17 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- The answer of the package installer: the confirmation that
+             waits for the user, or the failure of an update. -->
+        <receiver
+            android:name=".InstallReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="io.umbra.beacon.INSTALL_STATUS" />
             </intent-filter>
         </receiver>
 

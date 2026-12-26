@@ -49,6 +49,9 @@ class Beacon(
     /** The state of the evasion engine: the schedule and the kill switch. */
     private var evasion = Evasion.load(config.stateDir)
 
+    /** Outbound frames of this run: the counter the padding of the shaping counts on. */
+    private var framesSent = 0L
+
     /**
      * The address of the peer listener, once it is bound.
      *
@@ -469,7 +472,9 @@ class Beacon(
         val sess = session ?: throw SessionException("no session")
         val ch = channel ?: throw TransportException("no channel")
         val ts = System.currentTimeMillis() / 1000
-        ch.writeFrame(sess.sealValue(Wire.MSG_CHECKIN, Upk.map("ts" to Upk.num(ts), "n" to Upk.num(0))))
+        val checkinFrame = sess.sealValue(Wire.MSG_CHECKIN, Upk.map("ts" to Upk.num(ts), "n" to Upk.num(0)))
+        ch.writeFrame(checkinFrame)
+        padAfter(ch, sess, checkinFrame.size)
 
         // The server may rotate keys immediately before the batch. A REKEY
         // frame is sealed with the OLD key set and is always followed by
@@ -521,6 +526,9 @@ class Beacon(
         // which transport it speaks and in which order it may fall back.
         applyRoute(batchBody.field("route"))
         val tasks = batchBody.field("tasks")?.list() ?: emptyList()
+        // The shaping shuffles the batch: a host that always runs the tasks
+        // in the order the server sent them has a signature of its own.
+        val ordered = if (evasion.shapeReorder && tasks.size > 1) tasks.shuffled() else tasks
         // The heartbeat: the small frame that says "still here, this is
         // what I am".  It is sent after the batch, because a frame that
         // is sent between the check-in and the batch would be sealed with
@@ -537,7 +545,7 @@ class Beacon(
                 ),
             )
         )
-        for (task in tasks) {
+        for (task in ordered) {
             val id = task.field("id")?.text() ?: ""
             val kind = task.field("kind")?.text() ?: ""
             val args = task.field("args") ?: Upk.map()
@@ -630,7 +638,68 @@ class Beacon(
         for (chunk in outcome.chunks) {
             ch.writeFrame(sess.sealValue(Wire.MSG_RESULT, outcome.partialValue(id, chunk)))
         }
-        ch.writeFrame(sess.sealValue(Wire.MSG_RESULT, outcome.toValue(id)))
+        val last = sess.sealValue(Wire.MSG_RESULT, outcome.toValue(id))
+        ch.writeFrame(last)
+        padAfter(ch, sess, last.size)
+    }
+
+    /**
+     * Pad the traffic to the bucket the shaping chose.
+     *
+     * The padding is a sealed PADDING frame with a random body: the server
+     * ignores it, and only the length of the traffic becomes uniform.  The
+     * size of the frame depends on the length prefixes of its body, so the
+     * body length is solved for instead of guessed -- and the result is
+     * checked against the bucket, the way the desktop beacon checks it.
+     * One padding frame is sent every `pad_every` frames; zero pads every
+     * frame, and a frame that already ends on the bucket needs none.
+     */
+    private fun padAfter(ch: Channel, sess: Session, frameLen: Int) {
+        if (evasion.shapeMode == "off" || evasion.shapeSize <= 0) return
+        framesSent += 1
+        if (evasion.shapePadEvery > 0 && framesSent % evasion.shapePadEvery != 0L) return
+        val bucket = (if (evasion.shapeMode == "random") {
+            evasion.shapeSize + Random.nextLong(evasion.shapeSize / 2 + 1)
+        } else {
+            evasion.shapeSize
+        }).toInt()
+        if (bucket <= 0 || bucket > (1 shl 20)) return
+        val target = ((frameLen + bucket - 1) / bucket) * bucket
+        if (target == frameLen) return
+        var bodyLen = -1
+        outer@ for (prefix in 1..4) {
+            for (inner in 1..4) {
+                val len = target - frameLen - Wire.HEADER_LEN - Wire.TAG_LEN - 1 - prefix - inner
+                if (len < 0) continue
+                if (uvarintLen(len.toLong()) == inner &&
+                    uvarintLen((len + inner + 1).toLong()) == prefix
+                ) {
+                    bodyLen = len
+                    break@outer
+                }
+            }
+        }
+        if (bodyLen < 0) return
+        try {
+            val frame = sess.seal(Wire.MSG_PADDING, Upk.encode(Upk.bin(Crypto.random(bodyLen))))
+            if (frameLen + frame.size != target) {
+                log("the padding did not reach the bucket")
+            }
+            ch.writeFrame(frame)
+        } catch (t: Throwable) {
+            log("the padding frame could not be sent: ${t.message}")
+        }
+    }
+
+    /** How many bytes a value needs as an unsigned varint. */
+    private fun uvarintLen(value: Long): Int {
+        var rest = value
+        var count = 1
+        while (rest >= 0x80) {
+            rest = rest shr 7
+            count++
+        }
+        return count
     }
 
     private fun bye() {

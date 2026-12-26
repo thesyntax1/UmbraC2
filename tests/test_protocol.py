@@ -8507,6 +8507,23 @@ def test_the_android_implant_advertises_only_what_it_runs():
     assert "Notification" in service
     # And it can tunnel.
     assert "tunnel" in caps
+    # The round that equalized the phone with the desktop: the typed
+    # text of the accessibility service is a real key logger, the loot
+    # queue and the evasion state are sealed at rest, the traffic can
+    # be shaped, and the implant replaces itself through the installer.
+    for kind in ("keylog", "keylog.file", "clipboard", "screenshot",
+                 "evade.shape", "update"):
+        assert kind in caps, kind
+    assert "object KeylogWatch" in read_text(
+        "implant/android/app/src/main/java/io/umbra/beacon/Watch.kt")
+    assert "AndroidKeyStore" in read_text(
+        "implant/android/app/src/main/java/io/umbra/beacon/Vault.kt")
+    assert "typeViewTextChanged" in read_text(
+        "implant/android/app/src/main/res/xml/accessibility_service_config.xml")
+    assert "MSG_PADDING" in read_text(
+        "implant/android/app/src/main/java/io/umbra/beacon/Beacon.kt")
+    assert "PackageInstaller" in read_text(
+        "implant/android/app/src/main/java/io/umbra/beacon/TaskRunner.kt")
 
 
 def test_the_macos_path_is_not_a_windows_story():
