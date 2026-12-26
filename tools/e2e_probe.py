@@ -111,7 +111,7 @@ def main() -> int:
 
     env = dict(os.environ)
     env["UMBRA_AGENT_PSK"] = psk
-    env["UMBRA_OPERATOR_TOKENS"] = f"e2e:{token}"
+    env["UMBRA_OPERATOR_TOKENS"] = f"e2e:admin:{token}"
 
     server_log = open(os.path.join(workdir, "server.log"), "w+")
     beacon_log = open(os.path.join(workdir, "beacon.log"), "w+")
