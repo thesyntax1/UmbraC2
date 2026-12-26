@@ -128,10 +128,12 @@ def main() -> int:
         time.sleep(1.5)
         if server.poll() is not None:
             raise RuntimeError(f"the server exited immediately (code {server.returncode})")
+        beacon_env = dict(env)
+        beacon_env["UMBRA_VERBOSE"] = "1"
         beacon = subprocess.Popen(
             [args.beacon, "--server", f"127.0.0.1:{agent_port}", "--psk", psk,
              "--agent-id", "e2e-agent", "--sleep", "2"],
-            stdout=beacon_log, stderr=subprocess.STDOUT)
+            stdout=beacon_log, stderr=subprocess.STDOUT, env=beacon_env)
         client = OperatorClient(f"127.0.0.1:{operator_port}", token, "e2e", timeout=20)
         # The server may still be coming up; a refused first connect is
         # not a verdict, so retry briefly instead of failing on boot lag.
