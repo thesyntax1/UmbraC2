@@ -193,8 +193,14 @@ jobs:
       # developed in has no rustfmt and cannot download one, and
       # annotation/artifact channels back were lossy at this
       # size), after which the step goes quiet on a clean tree.
+      # TEMPORARY (remove with the fix it buys): dump the rustfmt diff
+      # into annotations so it can be read from the API; the sandbox
+      # this branch is developed in has no rustfmt of its own.
       - name: rustfmt
-        run: sh ../../scripts/ci_tail.sh cargo fmt --all -- --check
+        run: |
+          cargo fmt --all
+          git diff | sed 's/^/::error::FMTDIFF /' | head -60
+          test -z "$(git diff --stat)" 
       - name: clippy
         run: sh ../../scripts/ci_tail.sh cargo clippy --all-targets ${{ matrix.features }}
       # A lock file is the difference between "the tests passed" and "the same
@@ -226,6 +232,13 @@ jobs:
     name: rust beacon (the macOS target compiles)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # ring's build script drives the C compiler with apple arch flags
+      # (-arch, -mmacosx-version-min); gcc refuses them, clang takes
+      # them.  cargo check links nothing, so clang without the macOS
+      # SDK is enough to compile the object the check asks for.
+      CC_x86_64_apple_darwin: clang
+      CC_aarch64_apple_darwin: clang
     defaults:
       run:
         working-directory: implant/rust
