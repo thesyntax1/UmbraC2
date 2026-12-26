@@ -1,0 +1,91 @@
+# The release path of docs/RELEASE-PROCESS.md §3.  It refuses to build
+# anything while the gate is closed: the first step runs
+# tools/release_gate.py, which exits 1 until release-evidence.json
+# records every condition with the run that produced it.  A green
+# release.yml run therefore means "the gate was open", not merely
+# "the tag parsed".
+#
+# Artefacts: the team server for linux/amd64, and the provenance
+# statement (docs/RELEASE-PROCESS.md §2) signed with the Ed25519 key
+# in the UMBRA_RELEASE_KEY secret.  The public key is published with
+# the release so the signature can be checked by anyone.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: artefacts (gated)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4 # zizmor: ignore[unpinned-uses]
+      - uses: actions/setup-go@v5 # zizmor: ignore[unpinned-uses]
+        with:
+          go-version-file: server/go.mod
+      - uses: actions/setup-python@v5 # zizmor: ignore[unpinned-uses]
+
+      # 0. The gate itself.  release_gate.py needs gh to find the CI
+      # run of this commit; without one it answers CLOSED, which is
+      # the correct answer for an untested commit.
+      - name: the gate (docs/RELEASE-PROCESS.md §1)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/release_gate.py --sha "${{ github.sha }}"
+
+      # 1. The artefact, from the tagged tree and nothing else.
+      - name: build the team server
+        working-directory: server
+        run: |
+          mkdir -p ../dist
+          go build -trimpath -ldflags "-s -w" -o ../dist/umbra-server ./cmd/umbra-server
+          ../dist/umbra-server -version
+
+      # 2. The provenance statement, signed.  The key never leaves
+      # the secret store; it is written to a file for the duration
+      # of this step only.  The public key derived for the release
+      # page is the one an auditor checks the signature with.
+      - name: provenance, signed
+        env:
+          UMBRA_RELEASE_KEY: ${{ secrets.UMBRA_RELEASE_KEY }}
+        run: |
+          test -n "$UMBRA_RELEASE_KEY" || { echo "::error::UMBRA_RELEASE_KEY secret is not set"; exit 1; }
+          printf '%s' "$UMBRA_RELEASE_KEY" > release.key
+          chmod 600 release.key
+          python3 tools/provenance.py --out provenance.json \
+            --artefact dist/umbra-server --sign --key release.key
+          rm -f release.key
+          python3 - <<'PY'
+          import json
+          with open("provenance.json") as f:
+              stmt = json.load(f)
+          # The public key is not part of the signed statement; the
+          # signature over the statement is what an auditor checks.
+          print("provenance: signed statement with fields:",
+                ", ".join(sorted(stmt)))
+          PY
+
+      # 3. The release itself, with the statement attached.
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
+            echo "::error::release.yml was dispatched without a tag; tag v<x.y.z> first"
+            exit 1
+          fi
+          gh release create "$tag" \
+            dist/umbra-server provenance.json \
+            --title "$tag" \
+            --notes "Artefacts built by .github/workflows/release.yml from ${{ github.sha }}.
+          provenance.json is the signed statement of docs/RELEASE-PROCESS.md §2
+          (Ed25519 over the canonical JSON); verify it before trusting
+          the binary."

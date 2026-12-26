@@ -23,7 +23,7 @@ rather than a feeling.
 | 6 | **The Android implant has tests** | `testDebugUnitTest` must not report `NO-SOURCE` | **NOT VERIFIED** — there is no test source set |
 | 7 | **The three implants speak the same protocol**, conformance-tested | a synthetic harness: fixed messages, schema checks, truncated length, missing field, version mismatch — no real command execution | **NOT VERIFIED** |
 | 8 | **The persist and transport findings are closed** | `persist.rs` durable write and file modes, the transport's malformed-input cases | **NOT VERIFIED** — findings 19 and 20 |
-| 9 | **The release has a changelog and signed artefacts** | `CHANGELOG.md`, `release.yml`, signed artefacts, the tag message of §3 | **PARTIAL** — `CHANGELOG.md` exists and `tools/provenance.py` signs a statement; there is no tag, no `release.yml` and no signed *artefact* |
+| 9 | **The release has a changelog and signed artefacts** | `CHANGELOG.md`, `release.yml`, signed artefacts, the tag message of §3 | **PARTIAL** — `CHANGELOG.md` exists, `tools/provenance.py` signs a statement and `.github/workflows/release.yml` builds a signed artefact; the gate has never been open, so no tag and no signed *artefact* exist yet |
 
 `tools/release_gate.py` reads this table in the two places it can read
 mechanically (1 and the presence of `CHANGELOG.md`) and prints the rest as
@@ -81,7 +81,7 @@ git tag -a v0.x.y -F release-notes/v0.x.y.md
 git push origin v0.x.y
 
 # 2. the artefacts, from that tag, in CI (never from a dirty tree)
-gh workflow run release.yml --ref v0.x.y   # not written yet: see §5
+gh workflow run release.yml --ref v0.x.y   # .github/workflows/release.yml
 
 # 3. after publishing: write the run id into the release notes
 ```
@@ -115,9 +115,11 @@ that has to be written down:
   the implant is set (`0o600` appears nowhere); the transport's malformed
   `Content-Length`, the `content_length.ok()` fallback and the wasm step budget
   are untested.
-* **The provenance is half built** (condition 9): `CHANGELOG.md` now exists and
-  `tools/provenance.py` states and signs the ten fields of §2, but `release.yml`
-  and a signed artefact do not exist.  A changelog is one half of that
+* **The provenance is half built** (condition 9): `CHANGELOG.md` exists,
+  `tools/provenance.py` states and signs the ten fields of §2, and
+  `release.yml` builds the artefact and signs its statement — but the gate
+  has never opened, so no signed artefact has ever been published.  A
+  changelog is one half of that
   condition, and it is what the previous version of this page mistook for the
   whole gate; a statement signed over a build that has not been made is the
   other half of the same mistake.
