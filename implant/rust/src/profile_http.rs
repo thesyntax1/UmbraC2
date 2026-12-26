@@ -197,7 +197,8 @@ fn png_unwrap(body: &[u8]) -> Result<Vec<u8>, String> {
     }
     let mut offset = 8usize;
     while offset + 8 <= body.len() {
-        let size = u32::from_be_bytes(body[offset..offset + 4].try_into().unwrap()) as usize;
+        let size =
+            u32::from_be_bytes(body[offset..offset + 4].try_into().unwrap()) as usize;
         let kind = &body[offset + 4..offset + 8];
         let start = offset + 8;
         let end = start.checked_add(size).ok_or("png cover: chunk length overflow")?;

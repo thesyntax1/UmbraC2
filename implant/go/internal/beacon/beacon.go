@@ -87,7 +87,7 @@ func New(cfg Config) (*Beacon, error) {
 			return nil, errors.New("the beacon needs the address of the server")
 		}
 	case "doh":
-		if cfg.DohURL == "" {
+		if cfg.DoHURL == "" {
 			return nil, errors.New("the doh transport needs the resolver url (UMBRA_DOH_URL)")
 		}
 	case "dns":
@@ -512,7 +512,7 @@ func (b *Beacon) dialTunnel() (net.Conn, error) {
 	if b.cfg.Transport == "doh" {
 		var tlsConf *tls.Config
 		if b.cfg.TLS.Enabled() {
-			u, err := url.Parse(b.cfg.DohURL)
+			u, err := url.Parse(b.cfg.DoHURL)
 			if err != nil {
 				return nil, fmt.Errorf("doh url: %w", err)
 			}
@@ -522,7 +522,7 @@ func (b *Beacon) dialTunnel() (net.Conn, error) {
 			}
 			tlsConf = conf
 		}
-		carrier = newHTTPSCarrier(b.cfg.DohURL, b.cfg.Timeout, tlsConf)
+		carrier = newHTTPSCarrier(b.cfg.DoHURL, b.cfg.Timeout, tlsConf)
 	} else {
 		carrier = udpCarrier{addr: b.cfg.DNSResolver, timeout: b.cfg.Timeout}
 	}
