@@ -232,10 +232,12 @@ mod tests {
     #[cfg(all(unix, target_arch = "x86_64"))]
     #[test]
     fn a_module_runs_on_unix() {
-        // mov byte ptr [rdi+16], 0x41 ; mov qword ptr [rdi+32], 1 ;
-        // xor eax, eax ; add eax, 7 ; ret
+        // mov rax, [rdi+16] (the output buffer) ; mov byte ptr [rax], 0x41 ;
+        // mov qword ptr [rdi+32], 1 (bytes written) ; xor eax, eax ;
+        // add eax, 7 ; ret
         let code: &[u8] = &[
-            0xC6, 0x47, 0x10, 0x41, // mov byte ptr [rdi+0x10], 'A'
+            0x48, 0x8B, 0x47, 0x10, // mov rax, [rdi+0x10]
+            0xC6, 0x00, 0x41, // mov byte ptr [rax], 'A'
             0x48, 0xC7, 0x47, 0x20, 0x01, 0x00, 0x00, 0x00, // mov qword ptr [rdi+0x20], 1
             0x31, 0xC0, // xor eax, eax
             0x83, 0xC0, 0x07, // add eax, 7
