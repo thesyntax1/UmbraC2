@@ -129,7 +129,17 @@ def main() -> int:
              "--agent-id", "e2e-agent", "--sleep", "2"],
             stdout=beacon_log, stderr=subprocess.STDOUT)
         client = OperatorClient(f"127.0.0.1:{operator_port}", token, "e2e", timeout=20)
-        client.connect()
+        # The server may still be coming up; a refused first connect is
+        # not a verdict, so retry briefly instead of failing on boot lag.
+        connect_deadline = time.time() + 20
+        while True:
+            try:
+                client.connect()
+                break
+            except Exception:
+                if time.time() >= connect_deadline:
+                    raise
+                time.sleep(0.5)
         print("e2e: beacon launched, waiting for its check-in...")
         if not wait_for_agent(client, "e2e-agent", time.time() + 45):
             raise RuntimeError("the beacon never checked in (not in agents.list after 45s)")
@@ -160,6 +170,8 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001 - report, then diagnose from logs
         failed = str(exc)
         print(f"e2e: FAIL: {failed}", file=sys.stderr)
+        # One annotation a CI reader can actually see without the log blob.
+        print(f"::error::e2e FAIL: {failed}")
         return 1
     finally:
         for proc in (beacon, server):
@@ -175,14 +187,18 @@ def main() -> int:
             except Exception:  # noqa: BLE001,S110
                 pass
         if failed or not args.keep:
-            for name in ("server.log", "beacon.log"):
-                server_log.seek(0)
-                beacon_log.seek(0)
             try:
+                beacon_log.seek(0)
+                beacon_tail = beacon_log.readlines()[-12:]
+                server_log.seek(0)
+                server_tail = server_log.readlines()[-12:]
                 print("--- beacon log (tail) ---")
-                print("".join(beacon_log.readlines()[-25:]))
+                print("".join(beacon_tail))
                 print("--- server log (tail) ---")
-                print("".join(server_log.readlines()[-25:]))
+                print("".join(server_tail))
+                shown = ["beacon: " + line.rstrip() for line in beacon_tail]
+                shown += ["server: " + line.rstrip() for line in server_tail[-4:]]
+                print("::error::e2e log tail " + " | ".join(shown)[:1500])
             except Exception:  # noqa: BLE001,S110
                 pass
         server_log.close()
