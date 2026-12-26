@@ -1337,9 +1337,9 @@ fn firefox_entries(path: &PathBuf, browser: &str) -> Result<Vec<Credential>, Str
         }
         let enc_user = json_string_field(chunk, "encryptedUsername").unwrap_or_default();
         let enc_pass = json_string_field(chunk, "encryptedPassword").unwrap_or_default();
-        let opened = master.as_deref().and_then(|key| {
-            let user = nss_decrypt_login(&enc_user, key)?;
-            let pass = nss_decrypt_login(&enc_pass, key)?;
+        let opened = master.as_ref().and_then(|key| {
+            let user = nss_decrypt_login(&enc_user, &key[..])?;
+            let pass = nss_decrypt_login(&enc_pass, &key[..])?;
             Some((user, pass))
         });
         let mut cred = Credential::new("password", browser).with_target(&host);
@@ -1575,7 +1575,10 @@ fn oid_equals(content: &[u8], arcs: &[u32]) -> bool {
     for &arc in &arcs[2..] {
         let mut value: u32 = 0;
         loop {
-            let byte = *rest.first()?;
+            let byte = match rest.first() {
+                Some(b) => *b,
+                None => return false,
+            };
             rest = &rest[1..];
             value = (value << 7) | (byte & 0x7f) as u32;
             if byte & 0x80 == 0 {
@@ -1587,20 +1590,6 @@ fn oid_equals(content: &[u8], arcs: &[u32]) -> bool {
         }
     }
     rest.is_empty()
-}
-
-/// One JSON string field of a logins entry, by name — the same
-/// whitespace-free shapes `logins.json` is written in, and values
-/// that are base64 if they are anything.
-fn json_string_field(chunk: &str, name: &str) -> Option<String> {
-    let needle = format!("\"{name}\"");
-    let at = chunk.find(&needle)?;
-    let rest = &chunk[at + needle.len()..];
-    let colon = rest.find(':')?;
-    let rest = rest[colon + 1..].trim_start();
-    let rest = rest.strip_prefix('"')?;
-    let end = rest.find('"')?;
-    Some(rest[..end].to_string())
 }
 
 /// The blobs of DPAPI in a file.

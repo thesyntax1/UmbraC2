@@ -199,7 +199,8 @@ jobs:
       - name: rustfmt
         run: |
           cargo fmt --all
-          git diff -U0 | grep -E '^(diff --git|@@|[-+][^-+])' | sed 's/^/::error::FMTDIFF /' | head -45
+          git diff -U0 | grep -E '^(diff --git|@@|[-+][^-+])' > /tmp/fmtdiff.txt || true
+          python3 -c "lines=open('/tmp/fmtdiff.txt').read().splitlines(); print('::error::FMTDIFFBEGIN ' + '%0A'.join(lines) + '%0AFMTDIFFEND')"
           test -z "$(git diff --stat)" 
       - name: clippy
         run: sh ../../scripts/ci_tail.sh cargo clippy --all-targets ${{ matrix.features }}
@@ -251,6 +252,11 @@ jobs:
         run: |
           command -v clang >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq clang; }
           clang --version | head -1
+      - name: TEMPORARY ring build probe
+        run: |
+          cargo check --locked --target x86_64-apple-darwin --message-format=short 2>/tmp/ring.log || true
+          grep -E 'error|cc:' /tmp/ring.log | head -25 > /tmp/ringsel.txt || true
+          python3 -c "lines=open('/tmp/ringsel.txt').read().splitlines(); print('::error::RINGBEGIN ' + '%0A'.join(lines) + '%0ARINGEND')"
       # The code of macOS is behind a cfg, so the linux build never sees it.
       # The frameworks are only linked on a mac, but the code has to compile
       # for both of the macs, so it is checked here.
