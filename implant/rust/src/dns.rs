@@ -1,4 +1,4 @@
-//! The DNS transport.
+//! The DNS transport, plain UDP and as DNS over HTTPS.
 //!
 //! When every other channel is blocked, the beacon can still talk to the
 //! team server through DNS: it asks a resolver for a name that belongs to
@@ -209,7 +209,7 @@ impl DnsChannel {
             .and_then(|()| stream.write_all(query).map_err(|e| format!("doh: send: {e}")))
             .and_then(|()| stream.flush().map_err(|e| format!("doh: send: {e}")))
             .and_then(|()| {
-                crate::transport::read_http_response(&mut *stream)
+                super::transport::read_http_response(&mut *stream)
                     .map_err(|e| format!("doh: read: {e}"))
             });
         match outcome {
