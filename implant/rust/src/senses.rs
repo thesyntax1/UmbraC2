@@ -2640,7 +2640,8 @@ mod tests {
     fn chromium_cookies_open_with_the_master_key() {
         // The fixture: a real cookie store with one v10 cookie under
         // the key [7; 32], one in the clear, and one under another key.
-        let dir = std::env::temp_dir().join(format!("umbra-ck-test-{}", std::process::id()));
+        let dir = std::env::temp_dir()
+            .join(format!("umbra-ck-key-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("Cookies");
         std::fs::write(&path, include_bytes!("fixtures/chromium_cookies.sqlite")).unwrap();
@@ -2671,7 +2672,8 @@ mod tests {
 
     #[test]
     fn chromium_cookies_without_the_key_stay_sealed_honestly() {
-        let dir = std::env::temp_dir().join(format!("umbra-ck-test-{}", std::process::id()));
+        let dir = std::env::temp_dir()
+            .join(format!("umbra-ck-nokey-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("Cookies");
         std::fs::write(&path, include_bytes!("fixtures/chromium_cookies.sqlite")).unwrap();

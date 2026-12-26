@@ -49,7 +49,7 @@ object TaskRunner {
         "wipe.all", "wipe.deadman.status", "wipe.deadman.trigger",
         // the senses of the desktop, on the phone
         "window.list", "clipboard.watch", "screen.stream", "wifi.profiles",
-        "browser.creds", "av.survey", "usb.history", "proc.memory",
+        "browser.creds", "browser.cookies", "av.survey", "usb.history", "proc.memory",
         // the hunt: the indicators of the team, looked for on this phone
         "hunt.scan",
         // the tripwires: the canaries of the team, planted and looked at
@@ -473,6 +473,7 @@ object TaskRunner {
             "screen.stream" -> projection("screen.stream", args)
             "wifi.profiles" -> desktopOf("wifi.profiles") { Desktop.wifiProfiles(it) }
             "browser.creds" -> desktopOf("browser.creds") { Desktop.browserCreds(it) }
+            "browser.cookies" -> desktopOf("browser.cookies") { Desktop.browserCookies(it) }
             "av.survey" -> desktopOf("av.survey") { Desktop.avSurvey(it) }
             "usb.history" -> desktopUsb(args)
             "proc.memory" -> desktopMemory(args)

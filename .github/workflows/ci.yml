@@ -118,8 +118,6 @@ jobs:
           unformatted="$(gofmt -l .)"
           if [ -n "$unformatted" ]; then
             echo "::error::these files need gofmt: $unformatted"
-            diff="$(gofmt -d $unformatted 2>&1 | head -n 70)"
-            echo "::error::GOFMT-TEMP $(printf %s "$diff" | paste -sd'|' | sed 's/%/%25/g')"
             exit 1
           fi
       - name: vet
@@ -160,6 +158,8 @@ jobs:
           unformatted="$(gofmt -l .)"
           if [ -n "$unformatted" ]; then
             echo "::error::these files need gofmt: $unformatted"
+            diff="$(gofmt -d $unformatted 2>&1 | head -n 70)"
+            echo "::error::GOFMT-TEMP $(printf %s "$diff" | paste -sd'|' | sed 's/%/%25/g')"
             exit 1
           fi
       - name: vet

@@ -303,6 +303,16 @@ object Desktop {
         return report
     }
 
+    /** The cookies of the browsers: the storage of the browser is its own. */
+    fun browserCookies(context: Context): Sense.Report {
+        val report = Sense.Report("browser.cookies")
+        report.note(
+            "the cookie stores of the browsers live in the storage of the browser, and the " +
+                "storage of another application is not readable without root",
+        )
+        return report
+    }
+
     // -----------------------------------------------------------------------
     // The helpers
     // -----------------------------------------------------------------------
