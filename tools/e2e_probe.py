@@ -181,7 +181,7 @@ def main() -> int:
             raise RuntimeError("the beacon never checked in (not in agents.list after 45s)")
         print("e2e: agent checked in; running shell echo")
         task_id = client.submit("e2e-agent", "shell", {"cmd": f"echo {MARKER}"})
-        done = wait_task(client, task_id, time.time() + 180, beacon)
+        done = wait_task(client, task_id, time.time() + 60, beacon)
         if done.get("state") != "done":
             raise RuntimeError(f"shell task ended {done.get('state')}: {done.get('err')}")
         if MARKER not in as_text(done.get("output")):

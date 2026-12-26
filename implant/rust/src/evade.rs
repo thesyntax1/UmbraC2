@@ -992,7 +992,13 @@ impl Posture {
             }
         }
         Policy {
-            sleep_factor: factor.max(1.0),
+            // The factors above are percentages (100 is the untouched
+            // interval); the sleep schedule multiplies by this value,
+            // so it travels as a fraction.  Returning the percentage
+            // made a virtualised host sleep 125 times its configured
+            // interval — the e2e job's beacon sat in one sleep for
+            // minutes while the operator wondered where it went.
+            sleep_factor: (factor / 100.0).max(0.01),
             jitter_bonus,
             obfuscate: true,
             silence,
@@ -2268,6 +2274,9 @@ mod tests {
         // The default is to slow down, not to fall silent.
         assert!(!policy.silence);
         assert!(policy.sleep_factor > 1.0);
+        // The factor is a fraction, not a percentage: an untouched
+        // posture keeps the configured interval exactly.
+        assert_eq!(Posture::default().policy(&settings).sleep_factor, 1.0);
         let armed = Settings {
             silence_on_sandbox: true,
             ..Settings::default()
