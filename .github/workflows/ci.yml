@@ -117,13 +117,6 @@ jobs:
             echo "::error::these files need gofmt: $unformatted"
             exit 1
           fi
-      # TEMPORARY (revert): show the diff in annotations, since job logs
-      # are unreachable from the development sandbox.
-      - name: gofmt diff (temporary debug)
-        if: failure()
-        run: |
-          gofmt -d . 2>&1 | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' | head -40 | while IFS= read -r line; do echo "::error::$line"; done
-          true
       - name: vet
         run: go vet ./...
       - name: test (race detector on, the send path is concurrent)
@@ -161,13 +154,6 @@ jobs:
             echo "::error::these files need gofmt: $unformatted"
             exit 1
           fi
-      # TEMPORARY (revert): show the diff in annotations, since job logs
-      # are unreachable from the development sandbox.
-      - name: gofmt diff (temporary debug)
-        if: failure()
-        run: |
-          gofmt -d . 2>&1 | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' | head -40 | while IFS= read -r line; do echo "::error::$line"; done
-          true
       - name: vet
         run: go vet ./...
       - name: test (the vectors are the contract with the other implants)
