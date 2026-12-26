@@ -253,10 +253,8 @@ fn parse_windows_listing(text: &str) -> Network {
             "route" => {
                 let f: Vec<&str> = line.splitn(3, '|').collect();
                 if f.len() == 3 && !f[0].is_empty() && net.routes.len() < 200 {
-                    net.routes.push(format!(
-                        "destination {} via {} dev {}",
-                        f[0], f[1], f[2]
-                    ));
+                    net.routes
+                        .push(format!("destination {} via {} dev {}", f[0], f[1], f[2]));
                 }
             }
             "neighbor" => {
