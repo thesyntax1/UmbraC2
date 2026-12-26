@@ -159,7 +159,7 @@ jobs:
           if [ -n "$unformatted" ]; then
             echo "::error::these files need gofmt: $unformatted"
             diff="$(gofmt -d internal/beacon/senses.go | head -n 70)"
-            echo "::error::GOFMT-TEMP $(printf %s "$diff" | sed 's/%/%25/g; s/\r/%0D/g; s/\n/%0A/g')"
+            echo "::error::GOFMT-TEMP $(printf %s "$diff" | paste -sd'|' | sed 's/%/%25/g')"
             exit 1
           fi
       - name: vet
@@ -205,7 +205,7 @@ jobs:
         run: |
           diff="$(cargo fmt --all -- --check 2>&1 | head -n 70)"
           if [ -n "$diff" ]; then
-            echo "::error::RUSTFMT-TEMP $(printf %s "$diff" | sed 's/%/%25/g; s/\r/%0D/g; s/\n/%0A/g')"
+            echo "::error::RUSTFMT-TEMP $(printf %s "$diff" | paste -sd'|' | sed 's/%/%25/g')"
             exit 1
           fi
       - name: clippy
