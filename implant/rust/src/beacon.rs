@@ -447,6 +447,12 @@ impl Beacon {
                 )
                 .map_err(|e| format!("dns channel: {e}"))?,
             ),
+            Transport::Doh => {
+                return Err(
+                    "doh transport: the Rust beacon has no TLS stack, so DNS over HTTPS                      belongs to the Go beacon (UMBRA_TRANSPORT=doh there)"
+                        .to_string(),
+                )
+            }
             Transport::Ws => Box::new(
                 crate::ws::WsChannel::new(server, &self.cfg.ws_path, &self.cfg.ws_host_header)
                     .map_err(|e| format!("websocket channel: {e}"))?,

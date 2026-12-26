@@ -83,10 +83,10 @@ func rustBuiltIns(t *testing.T) map[string]string {
 // on the parts the server reads.
 func TestServerParsesTheImplantsBuiltIns(t *testing.T) {
 	builtIns := rustBuiltIns(t)
-	if len(builtIns) != 4 {
-		t.Fatalf("found %d built-in profiles in the implant, expected 4: %v", len(builtIns), builtIns)
+	if len(builtIns) != 6 {
+		t.Fatalf("found %d built-in profiles in the implant, expected 6: %v", len(builtIns), builtIns)
 	}
-	for _, want := range []string{"stock", "office365", "cdn", "health"} {
+	for _, want := range []string{"stock", "office365", "cdn", "health", "media", "bundle"} {
 		if _, ok := builtIns[want]; !ok {
 			t.Fatalf("the implant ships %q and the test did not find it", want)
 		}
@@ -118,6 +118,14 @@ func TestServerParsesTheImplantsBuiltIns(t *testing.T) {
 			// server look for a session in a number
 			if profile.HasSID {
 				t.Error("cdn: {n} was mistaken for {sid}")
+			}
+		case "media":
+			if profile.Encoding != "png" || profile.Prefix != "/assets/logo." {
+				t.Errorf("media: prefix %q encoding %q", profile.Prefix, profile.Encoding)
+			}
+		case "bundle":
+			if profile.Encoding != "js" || profile.Prefix != "/static/bundle." {
+				t.Errorf("bundle: prefix %q encoding %q", profile.Prefix, profile.Encoding)
 			}
 		case "health":
 			if profile.Encoding != "raw" || profile.Prefix != "/healthz" {

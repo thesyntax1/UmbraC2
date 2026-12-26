@@ -1799,7 +1799,7 @@
       return n;
     }
     var platformSel = sel(["windows", "linux", "macos"]);
-    var transportSel = sel(["tcp", "http", "ws", "dns", "smtp", "s3"]);
+    var transportSel = sel(["tcp", "http", "ws", "dns", "smtp", "s3", "doh"]);
     var modeSel = sel(["download", "store", "offline", "shim"]);
     var serverIn = toolInput("listener host:port (blank = server default)");
     var urlIn = toolInput("url the stager downloads from");
@@ -1814,6 +1814,9 @@
     var s3EpIn = toolInput("s3 endpoint");
     var s3RgIn = toolInput("s3 region");
     var wsPathIn = toolInput("websocket path");
+    var dohIn = toolInput("doh resolver url");
+    var httpProfileIn = toolInput("http profile (media, bundle, ...)");
+    var httpHostIn = toolInput("http fronting host header");
     var fileIn = document.createElement("input");
     fileIn.setAttribute("type", "file");
     var lastScript = "";
@@ -1857,6 +1860,9 @@
       put(s3EpIn, args, "s3_endpoint");
       put(s3RgIn, args, "s3_region");
       put(wsPathIn, args, "ws_path");
+      put(dohIn, args, "doh_url");
+      put(httpProfileIn, args, "http_profile");
+      put(httpHostIn, args, "http_host_header");
       if (modeSel.value === "offline") {
         var f = fileIn.files && fileIn.files[0];
         if (!f) {
@@ -1884,7 +1890,7 @@
     [urlIn, shaIn, storeIn, storeBaseIn, agentIn].forEach(function (n) { row2.appendChild(n); });
     s.appendChild(row2);
     var row3 = toolRow();
-    [dnsIn, dnsResIn, smtpIn, pop3In, s3EpIn, s3RgIn, wsPathIn].forEach(function (n) { row3.appendChild(n); });
+    [dnsIn, dnsResIn, smtpIn, pop3In, s3EpIn, s3RgIn, wsPathIn, dohIn, httpProfileIn, httpHostIn].forEach(function (n) { row3.appendChild(n); });
     s.appendChild(row3);
     var row4 = toolRow();
     row4.appendChild(el("span", "offline beacon file:", "dim"));

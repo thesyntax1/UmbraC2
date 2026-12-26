@@ -62,6 +62,14 @@ pub enum Encoding {
     Base64,
     /// The frames, as lower-case hex.
     Hex,
+    /// The frames inside a valid PNG: the bytes travel as hex in the
+    /// `Comment` tEXt chunk of a 1x1 image, so the body is a picture to
+    /// anything that only looks at the shape of it.
+    Png,
+    /// The frames inside a JavaScript bundle: hex in a string constant.
+    Js,
+    /// The frames inside a stylesheet: hex in a CSS custom property.
+    Css,
 }
 
 impl Encoding {
@@ -70,6 +78,9 @@ impl Encoding {
             Encoding::Raw => "raw",
             Encoding::Base64 => "base64",
             Encoding::Hex => "hex",
+            Encoding::Png => "png",
+            Encoding::Js => "js",
+            Encoding::Css => "css",
         }
     }
 
@@ -78,6 +89,9 @@ impl Encoding {
             "raw" | "none" => Some(Encoding::Raw),
             "base64" | "b64" => Some(Encoding::Base64),
             "hex" => Some(Encoding::Hex),
+            "png" => Some(Encoding::Png),
+            "js" | "javascript" => Some(Encoding::Js),
+            "css" | "stylesheet" => Some(Encoding::Css),
             _ => None,
         }
     }
@@ -86,12 +100,18 @@ impl Encoding {
         match self {
             Encoding::Raw => body.to_vec(),
             Encoding::Base64 => base64_encode(body).into_bytes(),
-            Encoding::Hex => {
-                let mut out = String::with_capacity(body.len() * 2);
-                for byte in body {
-                    out.push(nibble(byte >> 4));
-                    out.push(nibble(byte & 0x0f));
-                }
+            Encoding::Hex => hex_encode(body).into_bytes(),
+            Encoding::Png => png_wrap(&hex_encode(body)),
+            Encoding::Js => {
+                let mut out = String::from("const _d = \"");
+                out.push_str(&hex_encode(body));
+                out.push_str("\";\n");
+                out.into_bytes()
+            }
+            Encoding::Css => {
+                let mut out = String::from(".a{--d:\"");
+                out.push_str(&hex_encode(body));
+                out.push_str("\"}\n");
                 out.into_bytes()
             }
         }
@@ -102,8 +122,140 @@ impl Encoding {
             Encoding::Raw => Ok(body.to_vec()),
             Encoding::Base64 => base64_decode(body),
             Encoding::Hex => hex_decode(body),
+            Encoding::Png => png_unwrap(body),
+            Encoding::Js => cover_unwrap(body, b"const _d = \"", b"\";"),
+            Encoding::Css => cover_unwrap(body, b"--d:\"", b"\"}"),
         }
     }
+}
+
+/// Lower-case hex, the alphabet every cover body is written in.
+fn hex_encode(body: &[u8]) -> String {
+    let mut out = String::with_capacity(body.len() * 2);
+    for byte in body {
+        out.push(nibble(byte >> 4));
+        out.push(nibble(byte & 0x0f));
+    }
+    out
+}
+
+/// The PNG signature every cover picture starts with.
+const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+
+/// CRC-32 (IEEE) as PNG chunk checksums use it, computed bitwise: the
+/// bodies are frame-sized, and a table would be 256 constants nobody can
+/// check by eye.
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0xffff_ffff;
+    for &byte in data {
+        crc ^= byte as u32;
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & (0u32.wrapping_sub(crc & 1)));
+        }
+    }
+    crc ^ 0xffff_ffff
+}
+
+/// One PNG chunk: length, type, data, CRC over type+data.
+fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + 12);
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    let mut over = Vec::with_capacity(data.len() + 4);
+    over.extend_from_slice(kind);
+    over.extend_from_slice(data);
+    out.extend_from_slice(&crc32(&over).to_be_bytes());
+    out
+}
+
+/// Wrap hex text in a 1x1 PNG: an IHDR, the payload in a `Comment` tEXt
+/// chunk, and IEND.  Every chunk CRC is correct, so the body is a valid
+/// picture to any parser, not merely one that starts with the signature.
+fn png_wrap(hex: &str) -> Vec<u8> {
+    let mut out = PNG_SIGNATURE.to_vec();
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&1u32.to_be_bytes());
+    ihdr.extend_from_slice(&1u32.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    out.extend_from_slice(&png_chunk(b"IHDR", &ihdr));
+    let mut text = b"Comment\0".to_vec();
+    text.extend_from_slice(hex.as_bytes());
+    out.extend_from_slice(&png_chunk(b"tEXt", &text));
+    out.extend_from_slice(&png_chunk(b"IEND", &[]));
+    out
+}
+
+/// Read the `Comment` tEXt chunk back out of a PNG cover body.
+///
+/// The signature and every chunk CRC are checked: a body that is not a
+/// picture is refused instead of being guessed at, because a wrong guess
+/// here would hand the session layer bytes that were never sealed.
+fn png_unwrap(body: &[u8]) -> Result<Vec<u8>, String> {
+    if body.len() < PNG_SIGNATURE.len() || body[..8] != PNG_SIGNATURE {
+        return Err("png cover: missing PNG signature".to_string());
+    }
+    let mut offset = 8usize;
+    while offset + 8 <= body.len() {
+        let size =
+            u32::from_be_bytes([body[offset], body[offset + 1], body[offset + 2], body[offset + 3]])
+                as usize;
+        let kind = &body[offset + 4..offset + 8];
+        let start = offset + 8;
+        let end = start.checked_add(size).ok_or("png cover: chunk length overflow")?;
+        if end + 4 > body.len() {
+            return Err("png cover: truncated chunk".to_string());
+        }
+        let stored = u32::from_be_bytes([body[end], body[end + 1], body[end + 2], body[end + 3]]);
+        let mut over = Vec::with_capacity(4 + size);
+        over.extend_from_slice(kind);
+        over.extend_from_slice(&body[start..end]);
+        if crc32(&over) != stored {
+            return Err("png cover: chunk CRC mismatch".to_string());
+        }
+        if kind == b"tEXt".as_slice() {
+            let data = &body[start..end];
+            let nul = data
+                .iter()
+                .position(|b| *b == 0)
+                .ok_or("png cover: tEXt without a keyword")?;
+            if &data[..nul] != b"Comment".as_slice() {
+                return Err("png cover: tEXt keyword is not Comment".to_string());
+            }
+            let value: Vec<u8> = data[nul + 1..]
+                .iter()
+                .copied()
+                .filter(|b| !b.is_ascii_whitespace())
+                .collect();
+            return hex_decode(&value);
+        }
+        if kind == b"IEND".as_slice() {
+            break;
+        }
+        offset = end + 4;
+    }
+    Err("png cover: no Comment chunk".to_string())
+}
+
+/// Read a JS/CSS cover body: the hex between two fixed markers.
+fn cover_unwrap(body: &[u8], prefix: &[u8], suffix: &[u8]) -> Result<Vec<u8>, String> {
+    let start = find_subslice(body, prefix).ok_or("cover body: opening marker not found")? + prefix.len();
+    let rest = &body[start..];
+    let end = find_subslice(rest, suffix).ok_or("cover body: closing marker not found")?;
+    let value: Vec<u8> = rest[..end]
+        .iter()
+        .copied()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    hex_decode(&value)
+}
+
+/// The first offset of `needle` in `haystack`, or `None`.
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).position(|w| w == needle)
 }
 
 fn nibble(value: u8) -> char {
@@ -360,7 +512,7 @@ impl Profile {
                 "encode" => {
                     profile.encoding = Encoding::parse(value).ok_or_else(|| {
                         format!(
-                            "line {}: {value:?} is not an encoding (raw, base64, hex)",
+                            "line {}: {value:?} is not an encoding (raw, base64, hex, png, js, css)",
                             number + 1
                         )
                     })?;
@@ -471,7 +623,7 @@ impl Profile {
 /// the way it looked when the profile was written.  The point is that the
 /// traffic is unremarkable at a glance, which is what a profile buys and an
 /// analyst defeats by reading the body.
-pub const BUILT_IN: [(&str, &str); 4] = [
+pub const BUILT_IN: [(&str, &str); 6] = [
     ("stock", ""),
     (
         "office365",
@@ -495,6 +647,26 @@ pub const BUILT_IN: [(&str, &str); 4] = [
          header Accept: */*\n\
          header Accept-Encoding: gzip, deflate, br\n\
          header Referer: https://login.microsoftonline.com/\n",
+    ),
+    (
+        "media",
+        "method POST\n\
+         uri /assets/logo.{n}.png\n\
+         type image/png\n\
+         encode png\n\
+         header User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15\n\
+         header Accept: image/png,image/*;q=0.8,*/*;q=0.5\n\
+         header Referer: https://www.example.com/\n",
+    ),
+    (
+        "bundle",
+        "method POST\n\
+         uri /static/bundle.{n}.js\n\
+         type application/javascript\n\
+         encode js\n\
+         header User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36\n\
+         header Accept: */*\n\
+         header Referer: https://www.example.com/\n",
     ),
     (
         "health",
@@ -597,6 +769,46 @@ mod tests {
         assert_eq!(encoded, b"0001feff".to_vec());
         assert_eq!(Encoding::Hex.decode(&encoded).unwrap(), body);
         assert!(Encoding::Hex.decode(b"abc").is_err());
+    }
+
+    #[test]
+    fn cover_bodies_round_trip() {
+        // The cover encodings are the point of the media/bundle profiles:
+        // the body has to stay a picture/script/stylesheet on the wire and
+        // still hand the frames back byte for byte.
+        for encoding in [Encoding::Png, Encoding::Js, Encoding::Css] {
+            for length in 0..40usize {
+                let body: Vec<u8> = (0..length).map(|i| (i * 11 + 3) as u8).collect();
+                let encoded = encoding.encode(&body);
+                assert_eq!(encoding.decode(&encoded).expect("decodes"), body, "{encoding:?} length {length}");
+            }
+        }
+        let png = Encoding::Png.encode(b"\x89PNG");
+        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+        let js = Encoding::Js.encode(&[1, 2, 3]);
+        assert!(js.starts_with(b"const _d = \""), "{}", String::from_utf8_lossy(&js));
+        let css = Encoding::Css.encode(&[1, 2, 3]);
+        assert!(css.starts_with(b".a{--d:\""), "{}", String::from_utf8_lossy(&css));
+    }
+
+    #[test]
+    fn a_png_cover_with_a_bad_crc_is_refused() {
+        let mut png = Encoding::Png.encode(b"payload");
+        // byte 45 is inside the tEXt keyword (8 signature + 25 IHDR chunk
+        // + 8 chunk header + the keyword): flipping it breaks that
+        // chunk's CRC, which the decoder checks before it trusts anything
+        png[45] ^= 0xff;
+        assert!(Encoding::Png.decode(&png).is_err(), "a tampered CRC has to be refused");
+        assert!(Encoding::Png.decode(b"not a png").is_err());
+    }
+
+    #[test]
+    fn cover_names_parse_and_a_get_still_refuses_them() {
+        for name in ["png", "js", "javascript", "css", "stylesheet"] {
+            assert!(Encoding::parse(name).is_some(), "{name}");
+        }
+        let error = Profile::parse("t", "method GET\nencode png\n").unwrap_err();
+        assert!(error.contains("GET"), "{error}");
     }
 
     #[test]

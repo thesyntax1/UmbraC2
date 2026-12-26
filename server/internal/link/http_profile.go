@@ -153,8 +153,14 @@ func ParseHTTPProfile(name, text string) (HTTPProfile, error) {
 				profile.Encoding = "base64"
 			case "hex":
 				profile.Encoding = "hex"
+			case "png":
+				profile.Encoding = "png"
+			case "js", "javascript":
+				profile.Encoding = "js"
+			case "css", "stylesheet":
+				profile.Encoding = "css"
 			default:
-				return HTTPProfile{}, fmt.Errorf("line %d: %q is not an encoding (raw, base64, hex)", number+1, value)
+				return HTTPProfile{}, fmt.Errorf("line %d: %q is not an encoding (raw, base64, hex, png, js, css)", number+1, value)
 			}
 		default:
 			return HTTPProfile{}, fmt.Errorf("line %d: %q is not a directive", number+1, key)
@@ -270,10 +276,17 @@ func (p HTTPProfile) Decode(r *http.Request, limit int64) ([]byte, error) {
 		scaled = limit/3*4 + 4
 	case "hex":
 		scaled = limit * 2
+	case "png", "js", "css":
+		// a cover body is hex (twice the frames) inside a fixed wrapper:
+		// the PNG signature and chunks, or the JS/CSS markers
+		scaled = limit*2 + 4096
 	}
 	body, err := readBeaconBody(r, scaled)
 	if err != nil {
 		return nil, err
+	}
+	if p.Encoding == "png" || p.Encoding == "js" || p.Encoding == "css" {
+		return decodeCover(body, p.Encoding)
 	}
 	switch p.Encoding {
 	case "base64":
@@ -301,6 +314,12 @@ func (p HTTPProfile) Decode(r *http.Request, limit int64) ([]byte, error) {
 // but the answer is a bare body -- there is no http.Request to read a limit
 // from and no request to hang it on. Decode reads a request; this reads bytes.
 func (p HTTPProfile) DecodeBody(body []byte) ([]byte, error) {
+	if p.Encoding == "png" || p.Encoding == "js" || p.Encoding == "css" {
+		// a cover body is not trimmed first: a PNG chunk CRC can end in a
+		// byte that looks like whitespace, and trimming it would corrupt
+		// the picture before the picture is even looked at
+		return decodeCover(body, p.Encoding)
+	}
 	trimmed := bytes.TrimSpace(body)
 	switch p.Encoding {
 	case "base64":
@@ -336,6 +355,8 @@ func (p HTTPProfile) Encode(body []byte) []byte {
 		out := make([]byte, hex.EncodedLen(len(body)))
 		hex.Encode(out, body)
 		return out
+	case "png", "js", "css":
+		return encodeCover(body, p.Encoding)
 	default:
 		return body
 	}

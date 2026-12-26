@@ -4261,6 +4261,9 @@ func (s *Server) handleRPC(log *slog.Logger, op *hub.Operator, req map[string]an
 		s3Endpoint, _ := args["s3_endpoint"].(string)
 		s3Region, _ := args["s3_region"].(string)
 		wsPath, _ := args["ws_path"].(string)
+		dohURL, _ := args["doh_url"].(string)
+		httpProfile, _ := args["http_profile"].(string)
+		httpHostHeader, _ := args["http_host_header"].(string)
 		if server == "" {
 			server = s.Cfg.Server.AgentListen
 		}
@@ -4281,6 +4284,9 @@ func (s *Server) handleRPC(log *slog.Logger, op *hub.Operator, req map[string]an
 			Server:          server,
 			HTTPPath:        s.Cfg.Server.HTTPPath,
 			WSPath:          wsPath,
+			DohURL:          dohURL,
+			HTTPProfile:     httpProfile,
+			HTTPHostHeader:  httpHostHeader,
 			DNSResolver:     dnsResolver,
 			DNSDomain:       dnsDomain,
 			SMTPAddr:        smtpAddr,

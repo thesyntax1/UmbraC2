@@ -140,7 +140,7 @@ type TransportPolicy struct {
 func (p TransportPolicy) Valid() bool {
 	known := map[string]bool{
 		"tcp": true, "http": true, "dns": true, "ws": true,
-		"smtp": true, "s3": true,
+		"smtp": true, "s3": true, "doh": true,
 	}
 	if !known[p.Primary] {
 		return false

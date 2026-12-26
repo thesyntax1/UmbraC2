@@ -95,7 +95,7 @@ func envValue(t *testing.T, script, name string) string {
 // that returns an empty string is one that fails silently in a shell.
 func TestEveryPlatformEveryTransportAndEveryModeRenders(t *testing.T) {
 	platforms := []string{PlatformWindows, PlatformLinux, PlatformMacOS}
-	transports := []string{TransportTCP, TransportHTTP, TransportWS, TransportDNS, TransportSMTP, TransportS3}
+	transports := []string{TransportTCP, TransportHTTP, TransportWS, TransportDNS, TransportSMTP, TransportS3, TransportDoh}
 	modes := []string{ModeDownload, ModeStore, ModeOffline, ModeShim}
 
 	for _, platform := range platforms {
@@ -117,6 +117,7 @@ func TestEveryPlatformEveryTransportAndEveryModeRenders(t *testing.T) {
 				o.S3Region = "eu-central-1"
 				o.S3TasksBucket = "tasks"
 				o.S3ResultsBucket = "results"
+				o.DohURL = "https://resolver.example/dns-query"
 				out, err := Render(o)
 				if err != nil {
 					t.Errorf("%s/%s/%s: %v", platform, transport, mode, err)
@@ -655,6 +656,7 @@ func TestEveryTransportRendersItsOwnEnvironment(t *testing.T) {
 		TransportDNS:  {"UMBRA_DNS_RESOLVER", "UMBRA_DNS_DOMAIN"},
 		TransportSMTP: {"UMBRA_SMTP_ADDR", "UMBRA_POP3_ADDR"},
 		TransportS3:   {"UMBRA_S3_ENDPOINT", "UMBRA_S3_REGION", "UMBRA_S3_TASKS_BUCKET", "UMBRA_S3_RESULTS_BUCKET"},
+		TransportDoh:  {"UMBRA_DOH_URL", "UMBRA_DNS_DOMAIN"},
 	}
 	for transport, names := range cases {
 		o := base()
@@ -669,16 +671,28 @@ func TestEveryTransportRendersItsOwnEnvironment(t *testing.T) {
 		o.S3Region = "r"
 		o.S3TasksBucket = "t"
 		o.S3ResultsBucket = "s"
+		o.DohURL = "https://resolver.example/dns-query"
+		o.HTTPProfile = "media"
+		o.HTTPHostHeader = "front.example"
 		script := mustRender(t, o)
 		for _, name := range names {
 			envValue(t, script, name)
 		}
-		// And no other transport's variables.
+		// And no other transport's variables.  A variable the transport
+		// names itself is exempt: the tunnel domain belongs to dns and
+		// to doh alike, and it is in both lists on purpose.
+		own := map[string]bool{}
+		for _, name := range names {
+			own[name] = true
+		}
 		for other, otherNames := range cases {
 			if other == transport {
 				continue
 			}
 			for _, name := range otherNames {
+				if own[name] {
+					continue
+				}
 				if strings.Contains(script, name+"=") {
 					t.Errorf("%s exported %s, which belongs to %s", transport, name, other)
 				}

@@ -122,3 +122,42 @@ func upkMap(body map[string]any) upk.Map {
 	}
 	return out
 }
+
+// TestProfileWithCoverEncoding: the media profile carries its frames as
+// hex inside a PNG.  A whole handshake through it is the proof that the
+// cover reader is a reader and not a branch that only the unit test
+// exercises: the request the server answers is a picture on the wire.
+func TestProfileWithCoverEncoding(t *testing.T) {
+	const mediaProfile = "uri: /assets/logo.{n}.png\nencode: png\nmethod: POST\ntype: image/png\n"
+	_, h, addr := newHTTPServerWith(t, map[string]string{"media": mediaProfile})
+	profile, err := link.ParseHTTPProfile("media", mediaProfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := dialHTTPProfile(t, addr, "agent-media-1", profile)
+	if _, ok := h.Live("agent-media-1"); !ok {
+		t.Fatal("a png-cover profile did not complete a handshake")
+	}
+	checkin := agent.seal(t, wire.MsgCheckin, upkMap(map[string]any{"seq": uint64(3)}))
+	replies, status := agent.postProfile(t, profile, checkin)
+	if status != http.StatusOK {
+		t.Fatalf("cover CHECKIN rejected: %d", status)
+	}
+	if len(replies) == 0 {
+		t.Fatal("the server answered a cover CHECKIN with nothing")
+	}
+}
+
+// TestProfileWithJSEncoding is the same proof for the bundle shape.
+func TestProfileWithJSEncoding(t *testing.T) {
+	const bundleProfile = "uri: /static/bundle.{n}.js\nencode: js\nmethod: POST\ntype: application/javascript\n"
+	_, h, addr := newHTTPServerWith(t, map[string]string{"bundle": bundleProfile})
+	profile, err := link.ParseHTTPProfile("bundle", bundleProfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dialHTTPProfile(t, addr, "agent-bundle-1", profile)
+	if _, ok := h.Live("agent-bundle-1"); !ok {
+		t.Fatal("a js-cover profile did not complete a handshake")
+	}
+}

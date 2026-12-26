@@ -39,6 +39,7 @@ Three rules hold on every transport:
 | HTTPS | agent | `server.http_listen` + `http_tls_cert`/`http_tls_key` | `UMBRA_TRANSPORT=http` behind a TLS proxy | – |
 | WebSocket | agent | `server.http_listen` (upgrade) | `UMBRA_TRANSPORT=ws` | – |
 | DNS | agent | `server.dns_listen`, `server.dns_domain` | `UMBRA_TRANSPORT=dns` | – |
+| DNS over HTTPS | agent | `server.http_listen` (`/dns-query`) + the DNS tunnel | `UMBRA_TRANSPORT=doh` (Go beacon) | – |
 | mutual TLS | agent, operator | `server.tls_listen` + `tls_cert`/`tls_key`/`tls_client_ca` | – | `--tls` |
 
 Two more things carry traffic but are **not** transports: the pivot callback
@@ -179,6 +180,26 @@ Beacon side: `UMBRA_TRANSPORT=dns`, `UMBRA_DNS_RESOLVER` and
 The format is pinned in `docs/PROTOCOL.md` §8 and implemented three times
 (Go `internal/dnstun`, Rust `dns.rs`, Python `umbra_cli/dns.py`).
 
+### DNS over HTTPS
+
+The same wire format can ride HTTPS (RFC 8484): the query is the
+`application/dns-message` body of a POST to `/dns-query` on the server's
+HTTP listener, and the answer comes back in the same content type. The
+endpoint is a thin shell around the tunnel's one `Handle`, so a query
+over HTTPS and a query over UDP are the same query to the tunnel —
+channel, sequence bookkeeping and repeat answers are shared. A `GET`
+with the query base64url in the `dns` parameter is accepted too. Without
+a DNS tunnel configured the route answers 404.
+
+Beacon side: the Go beacon speaks it (`-transport doh`, `-doh-url
+https://resolver/dns-query`, `-dns-domain …`), with the beacon's TLS
+options (`-tls ca|pin`) applied to the resolver connection when set. The
+Rust beacon names the transport but refuses to open it: it has no TLS
+stack by design (see `KNOWN-LIMITATIONS.md`), and DNS over HTTPS without
+TLS would be the tunnel with extra steps. A route that names `doh` for a
+Rust agent fails that attempt and falls back, rather than dialling
+something that only looks encrypted.
+
 ## 7. Mutual TLS
 
 The TLS listener proves *who* the peer is; the umbra handshake still decides
@@ -253,11 +274,12 @@ header User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 | `method` | `GET`, `POST`, `PUT` or `PATCH`. A `GET` carries the frame in the query string, so its `encode` must be `raw` |
 | `uri` | where the request goes. `{sid}` is the session id and `{n}` the body length; a template that names neither gets the id after the path, which is what the stock channel does |
 | `type` | the `Content-Type` of the request |
-| `encode` | `raw`, `base64` or `hex` — in both directions: the reply comes back in the encoding of the request |
+| `encode` | `raw`, `base64`, `hex`, `png`, `js` or `css` — in both directions: the reply comes back in the encoding of the request. The last three are *cover* encodings: the frames travel as hex inside a body shaped like something else (a valid 1x1 PNG with the payload in its `Comment` tEXt chunk, a JS string constant, a CSS custom property), so the body parses as a picture/script/stylesheet to anything that only looks at its shape |
 | `header` | any header except `Host`, `Content-Length` and `Connection`, which belong to the transport. A value may not break the line and may not pass 900 bytes |
 
-Four profiles ship in both ends so a name is enough:
-`stock` (the old channel, byte for byte), `office365`, `cdn` and `health`.
+Six profiles ship in both ends so a name is enough: `stock` (the old
+channel, byte for byte), `office365`, `cdn`, `health`, `media` (the PNG
+cover) and `bundle` (the JS cover).
 
 ```bash
 # the beacon, at build time
@@ -294,6 +316,7 @@ fails if the two ends disagree.
 | a CDN or a web server in front | WebSocket or HTTP with a Host header |
 | an appliance that only speaks HTTP | HTTP behind a TLS proxy |
 | only DNS leaves the network | DNS |
+| only HTTPS leaves, and DNS is watched | DoH (Go beacon) |
 | the operator console may be remote | mutual TLS |
 | a lot of traffic through a middlebox | HTTP or WebSocket with padding |
 

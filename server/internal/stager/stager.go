@@ -47,6 +47,7 @@ const (
 	TransportDNS  = "dns"
 	TransportSMTP = "smtp"
 	TransportS3   = "s3"
+	TransportDoh  = "doh"
 )
 
 // The shapes of a stager.
@@ -76,7 +77,7 @@ var (
 type Options struct {
 	// Platform is windows, linux or macos.
 	Platform string
-	// Transport is tcp, http, ws, dns, smtp or s3.
+	// Transport is tcp, http, ws, dns, smtp, s3 or doh.
 	Transport string
 	// Server is the C2 address (host:port for tcp, host for http/dns).
 	Server string
@@ -84,6 +85,14 @@ type Options struct {
 	HTTPPath string
 	// WSPath is the route of the WebSocket upgrade.
 	WSPath string
+	// DohURL is the DNS-over-HTTPS resolver endpoint of the doh
+	// transport ("https://host/dns-query").
+	DohURL string
+	// HTTPProfile is the traffic profile of the http transport, the name
+	// the beacon resolves at its first connection.
+	HTTPProfile string
+	// HTTPHostHeader is the fronting Host of the http transport.
+	HTTPHostHeader string
 	// DNSResolver is the resolver that answers for the tunnel domain.
 	DNSResolver string
 	// DNSDomain is the domain the tunnel answers for.
@@ -154,7 +163,7 @@ func (o *Options) Validate() error {
 		return fmt.Errorf("%w: %q", ErrUnsupportedPlatform, o.Platform)
 	}
 	switch o.Transport {
-	case TransportTCP, TransportHTTP, TransportWS, TransportDNS, TransportSMTP, TransportS3:
+	case TransportTCP, TransportHTTP, TransportWS, TransportDNS, TransportSMTP, TransportS3, TransportDoh:
 	case "":
 		o.Transport = TransportTCP
 	default:
@@ -169,6 +178,9 @@ func (o *Options) Validate() error {
 	}
 	if o.Server == "" {
 		return errors.New("stager: a server address is required")
+	}
+	if o.Transport == TransportDoh && o.DohURL == "" {
+		return errors.New("stager: the doh transport needs the resolver url")
 	}
 	if o.HTTPPath == "" {
 		o.HTTPPath = "/api/v1/beacon"
@@ -255,6 +267,18 @@ func (o Options) env() []string {
 	}
 	if o.Transport == TransportHTTP {
 		out = append(out, "UMBRA_HTTP_PATH="+o.HTTPPath)
+		if o.HTTPProfile != "" {
+			out = append(out, "UMBRA_HTTP_PROFILE="+o.HTTPProfile)
+		}
+		if o.HTTPHostHeader != "" {
+			out = append(out, "UMBRA_HTTP_HOST_HEADER="+o.HTTPHostHeader)
+		}
+	}
+	if o.Transport == TransportDoh {
+		out = append(out, "UMBRA_DOH_URL="+o.DohURL)
+		if o.DNSDomain != "" {
+			out = append(out, "UMBRA_DNS_DOMAIN="+o.DNSDomain)
+		}
 	}
 	if o.Transport == TransportWS {
 		out = append(out, "UMBRA_WS_PATH="+o.WSPath)

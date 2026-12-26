@@ -1,0 +1,361 @@
+package beacon
+
+import (
+	"bytes"
+	"crypto/tls"
+	"encoding/base32"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The DNS tunnel transports of the Go beacon: `dns` (queries over UDP to a
+// resolver) and `doh` (the same queries as RFC 8484 `application/dns-message`
+// posts over HTTPS).
+//
+// The wire format is the tunnel's, shared with the Rust beacon and the
+// server's dnstun endpoint:
+//
+//	query   <seq>.<chunk>.<agent>.<domain>   (chunk is base32, "-" when empty)
+//	answer  TXT records, each one base32 of a slice of the next frame
+//
+// Both directions are a byte stream chopped into queries: every Write
+// appends to the out-buffer, every Read polls with the next chunk until
+// an answer carries bytes back.  The bytes themselves are the ones a TCP
+// connection would carry -- length-prefixed frames -- so the handshake
+// and the session above this layer cannot tell which carrier brought
+// them.  The only difference the tunnel makes is latency: a Read here is
+// a conversation, chunk by chunk.
+//
+// The Rust beacon speaks `dns` but not `doh`: it has no TLS stack by
+// design, and DNS over HTTPS without TLS is just DNS with extra steps.
+// This beacon has TLS in its standard library, so it carries both.
+
+// dohChunkSize is the payload of one query, the tunnel's 32 bytes.
+const dohChunkSize = 32
+
+// dohB32 is the tunnel's chunk alphabet: RFC 4648 base32, no padding.
+var dohB32 = base32.StdEncoding.WithPadding(base32.NoPadding)
+
+// dnsCarrier carries one DNS wire-format query and returns the answer's
+// wire format.  UDP and HTTPS differ only in the carrying.
+type dnsCarrier interface {
+	exchange(query []byte) ([]byte, error)
+}
+
+// udpCarrier asks a resolver over UDP, the classic tunnel shape.
+type udpCarrier struct {
+	addr    string
+	timeout time.Duration
+}
+
+func (u udpCarrier) exchange(query []byte) ([]byte, error) {
+	conn, err := net.DialTimeout("udp", u.addr, u.timeout)
+	if err != nil {
+		return nil, fmt.Errorf("dns: dial %s: %w", u.addr, err)
+	}
+	defer conn.Close()
+	if u.timeout > 0 {
+		_ = conn.SetDeadline(time.Now().Add(u.timeout))
+	}
+	if _, err := conn.Write(query); err != nil {
+		return nil, fmt.Errorf("dns: send: %w", err)
+	}
+	buf := make([]byte, 4096)
+	n, err := conn.Read(buf)
+	if err != nil {
+		return nil, fmt.Errorf("dns: no answer: %w", err)
+	}
+	return buf[:n], nil
+}
+
+// httpsCarrier posts the query to a DoH resolver (RFC 8484 section 4).
+type httpsCarrier struct {
+	url    string
+	client *http.Client
+}
+
+func newHTTPSCarrier(url string, timeout time.Duration, tlsConf *tls.Config) *httpsCarrier {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if tlsConf != nil {
+		transport.TLSClientConfig = tlsConf
+	}
+	return &httpsCarrier{
+		url:    url,
+		client: &http.Client{Timeout: timeout, Transport: transport},
+	}
+}
+
+func (h *httpsCarrier) exchange(query []byte) ([]byte, error) {
+	req, err := http.NewRequest(http.MethodPost, h.url, bytes.NewReader(query))
+	if err != nil {
+		return nil, fmt.Errorf("doh: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/dns-message")
+	req.Header.Set("Accept", "application/dns-message")
+	resp, err := h.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("doh: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("doh: resolver answered %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 65536))
+	if err != nil {
+		return nil, fmt.Errorf("doh: read answer: %w", err)
+	}
+	return body, nil
+}
+
+// dohAddr is the address a tunnel connection reports: the carrier's shape,
+// not a socket's.
+type dohAddr struct{ label string }
+
+func (a dohAddr) Network() string { return "doh" }
+func (a dohAddr) String() string  { return a.label }
+
+// dohConn is a net.Conn over the tunnel: Writes queue stream bytes,
+// Reads poll them out chunk by chunk.
+type dohConn struct {
+	carrier   dnsCarrier
+	domain    string
+	agent     string        // the base32 label of the agent id
+	label     string
+	timeout   time.Duration
+	pollDelay time.Duration
+
+	mu            sync.Mutex
+	out           []byte
+	in            []byte
+	seq           uint64
+	closed        bool
+	readDeadline  time.Time
+	writeDeadline time.Time
+}
+
+// newDoHConn builds a tunnel connection for one cycle.  A fresh
+// connection restarts the sequence at zero, like the Rust beacon's
+// channel does; the server recognises a repeated query and answers it
+// with the same bytes, so a restarted cycle cannot lose a frame to its
+// own restart.
+func newDoHConn(carrier dnsCarrier, domain, agentID string, timeout time.Duration) *dohConn {
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	return &dohConn{
+		carrier:   carrier,
+		domain:    strings.TrimSuffix(strings.ToLower(domain), "."),
+		agent:     strings.ToLower(dohB32.EncodeToString([]byte(agentID))),
+		label:     domain,
+		timeout:   timeout,
+		pollDelay: 200 * time.Millisecond,
+	}
+}
+
+func (c *dohConn) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return 0, net.ErrClosed
+	}
+	c.out = append(c.out, p...)
+	return len(p), nil
+}
+
+func (c *dohConn) Read(p []byte) (int, error) {
+	for {
+		c.mu.Lock()
+		if len(c.in) > 0 {
+			n := copy(p, c.in)
+			c.in = c.in[n:]
+			c.mu.Unlock()
+			return n, nil
+		}
+		closed := c.closed
+		deadline := c.readDeadline
+		c.mu.Unlock()
+
+		if closed {
+			return 0, net.ErrClosed
+		}
+		if !deadline.IsZero() && time.Now().After(deadline) {
+			return 0, os.ErrDeadlineExceeded
+		}
+		if err := c.poll(); err != nil {
+			if !deadline.IsZero() && time.Now().After(deadline) {
+				return 0, os.ErrDeadlineExceeded
+			}
+			return 0, err
+		}
+		// The tunnel is a poll loop: an answer may carry nothing yet.
+		time.Sleep(c.pollDelay)
+	}
+}
+
+// poll sends the next chunk of the out-buffer and folds whatever the
+// answer carried into the in-buffer.
+func (c *dohConn) poll() error {
+	c.mu.Lock()
+	take := minInt(len(c.out), dohChunkSize)
+	chunk := append([]byte(nil), c.out[:take]...)
+	c.out = c.out[take:]
+	seq := c.seq
+	c.seq++
+	c.mu.Unlock()
+
+	name := dohQueryName(seq, chunk, c.agent, c.domain)
+	query := buildDNSQuery(uint16(seq), name)
+	resp, err := c.carrier.exchange(query)
+	if err != nil {
+		return err
+	}
+	for _, text := range parseTXTTxts(resp) {
+		decoded, err := dohB32.DecodeString(strings.ToUpper(text))
+		if err != nil {
+			continue
+		}
+		c.mu.Lock()
+		c.in = append(c.in, decoded...)
+		c.mu.Unlock()
+	}
+	return nil
+}
+
+func (c *dohConn) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+	c.out = nil
+	c.in = nil
+	return nil
+}
+
+func (c *dohConn) LocalAddr() net.Addr { return dohAddr{label: c.label} }
+func (c *dohConn) RemoteAddr() net.Addr { return dohAddr{label: c.label} }
+
+func (c *dohConn) SetDeadline(t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.readDeadline = t
+	c.writeDeadline = t
+	return nil
+}
+
+func (c *dohConn) SetReadDeadline(t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.readDeadline = t
+	return nil
+}
+
+func (c *dohConn) SetWriteDeadline(t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.writeDeadline = t
+	return nil
+}
+
+// dohQueryName is the tunnel name of one query:
+// `<seq>.<chunk>.<agent>.<domain>`, with `-` for an empty chunk.
+func dohQueryName(seq uint64, chunk []byte, agentLabel, domain string) string {
+	payload := "-"
+	if len(chunk) > 0 {
+		payload = strings.ToLower(dohB32.EncodeToString(chunk))
+	}
+	return fmt.Sprintf("%08x.%s.%s.%s", seq, payload, agentLabel, domain)
+}
+
+// buildDNSQuery packs one TXT question in DNS wire format, the packet a
+// resolver forwards towards the tunnel domain.
+func buildDNSQuery(id uint16, name string) []byte {
+	out := make([]byte, 0, 64)
+	var word [2]byte
+	put := func(v uint16) {
+		binary.BigEndian.PutUint16(word[:], v)
+		out = append(out, word[:]...)
+	}
+	put(id)
+	put(0x0100) // RD=1, everything else zero
+	put(1)      // QDCOUNT
+	put(0)      // ANCOUNT
+	put(0)      // NSCOUNT
+	put(0)      // ARCOUNT
+	for _, label := range strings.Split(name, ".") {
+		if label == "" {
+			continue
+		}
+		bytesLabel := label
+		if len(bytesLabel) > 63 {
+			bytesLabel = bytesLabel[:63]
+		}
+		out = append(out, byte(len(bytesLabel)))
+		out = append(out, bytesLabel...)
+	}
+	out = append(out, 0)
+	put(16) // TXT
+	put(1)  // IN
+	return out
+}
+
+// skipDNSName returns the offset just past a (possibly compressed) name.
+func skipDNSName(data []byte, offset int) int {
+	for offset < len(data) {
+		length := int(data[offset])
+		if length == 0 {
+			return offset + 1
+		}
+		if length&0xc0 == 0xc0 {
+			return offset + 2
+		}
+		offset += 1 + length
+	}
+	return offset
+}
+
+// parseTXTTxts reads the TXT character-strings of an answer, one per
+// record, the way the Rust beacon's parser does.
+func parseTXTTxts(data []byte) []string {
+	var out []string
+	if len(data) < 12 {
+		return out
+	}
+	questions := int(binary.BigEndian.Uint16(data[4:6]))
+	answers := int(binary.BigEndian.Uint16(data[6:8]))
+	offset := 12
+	for i := 0; i < questions; i++ {
+		offset = skipDNSName(data, offset) + 4
+		if offset > len(data) {
+			return out
+		}
+	}
+	for i := 0; i < answers; i++ {
+		offset = skipDNSName(data, offset)
+		if offset+10 > len(data) {
+			break
+		}
+		rtype := binary.BigEndian.Uint16(data[offset : offset+2])
+		rdlength := int(binary.BigEndian.Uint16(data[offset+8 : offset+10]))
+		offset += 10
+		if offset+rdlength > len(data) {
+			break
+		}
+		if rtype == 16 { // TXT
+			rdata := data[offset : offset+rdlength]
+			if len(rdata) > 0 {
+				length := int(rdata[0])
+				if length+1 <= len(rdata) {
+					out = append(out, string(rdata[1:1+length]))
+				}
+			}
+		}
+		offset += rdlength
+	}
+	return out
+}

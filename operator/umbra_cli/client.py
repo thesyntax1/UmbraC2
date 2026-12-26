@@ -2098,6 +2098,9 @@ class OperatorClient:
         s3_endpoint: str = "",
         s3_region: str = "",
         ws_path: str = "",
+        doh_url: str = "",
+        http_profile: str = "",
+        http_host_header: str = "",
         payload: Optional[bytes] = None,
     ) -> str:
         """Render a stager script for the requested platform.
@@ -2126,6 +2129,9 @@ class OperatorClient:
                 "s3_endpoint": s3_endpoint,
                 "s3_region": s3_region,
                 "ws_path": ws_path,
+                "doh_url": doh_url,
+                "http_profile": http_profile,
+                "http_host_header": http_host_header,
                 "payload": payload or b"",
             },
         )

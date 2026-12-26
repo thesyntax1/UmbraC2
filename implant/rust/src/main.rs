@@ -53,6 +53,7 @@ fn run() -> Result<(), String> {
             "ws" | "websocket" => Transport::Ws,
             "smtp" | "mail" => Transport::Smtp,
             "s3" | "object" => Transport::S3,
+            "doh" => Transport::Doh,
             other => return Err(format!("unknown transport {other:?}")),
         };
     }
@@ -341,13 +342,14 @@ USAGE:
 
 OPTIONS:
     -s, --server <host:port>   team server (default: compiled-in, 127.0.0.1:4001)
-    -t, --transport <tcp|http|dns|ws|smtp|s3> transport to use (default: compiled-in, tcp)
+    -t, --transport <tcp|http|dns|ws|smtp|s3|doh> transport to use (default: compiled-in, tcp)
     --smtp <host:port>        the SMTP server of the mail transport
     --pop3 <host:port>        the POP3 server of the mail transport
     --s3 <host:port>          the endpoint of the object store
         --http-path <path>     HTTP beacon path (default /api/v1/beacon)
         --http-profile <p>     HTTP traffic profile: stock, office365, cdn,
-                               health, or inline directives (uri/encode/...)
+                               media, bundle, health, or inline directives
+                               (uri/encode/...)
     -i, --agent-id <id>        agent identity shown to operators
     -k, --psk <hex>            pre-shared key (default: compiled-in)
         --sleep <seconds>      base beacon interval

@@ -44,6 +44,22 @@ pub struct SyscallResolver {
     resolved: BTreeMap<String, Syscall>,
 }
 
+/// The FNV-1a (32-bit) hash of an export name.
+///
+/// Resolution compares hashes instead of strings: the export walk hashes
+/// each name ntdll carries and compares numbers, and `syscall.resolve`
+/// accepts a `hash` argument so an operator can name a function without
+/// the name travelling in the task at all.  The hash is case-sensitive on
+/// purpose -- export names are.
+pub fn hash_name(name: &str) -> u32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in name.bytes() {
+        hash ^= byte as u32;
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash
+}
+
 impl SyscallResolver {
     /// Create an empty resolver.
     pub fn new() -> Self {
@@ -57,7 +73,8 @@ impl SyscallResolver {
             return Ok(cached.clone());
         }
         let ntdll_base = get_ntdll_base()?;
-        let export_addr = find_export(ntdll_base, function_name)?;
+        let (export_addr, _real_name) =
+            find_export_by_hash(ntdll_base, hash_name(function_name))?;
         let (number, gadget) = scan_syscall_prologue(ntdll_base, export_addr)?;
         let sc = Syscall {
             number,
@@ -70,6 +87,33 @@ impl SyscallResolver {
 
     #[cfg(not(windows))]
     pub fn resolve(&mut self, _function_name: &str) -> Result<Syscall, String> {
+        Err("direct syscalls are Windows-only".to_string())
+    }
+
+    /// Resolve a syscall by the FNV-1a hash of its export name alone.
+    #[cfg(windows)]
+    pub fn resolve_by_hash(&mut self, hash: u32) -> Result<Syscall, String> {
+        if let Some(cached) = self
+            .resolved
+            .values()
+            .find(|sc| hash_name(&sc.function) == hash)
+        {
+            return Ok(cached.clone());
+        }
+        let ntdll_base = get_ntdll_base()?;
+        let (export_addr, real_name) = find_export_by_hash(ntdll_base, hash)?;
+        let (number, gadget) = scan_syscall_prologue(ntdll_base, export_addr)?;
+        let sc = Syscall {
+            number,
+            gadget_addr: gadget,
+            function: real_name.clone(),
+        };
+        self.resolved.insert(real_name, sc.clone());
+        Ok(sc)
+    }
+
+    #[cfg(not(windows))]
+    pub fn resolve_by_hash(&mut self, _hash: u32) -> Result<Syscall, String> {
         Err("direct syscalls are Windows-only".to_string())
     }
 
@@ -223,8 +267,15 @@ fn get_ntdll_base() -> Result<usize, String> {
             let name_len = *(entry.add(0x58) as *const u16) as usize / 2;
             if !name_buf.is_null() && name_len > 0 {
                 let name: Vec<u16> = (0..name_len.min(64)).map(|i| *name_buf.add(i)).collect();
-                let name_str = String::from_utf16_lossy(&name);
-                if name_str.to_lowercase().contains("ntdll.dll") {
+                let name_str = String::from_utf16_lossy(&name).to_lowercase();
+                // Compare hashes of the final path component: the full
+                // name is a path, and the hash of a path is not the hash
+                // of the module.
+                let file_name = name_str
+                    .rsplit(|c| c == '\\' || c == '/')
+                    .next()
+                    .unwrap_or(&name_str);
+                if hash_name(file_name) == hash_name("ntdll.dll") {
                     return Ok(base);
                 }
             }
@@ -250,9 +301,10 @@ fn get_ntdll_base() -> Result<usize, String> {
     Err("ntdll is Windows-only".to_string())
 }
 
-/// Find the address of an exported function in ntdll.
+/// Find the address (and real name) of the export whose name hashes to
+/// `hash`.
 #[cfg(windows)]
-fn find_export(base: usize, name: &str) -> Result<usize, String> {
+fn find_export_by_hash(base: usize, hash: u32) -> Result<(usize, String), String> {
     // Minimal PE export directory parsing.
     let dos_header = base as *const u8;
     let e_lfanew = unsafe { *(dos_header.offset(0x3c) as *const u32) as usize };
@@ -272,13 +324,14 @@ fn find_export(base: usize, name: &str) -> Result<usize, String> {
     for i in 0..num_names {
         let name_rva = unsafe { *((base + names_rva + i * 4) as *const u32) as usize };
         let cstr = unsafe { core::ffi::CStr::from_ptr((base + name_rva) as *const i8) };
-        if cstr.to_string_lossy() == name {
+        let exported = cstr.to_string_lossy();
+        if hash_name(&exported) == hash {
             let ordinal = unsafe { *((base + ordinals_rva + i * 2) as *const u16) as usize };
             let func_rva = unsafe { *((base + funcs_rva + ordinal * 4) as *const u32) as usize };
-            return Ok(base + func_rva);
+            return Ok((base + func_rva, exported.into_owned()));
         }
     }
-    Err(format!("export {name} not found in ntdll"))
+    Err(format!("export hash 0x{hash:08x} not found in ntdll"))
 }
 
 /// Scan backwards from the function's export address for the syscall prologue:
@@ -359,16 +412,27 @@ fn scan_syscall_prologue(_ntdll_base: usize, _export_addr: usize) -> Result<(u16
 }
 
 /// Task entry point: `syscall.resolve` — resolve a syscall number for a function.
+///
+/// The function may be named by `function` or by `hash`, the FNV-1a hash
+/// of its export name (`hash_name`); a non-zero `hash` wins, so the name
+/// does not have to travel in the task.
 pub fn resolve_task(args: &Value) -> Result<(String, Vec<(&'static str, Value)>), String> {
-    let func = args.str_or("function", "NtOpenProcess");
-    let sc = resolve_syscall(&func)?;
+    let hash = args.u64_or("hash", 0) as u32;
+    let sc = if hash != 0 {
+        resolve_syscall_hash(hash)?
+    } else {
+        let func = args.str_or("function", "NtOpenProcess");
+        resolve_syscall(&func)?
+    };
+    let func_hash = hash_name(&sc.function);
     Ok((
         format!(
-            "resolved {}: number=0x{:04x}, gadget=0x{:x}",
-            func, sc.number, sc.gadget_addr
+            "resolved {}: number=0x{:04x}, gadget=0x{:x}, hash=0x{:08x}",
+            sc.function, sc.number, sc.gadget_addr, func_hash
         ),
         vec![
-            ("function", upk::s(&func)),
+            ("function", upk::s(&sc.function)),
+            ("hash", upk::u(func_hash as u64)),
             ("number", upk::u(sc.number as u64)),
             ("gadget_addr", upk::u(sc.gadget_addr as u64)),
         ],
@@ -493,6 +557,18 @@ fn resolve_syscall(function_name: &str) -> Result<Syscall, String> {
     Err("direct syscalls are Windows-only".to_string())
 }
 
+/// Legacy free function: resolve by export-name hash.
+#[cfg(windows)]
+fn resolve_syscall_hash(hash: u32) -> Result<Syscall, String> {
+    let mut resolver = SyscallResolver::new();
+    resolver.resolve_by_hash(hash)
+}
+
+#[cfg(not(windows))]
+fn resolve_syscall_hash(_hash: u32) -> Result<Syscall, String> {
+    Err("direct syscalls are Windows-only".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -511,6 +587,19 @@ mod tests {
         assert_eq!(stub[15], 0xff);
         assert_eq!(stub[16], 0xe0);
         assert_eq!(stub.len(), 17);
+    }
+
+    #[test]
+    fn export_name_hashes_are_pinned() {
+        // FNV-1a 32 over the export name.  These values are the contract:
+        // an operator who resolves by hash computes them with `hash_name`
+        // above, and a change here silently breaks every hashed task.
+        assert_eq!(hash_name("NtOpenProcess"), 0x5ea4_9a38);
+        assert_eq!(hash_name("NtQueryInformationProcess"), 0xea2d_da8a);
+        assert_eq!(hash_name("ntdll.dll"), 0xa62a_3b3b);
+        assert_eq!(hash_name("AmsiScanBuffer"), 0xf769_51a4);
+        assert_eq!(hash_name(""), 0x811c_9dc5);
+        assert_ne!(hash_name("NtOpenProcess"), hash_name("ntopenprocess"));
     }
 
     #[test]

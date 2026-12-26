@@ -97,6 +97,13 @@ pub enum Transport {
     Smtp,
     /// The object transport: the frames travel through an object store.
     S3,
+    /// DNS over HTTPS: the tunnel queries of `dns` carried as RFC 8484
+    /// `application/dns-message` posts.  The Rust beacon has no TLS stack
+    /// and deliberately does not grow one, so this transport exists here
+    /// as a name the route policy may carry: opening it fails with an
+    /// error that says so, and the beacon falls back.  The Go beacon
+    /// speaks it for real.
+    Doh,
 }
 
 impl Transport {
@@ -113,6 +120,7 @@ impl Transport {
             "ws" | "websocket" => Some(Transport::Ws),
             "smtp" | "mail" => Some(Transport::Smtp),
             "s3" | "object" => Some(Transport::S3),
+            "doh" => Some(Transport::Doh),
             _ => None,
         }
     }
@@ -126,6 +134,7 @@ impl Transport {
             Transport::Ws => "ws",
             Transport::Smtp => "smtp",
             Transport::S3 => "s3",
+            Transport::Doh => "doh",
         }
     }
 }
@@ -249,9 +258,10 @@ impl Config {
             "ws" | "websocket" => Transport::Ws,
             "smtp" | "mail" => Transport::Smtp,
             "s3" | "object" => Transport::S3,
+            "doh" => Transport::Doh,
             other => {
                 return Err(format!(
-                    "unknown transport {other:?} (tcp|http|dns|ws|smtp|s3)"
+                    "unknown transport {other:?} (tcp|http|dns|ws|smtp|s3|doh)"
                 ))
             }
         };

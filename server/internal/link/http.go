@@ -63,6 +63,9 @@ func (s *Server) httpHandler() http.Handler {
 	// The file store is served as well: the stager that pulls the beacon
 	// from the store of the server fetches it from here.
 	mux.HandleFunc("/api/v1/artifact/", s.handleArtifact)
+	// DNS over HTTPS: the tunnel's wire format in an HTTPS body.  The
+	// pattern is exact, so it wins over the profile catch-all above.
+	mux.HandleFunc(dohPath, s.handleDoH)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
 		_, _ = io.WriteString(w, "ok\n")

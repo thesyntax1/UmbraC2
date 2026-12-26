@@ -119,6 +119,49 @@ cover it has.  What would close it: `rustls`, a regenerated lock, and one
 CI run showing the pinned handshake — the same three things the Go side
 already has.
 
+### Cover traffic, DoH and the older overstatements, corrected
+
+What changed, and what the earlier text of this document (and of
+`docs/EXTENSIONS.md`/`docs/OPERATIONS.md`) overstated:
+
+* **Cover encodings are real.** The `png`, `js` and `css` profile
+  encodings wrap the frames as hex inside a valid PNG (signature, IHDR,
+  a `Comment` tEXt chunk, IEND, correct CRCs), a JS string constant and
+  a CSS custom property. Both ends implement them (`media` and `bundle`
+  profiles ship), and a tampered PNG CRC is refused. What this is not:
+  steganography inside image *pixels*, and there is no per-request
+  transform language, no prepend/append chains and no TLS fingerprint
+  shaping. The profile is still the fixed directive set documented in
+  `TRANSPORTS.md` §8.
+* **DoH is Go-beacon only.** The server endpoint (`/dns-query`) and the
+  Go beacon (`-transport doh|dns`) speak it; the Rust beacon refuses the
+  transport by name, for the TLS reason above. The `/dns-query` route
+  exists only when a DNS tunnel is configured.
+* **Syscall resolution is hash-based by default.** `syscall.rs` resolves
+  exports by FNV-1a hash of the name, and `syscall.resolve` accepts a
+  `hash` argument so a name need not travel in the task. Other FFI in
+  the implant (the `migrate.rs` Windows helpers) still resolves by
+  string; hashing there is future work, not a claim.
+* **The LOTL webhooks prepare, they do not send.** `lotl.slack`,
+  `lotl.discord` and `lotl.telegram` return a prepared request
+  (`LOTL_REQUEST_READY`); the Rust beacon has no TLS stack to send it
+  with. `phish.server` accepts one connection and returns — it is not a
+  standing server. Neither should be planned around as a covert channel
+  today.
+* **`browser.creds` is heuristic.** Chromium secrets are located by
+  string/DPAPI-blob scanning and paired by order; there is no SQLite
+  copy-and-parse, no `Local State` key unwrap and no AES-GCM decrypt.
+  Firefox yields hostnames and encrypted blobs, not decrypted logins.
+* **Lateral movement is command builders.** `winrm.exec`, `wmi.exec`,
+  `dcom.exec`, `smb.exec`, `ldap.query` and `ssh.exec` build the
+  platform's own command (`winrs`, `wmic /node:`, `schtasks /s:` …) and
+  run it on the pivot, reading output back through an admin-share temp
+  file. They run with the pivot's existing logon context: there is no
+  pass-the-hash/pass-the-ticket plumbing and no credential object.
+* **There is no in-memory .NET execution.** No CLR hosting and no
+  `execute-assembly` task exist. The execution formats are COFF BOFs,
+  reflective PE loads, and the manifest/WASM/script/shellcode loaders.
+
 ### EDR interfaces: AMSI/ETW bypass implemented (Windows only)
 
 `implant/rust/src/evasion.rs` implements `amsi_bypass` (overwrites the first

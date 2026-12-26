@@ -3298,6 +3298,9 @@ class Console:
                     smtp_addr=parts.get("smtp_addr", ""),
                     pop3_addr=parts.get("pop3_addr", ""),
                     s3_endpoint=parts.get("s3_endpoint", ""),
+                    doh_url=parts.get("doh_url", ""),
+                    http_profile=parts.get("http_profile", ""),
+                    http_host_header=parts.get("http_host_header", ""),
                     s3_region=parts.get("s3_region", ""),
                 )
                 print(script)
@@ -4815,7 +4818,7 @@ def build_parser() -> argparse.ArgumentParser:
     stager = sub.add_parser("stager", help="render a stager script")
     stager.add_argument("--platform", default="windows", choices=["windows", "linux", "macos"])
     stager.add_argument("--transport", default="tcp",
-                        choices=["tcp", "http", "ws", "dns", "smtp", "s3"])
+                        choices=["tcp", "http", "ws", "dns", "smtp", "s3", "doh"])
     stager.add_argument("--server", default="", help="agent listener (host:port)")
     stager.add_argument("--url", default="", help="url the stager downloads from")
     stager.add_argument("--sha256", default="", help="sha256 of the payload the stager fetches")
@@ -4836,6 +4839,12 @@ def build_parser() -> argparse.ArgumentParser:
     # websocket stager with a path was not something this CLI could ask for
     stager.add_argument("--ws-path", default="",
                         help="the path the websocket transport speaks on")
+    stager.add_argument("--doh-url", default="",
+                        help="the DoH resolver endpoint of the doh transport (Go beacon)")
+    stager.add_argument("--http-profile", default="",
+                        help="the traffic profile of the http transport (stock, office365, cdn, media, bundle, health)")
+    stager.add_argument("--http-host-header", default="",
+                        help="the fronting host header of the http transport")
     stager.add_argument("--payload", default="", help="path of the beacon for the offline stager")
 
     # -- interactive sessions ---------------------------------------------
@@ -7081,6 +7090,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                 s3_endpoint=args.s3_endpoint,
                 s3_region=args.s3_region,
                 ws_path=args.ws_path,
+                doh_url=args.doh_url,
+                http_profile=args.http_profile,
+                http_host_header=args.http_host_header,
                 payload=payload,
             )
             print(script)

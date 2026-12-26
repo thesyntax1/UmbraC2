@@ -516,6 +516,10 @@ def _render_stager(platform: str, transport: str, server: str, url: str,
         env.append(f"UMBRA_AGENT_ID={agent_id}")
     if transport == "http":
         env.append(f"UMBRA_HTTP_PATH={args.get('http_path', '/api/v1/beacon')}")
+        if args.get("http_profile"):
+            env.append(f"UMBRA_HTTP_PROFILE={args['http_profile']}")
+        if args.get("http_host_header"):
+            env.append(f"UMBRA_HTTP_HOST_HEADER={args['http_host_header']}")
     if transport == "ws":
         env.append(f"UMBRA_WS_PATH={args.get('ws_path', '/api/v1/beacon')}")
     if transport == "dns":
