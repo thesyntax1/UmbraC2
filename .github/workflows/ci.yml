@@ -117,6 +117,13 @@ jobs:
             echo "::error::these files need gofmt: $unformatted"
             exit 1
           fi
+      # TEMPORARY (revert): show the diff in annotations, since job logs
+      # are unreachable from the development sandbox.
+      - name: gofmt diff (temporary debug)
+        if: failure()
+        run: |
+          gofmt -d . 2>&1 | head -80 | while IFS= read -r line; do echo "::error::$line"; done
+          true
       - name: vet
         run: go vet ./...
       - name: test (race detector on, the send path is concurrent)
@@ -154,6 +161,13 @@ jobs:
             echo "::error::these files need gofmt: $unformatted"
             exit 1
           fi
+      # TEMPORARY (revert): show the diff in annotations, since job logs
+      # are unreachable from the development sandbox.
+      - name: gofmt diff (temporary debug)
+        if: failure()
+        run: |
+          gofmt -d . 2>&1 | head -80 | while IFS= read -r line; do echo "::error::$line"; done
+          true
       - name: vet
         run: go vet ./...
       - name: test (the vectors are the contract with the other implants)
@@ -197,6 +211,13 @@ jobs:
       # size), after which the step goes quiet on a clean tree.
       - name: rustfmt
         run: sh ../../scripts/ci_tail.sh cargo fmt --all -- --check
+      # TEMPORARY (revert): the rustfmt diff, in annotations.
+      - name: rustfmt diff (temporary debug)
+        if: failure()
+        working-directory: implant/rust
+        run: |
+          cargo fmt --all -- --check 2>&1 | head -60 | while IFS= read -r line; do echo "::error::$line"; done
+          true
       - name: clippy
         run: sh ../../scripts/ci_tail.sh cargo clippy --all-targets ${{ matrix.features }}
       # A lock file is the difference between "the tests passed" and "the same
