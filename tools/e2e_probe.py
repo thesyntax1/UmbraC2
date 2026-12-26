@@ -104,6 +104,10 @@ def main() -> int:
         "data_file": os.path.join(workdir, "state.json"),
         "audit_file": os.path.join(workdir, "audit.jsonl"),
         "log_level": "info",
+        # The server's cadence is what the beacon sleeps on between
+        # check-ins; at the default minute the probe would wait out
+        # the very thing it is measuring.
+        "beacon": {"sleep": 2, "jitter": 10},
     }
     config_path = args.config_out or os.path.join(workdir, "server.json")
     with open(config_path, "w") as fh:
