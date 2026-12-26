@@ -80,6 +80,12 @@ fn run() -> Result<(), String> {
     if let Some(v) = cli.psk.take() {
         cfg.psk = config::hex_decode(&v).ok_or("--psk must be hex")?;
     }
+    if cfg.psk.is_empty() {
+        return Err(
+            "no PSK: set UMBRA_PSK (or pass --psk) to the hex key from `umbra-server -gen-psk`"
+                .to_string(),
+        );
+    }
     if let Some(v) = cli.sleep {
         cfg.sleep = v;
     }

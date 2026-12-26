@@ -275,15 +275,19 @@ impl Config {
         };
 
         let psk_raw = pick("UMBRA_PSK", COMPILED_PSK);
-        if psk_raw.is_empty() {
-            return Err(
-                "no PSK: set UMBRA_PSK to the hex key from `umbra-server -gen-psk`".to_string(),
-            );
-        }
-        let psk = hex_decode(&psk_raw).ok_or_else(|| "UMBRA_PSK must be hex".to_string())?;
-        if psk.len() < 16 {
-            return Err("UMBRA_PSK must decode to at least 16 bytes".to_string());
-        }
+        // A missing PSK is not refused here: the command line is applied
+        // after load(), and --psk must be able to supply what the
+        // environment did not.  main() validates the merged result.
+        let psk = if psk_raw.is_empty() {
+            Vec::new()
+        } else {
+            let decoded =
+                hex_decode(&psk_raw).ok_or_else(|| "UMBRA_PSK must be hex".to_string())?;
+            if decoded.len() < 16 {
+                return Err("UMBRA_PSK must decode to at least 16 bytes".to_string());
+            }
+            decoded
+        };
 
         let mut agent_id = pick("UMBRA_AGENT_ID", COMPILED_AGENT_ID);
         if agent_id.is_empty() {
