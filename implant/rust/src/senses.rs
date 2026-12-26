@@ -593,23 +593,11 @@ pub fn camera_frame(device: Option<&str>) -> Result<Vec<u8>, String> {
         }
     }
     #[cfg(target_os = "linux")]
-    {
-        // fswebcam writes a file; the pipe-shaped tools above speak
-        // stdout, a file is the shape this one speaks.
-        let path =
-            std::env::temp_dir().join(format!("umbra-camera-{}.jpg", std::process::id()));
-        let target = path.to_string_lossy().to_string();
-        let args = ["-r", "640x480", "--no-banner", "-d", input.as_str(), &target];
-        tried.push("fswebcam".to_string());
-        if run_tool("fswebcam", &args, 30).is_some() {
-            if let Ok(data) = std::fs::read(&path) {
-                let _ = std::fs::remove_file(&path);
-                if data.len() > 128 {
-                    return media_checked(data);
-                }
-            }
+    tried.push("fswebcam".to_string());
+    if let Some(data) = camera_fswebcam(&input) {
+        if data.len() > 128 {
+            return media_checked(data);
         }
-        let _ = std::fs::remove_file(&path);
     }
     Err(format!(
         "the camera could not be read: none of {} answered (no capture device, or no capture tool installed)",
@@ -649,21 +637,49 @@ pub fn microphone(seconds: u64, device: Option<&str>) -> Result<Vec<u8>, String>
         }
     }
     #[cfg(target_os = "linux")]
-    {
-        // arecord is the other voice of ALSA: with no file named it
-        // writes the WAV to its stdout.
-        let args = ["-d", secs_text.as_str()];
-        tried.push("arecord".to_string());
-        if let Some(data) = run_tool("arecord", &args, secs + 15) {
-            if data.len() > 128 {
-                return media_checked(data);
-            }
+    tried.push("arecord".to_string());
+    if let Some(data) = microphone_arecord(secs) {
+        if data.len() > 128 {
+            return media_checked(data);
         }
     }
     Err(format!(
         "the microphone could not be read: none of {} answered (no capture device, or no capture tool installed)",
         tried.join(", ")
     ))
+}
+
+/// The fswebcam frame, on Linux: the tool writes a file, so the
+/// capture is read back from the temp file it wrote (the tools
+/// above speak stdout, a file is the shape this one speaks).
+#[cfg(target_os = "linux")]
+fn camera_fswebcam(input: &str) -> Option<Vec<u8>> {
+    let path = std::env::temp_dir().join(format!("umbra-camera-{}.jpg", std::process::id()));
+    let target = path.to_string_lossy().to_string();
+    let args = ["-r", "640x480", "--no-banner", "-d", input, target.as_str()];
+    let _ = run_tool("fswebcam", &args, 30);
+    let data = std::fs::read(&path).ok();
+    let _ = std::fs::remove_file(&path);
+    data
+}
+
+/// No fswebcam off Linux.
+#[cfg(not(target_os = "linux"))]
+fn camera_fswebcam(_input: &str) -> Option<Vec<u8>> {
+    None
+}
+
+/// The arecord capture, on Linux: with no file named it writes the
+/// WAV to its stdout.
+#[cfg(target_os = "linux")]
+fn microphone_arecord(secs: u64) -> Option<Vec<u8>> {
+    run_tool("arecord", &["-d", &secs.to_string()], secs + 15)
+}
+
+/// No arecord off Linux.
+#[cfg(not(target_os = "linux"))]
+fn microphone_arecord(_secs: u64) -> Option<Vec<u8>> {
+    None
 }
 
 /// The capture format and input of the camera, ffmpeg-shaped.
@@ -1037,7 +1053,6 @@ pub fn browser_creds(
     Ok((out, found))
 }
 
-/// The login databases of the Chromium browsers.
 /// The profile directories of the Chromium browsers: the name of the
 /// browser and the directory of one profile (Default, Profile 1, ...)
 /// under its root.  The login database lives in the directory, the

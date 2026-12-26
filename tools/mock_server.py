@@ -100,7 +100,7 @@ AGENT_CAPS = [
     # screen in motion, the saved networks, the browsers, the security
     # software, the USB keys and the memory of a process.
     "window.list", "clipboard.watch", "screen.stream", "wifi.profiles",
-    "browser.creds", "av.survey", "usb.history", "proc.memory",
+    "browser.creds", "browser.cookies", "av.survey", "usb.history", "proc.memory",
     # The zero-footprint wipe: the surface of the implant, the removal of
     # the traces and the end of the engagement.
     "wipe.survey", "wipe.run", "wipe.verify", "wipe.self",
@@ -9872,18 +9872,20 @@ class FakeAgent(threading.Thread):
                 "wifi.profiles: the radio is on the channel 6",
             ]
             meta = {"rows": 4}
-        elif kind == "browser.creds":
-            lines = [
-                "browser.creds: 2 pieces of material in 2 profiles",
-                "  password | https://mail.example.org | user@example.org"
-                " | confidence 70 | the password of the browser, in the order of the file",
-                "  password | https://intranet.example.org | admin"
-                " | confidence 60 | the password of the browser is an encrypted blob of NSS",
-                "browser.creds: chrome: /home/operator/.config/google-chrome/Default/Login Data",
-                "browser.creds: firefox: /home/operator/.mozilla/firefox/P6R2.default/logins.json",
-            ]
-            meta = {
-                "creds": [
+        elif kind in ("browser.creds", "browser.cookies"):
+            label = "browser.cookies" if kind == "browser.cookies" else "browser.creds"
+            want_passwords = kind == "browser.creds"
+            want_cookies = kind == "browser.cookies" or bool(args.get("cookies"))
+            lines = []
+            records = []
+            if want_passwords:
+                lines += [
+                    "  password | https://mail.example.org | user@example.org"
+                    " | confidence 70 | the password of the browser, in the order of the file",
+                    "  password | https://intranet.example.org | admin"
+                    " | confidence 60 | the password of the browser is an encrypted blob of NSS",
+                ]
+                records += [
                     {
                         "kind": "password",
                         "source": "chrome",
@@ -9906,9 +9908,45 @@ class FakeAgent(threading.Thread):
                         "redacted": True,
                         "note": "the password of the browser is an encrypted blob of NSS",
                     },
-                ],
-                "creds_total": 2,
-            }
+                ]
+            if want_cookies:
+                lines += [
+                    "  cookie | .example.org | sessionid"
+                    " | confidence 95 | the cookie of the browser, decrypted",
+                    "  cookie | intranet.example.org | csrf"
+                    " | confidence 90 | the cookie of the browser, in the clear",
+                ]
+                records += [
+                    {
+                        "kind": "cookie",
+                        "source": "chrome",
+                        "account": "sessionid",
+                        "target": ".example.org",
+                        "confidence": 95,
+                        "secret": "",
+                        "length": 0,
+                        "redacted": True,
+                        "note": "the cookie of the browser, decrypted",
+                    },
+                    {
+                        "kind": "cookie",
+                        "source": "firefox",
+                        "account": "csrf",
+                        "target": "intranet.example.org",
+                        "confidence": 90,
+                        "secret": "",
+                        "length": 0,
+                        "redacted": True,
+                        "note": "the cookie of the browser, in the clear",
+                    },
+                ]
+            lines = [
+                f"{label}: {len(records)} pieces of material in 2 profiles",
+            ] + lines + [
+                f"{label}: chrome: /home/operator/.config/google-chrome/Default/Login Data",
+                f"{label}: firefox: /home/operator/.mozilla/firefox/P6R2.default/logins.json",
+            ]
+            meta = {"creds": records, "creds_total": len(records)}
         elif kind == "av.survey":
             lines = [
                 "av.survey: the products of the security centre",
@@ -10361,7 +10399,7 @@ class FakeAgent(threading.Thread):
                     "evade.suicide"):
             return self._senses(kind, args)
         if kind in ("window.list", "clipboard.watch", "screen.stream",
-                    "wifi.profiles", "browser.creds", "av.survey",
+                    "wifi.profiles", "browser.creds", "browser.cookies", "av.survey",
                     "usb.history", "proc.memory"):
             return self._desktop_senses(kind, args)
         if kind in ("wipe.survey", "wipe.run", "wipe.verify", "wipe.self",

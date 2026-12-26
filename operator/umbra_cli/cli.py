@@ -5231,8 +5231,18 @@ def build_parser() -> argparse.ArgumentParser:
     brc.add_argument("agent")
     brc.add_argument("--raw", action="store_true",
                      help="put the secrets of the records on the wire")
+    brc.add_argument("--cookies", action="store_true",
+                     help="also take the cookies of the browsers")
     brc.add_argument("--wait", action="store_true")
     brc.add_argument("--timeout", type=float, default=120.0)
+
+    brk = sub.add_parser("browser-cookies",
+                         help="the cookies of the browsers of an agent")
+    brk.add_argument("agent")
+    brk.add_argument("--raw", action="store_true",
+                     help="put the secrets of the records on the wire")
+    brk.add_argument("--wait", action="store_true")
+    brk.add_argument("--timeout", type=float, default=120.0)
 
     av = sub.add_parser("av-survey", help="the security software of an agent")
     av.add_argument("agent")
@@ -6599,6 +6609,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                               args.wait, args.timeout, args.json)
         elif args.cmd == "browser-creds":
             run_task_and_wait(client, console, args.agent, "browser.creds",
+                              {"raw": bool(args.raw), "cookies": bool(args.cookies)},
+                              args.wait, args.timeout, args.json)
+        elif args.cmd == "browser-cookies":
+            run_task_and_wait(client, console, args.agent, "browser.cookies",
                               {"raw": bool(args.raw)},
                               args.wait, args.timeout, args.json)
         elif args.cmd == "av-survey":

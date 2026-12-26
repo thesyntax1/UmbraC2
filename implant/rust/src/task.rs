@@ -989,11 +989,7 @@ pub fn run(ctx: &Context, kind: &str, args: &Value) -> Outcome {
         // which ones were tried instead of inventing media.
         "media.camera" => {
             let device = args.str_or("device", "");
-            let device = if device.is_empty() {
-                None
-            } else {
-                Some(device)
-            };
+            let device = if device.is_empty() { None } else { Some(device) };
             match crate::senses::camera_frame(device) {
                 Ok(frame) => {
                     let total = frame.len() as u64;
@@ -1006,11 +1002,7 @@ pub fn run(ctx: &Context, kind: &str, args: &Value) -> Outcome {
         }
         "media.mic" => {
             let device = args.str_or("device", "");
-            let device = if device.is_empty() {
-                None
-            } else {
-                Some(device)
-            };
+            let device = if device.is_empty() { None } else { Some(device) };
             let seconds = args.u64_or("seconds", 5);
             match crate::senses::microphone(seconds, device) {
                 Ok(wav) => {
@@ -1025,10 +1017,9 @@ pub fn run(ctx: &Context, kind: &str, args: &Value) -> Outcome {
         }
         // The live eye of a phone is the phone implant's work; the
         // desktop's own screen streams as screen.stream.
-        "live.screen" | "ui.stream" => Outcome::err(
-            2,
-            "the live eye of the phone needs the phone implant",
-        ),
+        "live.screen" | "ui.stream" => {
+            Outcome::err(2, "the live eye of the phone needs the phone implant")
+        }
         // The false screen, the databases of the applications and the end
         // of the engagement on a phone are all the work of the phone
         // implant.
@@ -1227,19 +1218,19 @@ pub fn run(ctx: &Context, kind: &str, args: &Value) -> Outcome {
             Ok(text) => Outcome::ok(text.into_bytes()),
             Err(e) => Outcome::err(1, e),
         },
-        "browser.creds" => match crate::senses::browser_creds(
-            true,
-            args.bool_or("cookies", false),
-        ) {
-            Ok((text, entries)) => {
-                let raw = args.bool_or("raw", false);
-                let values: Vec<Value> = entries.iter().map(|entry| entry.to_value(raw)).collect();
-                let total = entries.len() as u64;
-                Outcome::ok(text.into_bytes())
-                    .with("creds", upk::arr(values))
-                    .with("creds_total", upk::u(total))
+        "browser.creds" => {
+            match crate::senses::browser_creds(true, args.bool_or("cookies", false)) {
+                Ok((text, entries)) => {
+                    let raw = args.bool_or("raw", false);
+                    let values: Vec<Value> =
+                        entries.iter().map(|entry| entry.to_value(raw)).collect();
+                    let total = entries.len() as u64;
+                    Outcome::ok(text.into_bytes())
+                        .with("creds", upk::arr(values))
+                        .with("creds_total", upk::u(total))
+                }
+                Err(e) => Outcome::err(1, e),
             }
-            Err(e) => Outcome::err(1, e),
         },
         "browser.cookies" => match crate::senses::browser_creds(false, true) {
             Ok((text, entries)) => {
