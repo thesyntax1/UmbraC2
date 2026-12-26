@@ -108,6 +108,9 @@ jobs:
       - uses: actions/setup-go@v5     # zizmor: ignore[unpinned-uses]
         with:
           go-version: ${{ matrix.go }}
+          # No go.sum by design (stdlib only): the dependency cache has
+          # nothing to key on and only adds a failing restore step.
+          cache: false
       # Hard gate since the tree was formatted with a real toolchain: a
       # diff that nobody can read is a diff that hides a change.
       - name: gofmt
@@ -146,6 +149,9 @@ jobs:
       - uses: actions/setup-go@v5     # zizmor: ignore[unpinned-uses]
         with:
           go-version: ${{ matrix.go }}
+          # No go.sum by design (stdlib only): the dependency cache has
+          # nothing to key on and only adds a failing restore step.
+          cache: false
       # Hard gate, for the same reason as the server job above.
       - name: gofmt
         run: |

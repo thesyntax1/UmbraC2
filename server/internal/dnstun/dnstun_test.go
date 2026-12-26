@@ -1020,6 +1020,7 @@ func TestAQueryThatIsSentAgainGetsTheSameAnswer(t *testing.T) {
 		t.Fatalf("the frame moved on a repeated query: %d bytes left, want %d",
 			moved, len(payload)+4-len(got))
 	}
+}
 
 // An agent that restarts numbers its queries from zero again.  Its first
 // fresh query can therefore carry the sequence number the old process

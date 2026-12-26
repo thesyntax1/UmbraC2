@@ -337,7 +337,6 @@ fn aes256_round_keys(key: &[u8]) -> [[u8; 16]; 15] {
     keys
 }
 
-
 fn add_round_key(state: &mut [u8; 16], round_key: &[u8; 16]) {
     for i in 0..16 {
         state[i] ^= round_key[i];
