@@ -1059,3 +1059,103 @@ func TestARestartedAgentsFreshChunkIsNotSwallowedByTheDedup(t *testing.T) {
 		t.Fatalf("frame after restart %q, want %q", frame, again)
 	}
 }
+
+// Soak: a long stream through a lossy resolver and two agent
+// restarts.  Answers are "lost" deterministically (every thirteenth
+// query, retried once; every twenty-ninth, twice), and at two points
+// the agent's sequence numbering resets to zero while the byte
+// stream continues — the property the dedup fix exists for,
+// exercised at stream scale rather than in a single query.
+func TestTunnelSoakThroughLossesRetriesAndRestarts(t *testing.T) {
+	s := testServer(t, Config{})
+	ch := s.Channel("AG-SOAK")
+
+	sizes := []int{1, 7, 31, 32, 33, 64, 100, 255, 1000}
+	var frames [][]byte
+	var wire []byte
+	var boundaries []int
+	for round := 0; round < 4; round++ {
+		for _, size := range sizes {
+			frame := make([]byte, size)
+			for i := range frame {
+				frame[i] = byte(round*13 + size + i)
+			}
+			frames = append(frames, frame)
+			head := make([]byte, 4)
+			binary.BigEndian.PutUint32(head, uint32(size))
+			wire = append(wire, head...)
+			wire = append(wire, frame...)
+			boundaries = append(boundaries, len(wire))
+		}
+	}
+	// Restart targets: the frame boundaries nearest a third and two
+	// thirds of the way through the stream.
+	restartAt := []int{-1, -1}
+	for i, at := range boundaries {
+		if restartAt[0] < 0 && at >= len(wire)/3 {
+			restartAt[0] = at
+		}
+		if restartAt[1] < 0 && at >= 2*len(wire)/3 {
+			restartAt[1] = at
+		}
+		_ = i
+	}
+	if restartAt[0] < 0 || restartAt[1] < 0 {
+		t.Fatal("no frame boundary to restart at")
+	}
+
+	var seq uint64
+	restarts := 0
+	lost := 0
+	for at := 0; at < len(wire); {
+		if restarts < len(restartAt) && at >= restartAt[restarts] {
+			// The agent restarts: its numbering starts over at zero,
+			// its byte stream does not.
+			seq = 0
+			restarts++
+		}
+		end := at + MaxChunk
+		if end > len(wire) {
+			end = len(wire)
+		}
+		chunk := wire[at:end]
+		ask := func() {
+			resp := s.Handle(buildQuery(uint16(seq), queryName(seq, chunk, "AG-SOAK", "tunnel.example.com")))
+			if resp == nil {
+				t.Fatalf("query %d (offset %d) was not answered", seq, at)
+			}
+		}
+		ask()
+		if seq%13 == 5 {
+			lost++
+			ask() // the same query again: the answer was lost
+		}
+		if seq%29 == 11 {
+			lost++
+			ask()
+			ask()
+		}
+		seq++
+		at = end
+	}
+	if restarts != 2 {
+		t.Fatalf("the soak restarted %d times, want 2", restarts)
+	}
+	if lost == 0 {
+		t.Fatal("no answer was ever lost; the retry path was not exercised")
+	}
+
+	for i, want := range frames {
+		got, ok := ch.NextTimeout(2 * time.Second)
+		if !ok {
+			t.Fatalf("frame %d never came out", i)
+		}
+		if string(got) != string(want) {
+			t.Fatalf("frame %d corrupted under loss and restart", i)
+		}
+	}
+	if _, ok := ch.NextTimeout(50 * time.Millisecond); ok {
+		t.Fatal("more frames came out than went in")
+	}
+	t.Logf("soak: %d frames, %d lost answers retried, %d restarts", len(frames), lost, restarts)
+}
