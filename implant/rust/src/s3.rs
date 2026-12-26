@@ -128,7 +128,12 @@ fn request(
     let _ = stream.flush();
     let mut reader = std::io::BufReader::new(stream);
     let mut buf = Vec::new();
+    // The server's object limit is 16 MiB, plus a megabyte of slack:
+    // past it the answer cannot be work, and an endpoint that streams
+    // without end must not fill the implant's memory on the way there.
     reader
+        .by_ref()
+        .take((16 << 20) + (1 << 20))
         .read_to_end(&mut buf)
         .map_err(|e| format!("s3: read the answer: {e}"))?;
     parse_response(&buf)

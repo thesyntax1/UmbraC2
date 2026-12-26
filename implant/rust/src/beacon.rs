@@ -275,7 +275,10 @@ impl Beacon {
                 Err(e) => {
                     self.failures = self.failures.saturating_add(1);
                     self.log(&format!("cycle failed ({e}), backing off"));
-                    let backoff = self.backoff_secs();
+                    // Spread the backoff so implants that failed
+                    // together do not all return together.
+                    let spread = 0.75 + 0.5 * random_unit();
+                    let backoff = ((self.backoff_secs() as f64) * spread) as u64;
                     sleep_masked(backoff, &self.cfg.sleep_mask);
                     continue;
                 }

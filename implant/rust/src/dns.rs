@@ -38,6 +38,10 @@ const CLASS_IN: u16 = 1;
 /// the queries that carry nothing need a placeholder.
 const EMPTY_LABEL: &str = "-";
 
+/// How many exchanges in a row may fail before a read gives up: a lost
+/// answer is ordinary on UDP, a dead resolver is a failed cycle.
+const MAX_POLL_FAILURES: u32 = 4;
+
 /// The alphabet of RFC 4648 base32.
 const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -85,12 +89,18 @@ impl DnsChannel {
     }
 
     /// Send one query and read the answer.
+    ///
+    /// The chunk is only taken out of the buffer (and the sequence
+    /// number advanced) once the exchange succeeds: a lost answer
+    /// repeats the same query under the same number, and the server
+    /// answers a repeat with the bytes it built for it the first time,
+    /// if the query did arrive.  Draining here would punch a hole in
+    /// the middle of a frame.
     fn poll(&mut self) -> Result<(), String> {
         let take = self.out.len().min(CHUNK);
-        let chunk: Vec<u8> = self.out.drain(..take).collect();
+        let chunk: Vec<u8> = self.out[..take].to_vec();
         let name = self.query_name(&chunk);
         let query = build_query(self.seq as u16, &name);
-        self.seq = self.seq.wrapping_add(1);
 
         let bind = if self.resolver.is_ipv6() {
             "[::]:0"
@@ -108,6 +118,8 @@ impl DnsChannel {
         let (n, _) = socket
             .recv_from(&mut buf)
             .map_err(|e| format!("dns: no answer: {e}"))?;
+        self.out.drain(..take);
+        self.seq = self.seq.wrapping_add(1);
         for text in parse_txt(&buf[..n]) {
             if let Some(bytes) = base32_decode(&text) {
                 self.inbound.extend_from_slice(&bytes);
@@ -150,15 +162,42 @@ impl Channel for DnsChannel {
     }
 
     fn read_frame(&mut self) -> std::io::Result<Vec<u8>> {
+        let mut wait = Duration::from_millis(200);
+        let mut failures = 0u32;
         loop {
             if let Some(frame) = self.take_frame() {
                 return Ok(frame);
             }
-            if let Err(err) = self.poll() {
-                return Err(std::io::Error::new(std::io::ErrorKind::Other, err));
+            match self.poll() {
+                Ok(()) => {
+                    failures = 0;
+                    if self.take_frame().is_some() {
+                        // The answer carried a frame: hand it back on
+                        // the next pass without sleeping, and reset
+                        // the idle wait.
+                        wait = Duration::from_millis(200);
+                        continue;
+                    }
+                }
+                Err(err) => {
+                    // A lost answer is ordinary on UDP, and the poll
+                    // committed nothing, so the same query goes out
+                    // again.  A resolver that stays dead fails the
+                    // read instead of holding the cycle open.
+                    failures += 1;
+                    if failures >= MAX_POLL_FAILURES {
+                        return Err(std::io::Error::new(std::io::ErrorKind::Other, err));
+                    }
+                }
             }
-            // The tunnel is a poll loop: the answer may carry nothing yet.
-            std::thread::sleep(Duration::from_millis(200));
+            // The tunnel is a poll loop: the answer may carry nothing
+            // yet.  The pause grows while it stays empty so an idle
+            // wait does not ask five times a second forever, and it
+            // resets as soon as bytes arrive.
+            std::thread::sleep(wait);
+            if wait < Duration::from_secs(1) {
+                wait *= 2;
+            }
         }
     }
 
