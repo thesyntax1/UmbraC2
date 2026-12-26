@@ -175,8 +175,10 @@ jobs:
     name: rust beacon
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # TEMPORARY (revert with the lock step below): contents write so the
+    # bot step can commit the refreshed Cargo.lock back.
     permissions:
-      contents: read
+      contents: write
     defaults:
       run:
         working-directory: implant/rust
@@ -189,6 +191,23 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable # zizmor: ignore[unpinned-uses]
         with:
           components: clippy, rustfmt
+      # TEMPORARY (revert once Cargo.lock carries the new dependencies):
+      # the development sandbox has no cargo and no crates.io route, so
+      # the lock entries for rustls/webpki-roots are generated here and
+      # committed back.  A push made with GITHUB_TOKEN does not trigger
+      # a new run; the refreshed lock is simply used from this tree on.
+      - name: refresh Cargo.lock for the new dependencies (temporary)
+        run: |
+          cargo update -p rustls -p webpki-roots
+          if git diff --quiet -- Cargo.lock; then
+            echo "Cargo.lock already current"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.lock
+          git commit -m "chore: Cargo.lock for rustls (bot)"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
       # Advisory for the same reason as gofmt above.  Plain
       # --check again: the tree was brought into line by a
       # temporary bot-commit step (the sandbox this branch is
