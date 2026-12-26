@@ -61,6 +61,41 @@ pub fn read(args: &Value) -> Result<String, String> {
     out
 }
 
+/// One string value of a key, for the reports that need a fact rather
+/// than a listing (the sysinfo report reads the OS version and the
+/// processor name this way).
+///
+/// `None` when the hive, the key or the value is not there: a missing
+/// fact is reported by its absence, never invented.
+#[cfg(windows)]
+pub fn string_value(hive_name: &str, key_path: &str, value_name: &str) -> Option<String> {
+    let hive = hive_of(hive_name)?;
+    let mut handle: sys::HKEY = std::ptr::null_mut();
+    let subkey: Vec<u16> = key_path.encode_utf16().chain(std::iter::once(0)).collect();
+    let status =
+        unsafe { sys::RegOpenKeyExW(hive, subkey.as_ptr(), 0, sys::KEY_READ, &mut handle) };
+    if status != 0 {
+        return None;
+    }
+    let out = unsafe { read_value(handle, value_name) };
+    unsafe { sys::RegCloseKey(handle) };
+    let text = out.ok()?;
+    let prefix = format!("{value_name} = ");
+    let value = text.strip_prefix(prefix.as_str()).unwrap_or(&text).trim().to_string();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+/// On non-Windows hosts there is no registry to read a fact from; the
+/// reports that ask simply get no line.
+#[cfg(not(windows))]
+pub fn string_value(_hive_name: &str, _key_path: &str, _value_name: &str) -> Option<String> {
+    None
+}
+
 /// Describe a key: its values and its subkeys.
 #[cfg(windows)]
 unsafe fn describe(handle: sys::HKEY, path: &str) -> Result<String, String> {

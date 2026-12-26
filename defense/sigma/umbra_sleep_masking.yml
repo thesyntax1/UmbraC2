@@ -4,13 +4,17 @@ name: umbra_sleep_masking
 status: experimental
 level: medium
 description: >
-  Detects the sleep-masking behaviour of the UmbraC2 Rust beacon: a process
-  repeatedly calls VirtualProtect to mark its own memory pages no-access or
-  decommit them, sleeps, then restores the protections.  The pages are invisible
-  to memory scanners during the sleep, which is the entire point of the
-  technique; the detectable artefact is the protect/restore pair itself.
+  Detects Ekko-class sleep masking: a process repeatedly calls VirtualProtect
+  to mark its own memory pages no-access or decommit them, sleeps, then
+  restores the protections.  The pages are invisible to memory scanners
+  during the sleep, which is the entire point of the technique; the
+  detectable artefact is the protect/restore pair itself.  Note: the
+  UmbraC2 Rust beacon does not currently mask -- its sleep-mask step is a
+  documented no-op (see docs/SECURITY.md) -- so this rule covers the
+  technique class, other implants, and future builds.
 references:
-  - implant/rust/src/beacon.rs (sleep_masked, sleep_hide, sleep_reveal)
+  - docs/SECURITY.md (Sleep masking (Ekko-class))
+  - implant/rust/src/beacon.rs (sleep_hide: why this build does not mask)
   - implant/rust/src/evasion.rs
 author: UmbraC2 defence pack
 date: 2026/10/26

@@ -1199,9 +1199,12 @@ fn sleep_secs(secs: u64) {
     std::thread::sleep(std::time::Duration::from_secs(secs.max(1)));
 }
 
-/// How the beacon hides its memory footprint while it sleeps.
-/// `decommit` frees the pages before the nap and remaps them after;
-/// `noaccess` marks them inaccessible to scanners; `echo` does both.
+/// The sleep-masking modes the configuration accepts (`UMBRA_SLEEP_MASK`):
+/// `decommit`, `noaccess` and `echo`.
+///
+/// The names are kept for configuration compatibility, and the parsing
+/// below is real.  What no build of this implant does today is change a
+/// single page protection: see `sleep_hide`.
 #[derive(Clone, Copy, Debug)]
 enum SleepMask {
     Decommit,
@@ -1209,10 +1212,12 @@ enum SleepMask {
     Echo,
 }
 
-/// Sleep with the footprint hidden.  On Windows the pages of the
-/// implant are decommitted or marked no-access before the nap and
-/// restored when it ends, so a memory scan during the sleep finds
-/// nothing to match.
+/// Sleep for the given number of seconds.
+///
+/// The name is a leftover of the design: this function does not hide
+/// the footprint, because hiding it safely is not something this build
+/// does (see `sleep_hide`).  The sleep itself -- including the timing
+/// obfuscation applied by the caller -- is real.
 fn sleep_masked(secs: u64, mask: &Option<String>) {
     let kind = mask.as_deref().unwrap_or("decommit");
     let mask = match kind {
@@ -1225,45 +1230,24 @@ fn sleep_masked(secs: u64, mask: &Option<String>) {
     sleep_reveal(&mask);
 }
 
-/// Before the nap: free or protect the pages.
-#[cfg(windows)]
-fn sleep_hide(mask: &SleepMask) {
-    use self::sleep_ffi::*;
-    match mask {
-        SleepMask::Decommit | SleepMask::Echo => {
-            let _ = unsafe { VirtualFree(core::ptr::null_mut(), 0, MEM_DECOMMIT) };
-        }
-        SleepMask::NoAccess | SleepMask::Echo => {
-            let _ = unsafe { VirtualProtect(core::ptr::null_mut(), 0, PAGE_NOACCESS, &mut 0) };
-        }
-    }
-}
-
-/// After the nap: remap or unprotect the pages.
-#[cfg(windows)]
-fn sleep_reveal(mask: &SleepMask) {
-    use self::sleep_ffi::*;
-    match mask {
-        SleepMask::Decommit | SleepMask::Echo => {
-            let _ = unsafe {
-                VirtualAlloc(
-                    core::ptr::null_mut(),
-                    0,
-                    MEM_COMMIT | MEM_RESERVE,
-                    PAGE_READWRITE,
-                )
-            };
-        }
-        SleepMask::NoAccess | SleepMask::Echo => {
-            let _ = unsafe { VirtualProtect(core::ptr::null_mut(), 0, PAGE_READWRITE, &mut 0) };
-        }
-    }
-}
-
-/// Non-Windows hosts have nothing to mask: sleep is the obfuscation.
-#[cfg(not(windows))]
+/// Before the nap: hide the pages.  This build does not.
+///
+/// An earlier version of this step called `VirtualFree` /
+/// `VirtualProtect` with a null base and a zero size -- calls the
+/// kernel rejects, so they changed nothing while the comments claimed
+/// the implant's pages were hidden from a memory scan.  A masking step
+/// that protects nothing must not pretend otherwise.
+///
+/// Doing it for real is not a matter of filling those arguments in:
+/// the thread that sleeps runs inside the very image that would be
+/// decommitted, so the masking has to happen from a trampoline outside
+/// the image (Ekko-style), with the protections restored section by
+/// section.  Until that exists, the honest statement is the one the
+/// security notes now make: the sleep is obfuscated in time, and the
+/// memory is not hidden.  `sleep_reveal` is the matching no-op.
 fn sleep_hide(_mask: &SleepMask) {}
-#[cfg(not(windows))]
+
+/// After the nap: reveal the pages hidden by `sleep_hide` (none).
 fn sleep_reveal(_mask: &SleepMask) {}
 
 /// Constant-time comparison for authentication tags.
@@ -1442,30 +1426,3 @@ mod tests {
     }
 }
 
-// The Windows primitives the sleep mask uses.  Kept out of the main flow
-// so non-Windows targets never reference them.
-#[cfg(windows)]
-mod sleep_ffi {
-    use std::os::raw::c_void;
-    extern "system" {
-        pub(super) fn VirtualFree(lpAddress: *mut c_void, dwSize: usize, dwFreeType: u32) -> i32;
-        pub(super) fn VirtualAlloc(
-            lpAddress: *mut c_void,
-            dwSize: usize,
-            flAllocationType: u32,
-            flProtect: u32,
-        ) -> *mut c_void;
-        pub(super) fn VirtualProtect(
-            lpAddress: *mut c_void,
-            dwSize: usize,
-            flNewProtect: u32,
-            lpflOldProtect: *mut u32,
-        ) -> i32;
-    }
-
-    pub(super) const MEM_DECOMMIT: u32 = 0x4000;
-    pub(super) const MEM_COMMIT: u32 = 0x1000;
-    pub(super) const MEM_RESERVE: u32 = 0x2000;
-    pub(super) const PAGE_NOACCESS: u32 = 0x01;
-    pub(super) const PAGE_READWRITE: u32 = 0x04;
-}

@@ -127,6 +127,21 @@ pub fn report() -> String {
             out.push_str(&format!("groups    : {}\n", groups.join(", ")));
         }
     }
+    // The Windows detail, from the same places the terminal would read
+    // them: the CurrentVersion key for the OS, the processor key for
+    // the cpu, and the tick count for the uptime.
+    #[cfg(windows)]
+    {
+        if let Some(version) = windows_version() {
+            out.push_str(&format!("version   : {version}\n"));
+        }
+        if let Some(uptime) = windows_uptime_text() {
+            out.push_str(&format!("uptime    : {uptime}\n"));
+        }
+        if let Some(cpu) = windows_cpu() {
+            out.push_str(&format!("cpu       : {cpu}\n"));
+        }
+    }
     out
 }
 
@@ -168,15 +183,67 @@ pub fn kernel_release() -> Option<String> {
 pub fn uptime_text() -> Option<String> {
     let text = std::fs::read_to_string("/proc/uptime").ok()?;
     let seconds: f64 = text.split_whitespace().next()?.parse().ok()?;
-    let total = seconds as u64;
+    Some(uptime_from_seconds(seconds as u64))
+}
+
+/// Render a number of seconds as days, hours and minutes.
+///
+/// Shared by the Linux reader (/proc/uptime) and the Windows one
+/// (GetTickCount64): both count from boot, both owe the operator the
+/// same shape of answer.
+#[cfg(any(target_os = "linux", windows))]
+fn uptime_from_seconds(total: u64) -> String {
     let (days, hours, minutes) = (total / 86400, (total % 86400) / 3600, (total % 3600) / 60);
     if days > 0 {
-        Some(format!("{days}d {hours}h {minutes}m"))
+        format!("{days}d {hours}h {minutes}m")
     } else if hours > 0 {
-        Some(format!("{hours}h {minutes}m"))
+        format!("{hours}h {minutes}m")
     } else {
-        Some(format!("{minutes}m"))
+        format!("{minutes}m")
     }
+}
+
+/// The OS version on Windows: product name, release and build, from
+/// the CurrentVersion key the system itself maintains.
+#[cfg(windows)]
+pub fn windows_version() -> Option<String> {
+    let key = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(product) = crate::registry::string_value("HKLM", key, "ProductName") {
+        parts.push(product);
+    }
+    if let Some(release) = crate::registry::string_value("HKLM", key, "DisplayVersion") {
+        parts.push(release);
+    }
+    if let Some(build) = crate::registry::string_value("HKLM", key, "CurrentBuildNumber") {
+        parts.push(format!("build {build}"));
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(" \u{b7} "))
+    }
+}
+
+/// How long the machine has been up on Windows, from the tick count
+/// (milliseconds since boot, in a 64-bit count that does not wrap).
+#[cfg(windows)]
+pub fn windows_uptime_text() -> Option<String> {
+    extern "system" {
+        fn GetTickCount64() -> u64;
+    }
+    let millis = unsafe { GetTickCount64() };
+    Some(uptime_from_seconds(millis / 1000))
+}
+
+/// The processor name on Windows, as the processor key reports it.
+#[cfg(windows)]
+pub fn windows_cpu() -> Option<String> {
+    crate::registry::string_value(
+        "HKLM",
+        "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+        "ProcessorNameString",
+    )
 }
 
 /// The processor model, from the first "model name" (or ARM's "Model")
@@ -263,6 +330,15 @@ mod tests {
                 assert!(!text.contains('.'), "{text}");
             }
         }
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn uptime_renders_days_hours_minutes() {
+        assert_eq!(uptime_from_seconds(0), "0m");
+        assert_eq!(uptime_from_seconds(59), "0m");
+        assert_eq!(uptime_from_seconds(3_661), "1h 1m");
+        assert_eq!(uptime_from_seconds(90_061), "1d 1h 1m");
     }
 
     #[test]

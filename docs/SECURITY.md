@@ -1090,22 +1090,30 @@ maps each technique to the detector that can see it, and to the rule in
 
 ### Sleep masking (Ekko-class)
 
-**What the implant does.**  Before each sleep it calls `VirtualProtect` to mark
-its own pages `PAGE_NOACCESS` (or decommits them), sleeps, then restores the
-protections.  A memory scanner that runs during the nap finds nothing.
+**What the implant does.**  Nothing to its own pages.  An earlier build
+called `VirtualProtect`/`VirtualFree` with a null base and a zero size —
+calls the kernel rejects — while the notes claimed the pages were hidden;
+the calls protected nothing and have been removed rather than dressed
+up.  Doing masking for real needs a trampoline outside the implant's own
+image (the sleeping thread runs inside it), which this build does not
+have.  The sleep is still obfuscated in *time* (`UMBRA_SLEEP_OBFUSCATE`),
+and a memory scan during the nap will find the image exactly as it is.
 
-**What the defender sees.**  The protect/restore pair itself — a process that
-repeatedly flips its own memory between `PAGE_NOACCESS` and `PAGE_READWRITE`
-at regular intervals.  The network side gives the same host away: it checks
-in on a bounded cadence right after each nap.
+**What the defender sees.**  From this implant: no protect/restore pair,
+because there is none.  The network side still gives the host away: it
+checks in on a bounded cadence right after each nap.
 
-**Detector.**  `defense/sigma/umbra_sleep_masking.yml` (VirtualProtect cycle)
-paired with `defense/sigma/umbra_beacon_http_checkin.yml` (the check-in that
-follows the nap).  Telemetry: API call tracing / process access events.
+**Detector.**  `defense/sigma/umbra_sleep_masking.yml` covers the
+technique class (a VirtualProtect cycle is how Ekko-class masking
+announces itself in other implants and in future builds of this one),
+paired with `defense/sigma/umbra_beacon_http_checkin.yml` (the check-in
+that follows the nap).  Telemetry: API call tracing / process access
+events.
 
 **Hardening advice.**  Keep sleep obfuscation on (`UMBRA_SLEEP_OBFUSCATE=0`
-switches it off).  A beacon that checks in on a metronome is easy to signature;
-the mask makes the memory side quiet, but not the timing side.
+switches it off).  A beacon that checks in on a metronome is easy to
+signature; the timing side is the side this build actually quiets, and
+the memory side is not quiet at all.
 
 ### AMSI bypass
 
@@ -1149,7 +1157,7 @@ trio.
 ### What none of these rules catch
 
 A rule is only as good as the log it reads.  If your fleet does not ship API
-call tracing, the sleep mask and the AMSI/ETW bypass are invisible; the
+call tracing, the AMSI/ETW bypass is invisible; the
 detective control then falls back to the behavioural proxy: a process that
 allocates memory, writes nothing to disk, and makes regular outbound
 connections.  That proxy is covered by `umbra_beacon_http_checkin.yml` and

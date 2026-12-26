@@ -3,7 +3,9 @@
 //! The operator wants to know how the host is reachable: the interfaces it
 //! has, the routes it knows, the neighbours it already talked to and the
 //! resolvers it uses.  On Linux the answer comes from the kernel's own
-//! tables, everywhere else from the platform's tools.
+//! tables; on Windows from PowerShell's network cmdlets (the same tables,
+//! read through the platform's own tools); everywhere else from the
+//! platform's tools.
 
 use std::fs;
 
@@ -29,6 +31,26 @@ pub fn collect() -> Network {
     {
         if let Some(net) = from_proc() {
             return net;
+        }
+    }
+    #[cfg(windows)]
+    {
+        // The tools below are unix ones (/bin/sh, ip, ifconfig): on
+        // Windows they cannot even start, and falling through to them
+        // would report empty tables as if the host had none.  Windows
+        // answers through PowerShell, and if that does not answer the
+        // source says so instead of dressing silence up as emptiness.
+        match from_windows() {
+            Some(net) => return net,
+            None => {
+                return Network {
+                    interfaces: Vec::new(),
+                    routes: Vec::new(),
+                    neighbours: Vec::new(),
+                    resolvers: Vec::new(),
+                    source: "windows tools (powershell did not answer)".to_string(),
+                }
+            }
         }
     }
     from_tools()
@@ -149,6 +171,112 @@ fn from_proc() -> Option<Network> {
     })
 }
 
+/// The one PowerShell call that reads the four tables.
+///
+/// The cmdlets are the platform's own view of the same tables Linux
+/// exports under /proc (`Get-NetIPAddress`, `Get-NetRoute`,
+/// `Get-NetNeighbor`, `Get-DnsClientServerAddress`), and their property
+/// names are not localised, unlike the labels of ipconfig.  One process
+/// answers all four, each section behind a marker line, fields joined
+/// with `|` (an interface alias never contains one).
+#[cfg(windows)]
+const WINDOWS_NET_SCRIPT: &str = r#"
+'@@IP@@'
+Get-NetIPAddress -AddressFamily IPv4,IPv6 -ErrorAction SilentlyContinue | ForEach-Object { '{0}|{1}|{2}' -f $_.InterfaceAlias, $_.IPAddress, $_.AddressFamily }
+'@@ROUTE@@'
+Get-NetRoute -ErrorAction SilentlyContinue | ForEach-Object { '{0}|{1}|{2}' -f $_.DestinationPrefix, $_.NextHop, $_.InterfaceAlias }
+'@@NEIGHBOR@@'
+Get-NetNeighbor -ErrorAction SilentlyContinue | Where-Object { $_.LinkLayerAddress } | ForEach-Object { '{0}|{1}|{2}' -f $_.IPAddress, $_.LinkLayerAddress, $_.State }
+'@@DNS@@'
+Get-DnsClientServerAddress -ErrorAction SilentlyContinue | ForEach-Object { '{0}|{1}' -f $_.InterfaceAlias, ($_.ServerAddresses -join ',') }
+"#;
+
+/// Read the tables on Windows, through PowerShell.
+#[cfg(windows)]
+fn from_windows() -> Option<Network> {
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", WINDOWS_NET_SCRIPT])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    if !text.contains("@@IP@@") {
+        return None;
+    }
+    Some(parse_windows_listing(&text))
+}
+
+/// Turn the PowerShell listing into the tables.
+///
+/// The pure half of `from_windows`, so the shape of the answer is pinned
+/// by a test on every platform, not only where PowerShell runs.
+#[cfg(any(windows, test))]
+fn parse_windows_listing(text: &str) -> Network {
+    let mut net = Network {
+        interfaces: Vec::new(),
+        routes: Vec::new(),
+        neighbours: Vec::new(),
+        resolvers: Vec::new(),
+        source: "windows (powershell)".to_string(),
+    };
+    let mut section = "";
+    for raw in text.lines() {
+        let line = raw.trim();
+        match line {
+            "@@IP@@" => section = "ip",
+            "@@ROUTE@@" => section = "route",
+            "@@NEIGHBOR@@" => section = "neighbor",
+            "@@DNS@@" => section = "dns",
+            _ => {}
+        }
+        if line.is_empty() || line.starts_with("@@") {
+            continue;
+        }
+        match section {
+            "ip" => {
+                let f: Vec<&str> = line.splitn(3, '|').collect();
+                if f.len() == 3 && !f[1].is_empty() && net.interfaces.len() < 64 {
+                    net.interfaces.push(Interface {
+                        name: f[0].to_string(),
+                        address: f[1].to_string(),
+                        kind: f[2].to_lowercase(),
+                    });
+                }
+            }
+            "route" => {
+                let f: Vec<&str> = line.splitn(3, '|').collect();
+                if f.len() == 3 && !f[0].is_empty() && net.routes.len() < 200 {
+                    net.routes.push(format!("destination {} via {} dev {}", f[0], f[1], f[2]));
+                }
+            }
+            "neighbor" => {
+                let f: Vec<&str> = line.splitn(3, '|').collect();
+                if f.len() == 3 && !f[0].is_empty() && net.neighbours.len() < 200 {
+                    // The neighbour as the report prints it everywhere:
+                    // its link-layer address, then its address.
+                    net.neighbours.push(format!("{} {}", f[1], f[0]));
+                }
+            }
+            "dns" => {
+                let mut f = line.splitn(2, '|');
+                let _alias = f.next();
+                if let Some(addrs) = f.next() {
+                    for addr in addrs.split(',') {
+                        let addr = addr.trim();
+                        if !addr.is_empty() && net.resolvers.len() < 64 {
+                            net.resolvers.push(addr.to_string());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    net
+}
+
 /// Ask the platform's own tools.
 fn from_tools() -> Network {
     let mut interfaces: Vec<Interface> = Vec::new();
@@ -206,5 +334,37 @@ fn from_tools() -> Network {
         neighbours,
         resolvers,
         source: "tools".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LISTING: &str = "@@IP@@\nEthernet|192.168.1.5|IPv4\nEthernet|fe80::1ff:fe00:1|IPv6\n@@ROUTE@@\n0.0.0.0/0|192.168.1.1|Ethernet\n192.168.1.0/24|0.0.0.0|Ethernet\n@@NEIGHBOR@@\n192.168.1.1|AA-BB-CC-DD-EE-FF|Reachable\n@@DNS@@\nEthernet|192.168.1.1,8.8.8.8\n";
+
+    #[test]
+    fn the_windows_listing_reads_all_four_tables() {
+        let net = parse_windows_listing(LISTING);
+        assert_eq!(net.interfaces.len(), 2);
+        assert_eq!(net.interfaces[0].name, "Ethernet");
+        assert_eq!(net.interfaces[0].address, "192.168.1.5");
+        assert_eq!(net.interfaces[0].kind, "ipv4");
+        assert_eq!(net.interfaces[1].kind, "ipv6");
+        assert_eq!(net.routes.len(), 2);
+        assert!(net.routes[0].contains("0.0.0.0/0 via 192.168.1.1"));
+        assert_eq!(net.neighbours, vec!["AA-BB-CC-DD-EE-FF 192.168.1.1"]);
+        assert_eq!(net.resolvers, vec!["192.168.1.1", "8.8.8.8"]);
+        assert_eq!(net.source, "windows (powershell)");
+    }
+
+    #[test]
+    fn an_empty_listing_is_empty_tables() {
+        // Silence in, silence out: the parser never invents a row.
+        let net = parse_windows_listing("");
+        assert!(net.interfaces.is_empty());
+        assert!(net.routes.is_empty());
+        assert!(net.neighbours.is_empty());
+        assert!(net.resolvers.is_empty());
     }
 }

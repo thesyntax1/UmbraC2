@@ -2172,8 +2172,19 @@ fn start_vpn(ctx: &Context, args: &Value) -> Outcome {
     });
     match rx.recv_timeout(Duration::from_secs(20)) {
         Ok(address) if !address.starts_with("error:") => {
-            Outcome::ok(format!("vpn tunnel joined as {address}\n").into_bytes())
-                .with("address", upk::s(&address))
+            // Only the Linux build opens a TUN device and carries
+            // traffic.  Elsewhere the join is real (handshake done,
+            // address assigned) but nothing flows, and the result says
+            // so in words rather than letting "joined" imply a tunnel.
+            let text = if cfg!(target_os = "linux") {
+                format!("vpn tunnel joined as {address}\n")
+            } else {
+                format!(
+                    "vpn tunnel joined as {address} (no TUN device on this \
+                     platform: the session carries no traffic)\n"
+                )
+            };
+            Outcome::ok(text.into_bytes()).with("address", upk::s(&address))
         }
         Ok(address) => Outcome::err(1, address),
         Err(_) => Outcome::err(1, "the tunnel did not answer in time"),

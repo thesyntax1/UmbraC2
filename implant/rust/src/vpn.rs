@@ -339,8 +339,12 @@ fn now_secs() -> u64 {
 
 /// Run the tunnel until the device disappears.
 ///
-/// On Linux the packets come from a TUN device; elsewhere the tunnel reports
-/// the assigned address and stays idle.
+/// On Linux the packets come from a TUN device and flow both ways.  On
+/// every other platform this build opens no device at all (Windows would
+/// need Wintun, macOS a utun socket): the join with the server still
+/// happens and the assigned address is real, then the function returns.
+/// The caller reports that state as it is -- joined, but carrying no
+/// traffic -- instead of implying a flow that never starts.
 pub fn serve(server: &str, psk: &[u8], ident: &str, verbose: bool) -> Result<String, String> {
     let mut tunnel = join(server, psk, ident, Duration::from_secs(15))?;
     let address = format!(
