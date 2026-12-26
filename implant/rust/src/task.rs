@@ -994,7 +994,7 @@ pub fn run(ctx: &Context, kind: &str, args: &Value) -> Outcome {
             } else {
                 Some(device)
             };
-            match crate::senses::camera_frame(device) {
+            match crate::senses::camera_frame(device.as_deref()) {
                 Ok(frame) => {
                     let total = frame.len() as u64;
                     Outcome::ok(frame)
@@ -1012,7 +1012,7 @@ pub fn run(ctx: &Context, kind: &str, args: &Value) -> Outcome {
                 Some(device)
             };
             let seconds = args.u64_or("seconds", 5);
-            match crate::senses::microphone(seconds, device) {
+            match crate::senses::microphone(seconds, device.as_deref()) {
                 Ok(wav) => {
                     let total = wav.len() as u64;
                     Outcome::ok(wav)

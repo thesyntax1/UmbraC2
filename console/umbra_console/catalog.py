@@ -258,6 +258,8 @@ SCHEMES: Dict[str, Dict[str, Any]] = {
     "wifi-profiles": {"rpc": ["task.submit"], "danger": ""},
     "browser-creds": {"rpc": ["task.submit"], "danger": "destructive",
                       "reason": "reads stored browser passwords; see creds-export"},
+    "browser-cookies": {"rpc": ["task.submit"], "danger": "destructive",
+                        "reason": "reads stored browser cookies; see creds-export"},
     "av-survey": {"rpc": ["task.submit"], "danger": ""},
     "usb-history": {"rpc": ["task.submit"], "danger": ""},
     "memory": {"rpc": ["task.submit"], "danger": ""},
@@ -688,7 +690,7 @@ SUBCOMMANDS: Dict[str, Dict[str, Dict[str, Any]]] = {
 
 # Commands that exist in the CLI but whose RPC is none of a browser's
 # business, or that need a local file.  Every one of them is a decision.
-NOT_RUNNABLE = ("rpc", "clean", "creds-export", "db", "pin", "browser-creds",
+NOT_RUNNABLE = ("rpc", "clean", "creds-export", "db", "pin", "browser-creds", "browser-cookies",
                 "test-event", "batch",
                 # `otp code` computes a TOTP from a secret on the operator's
                 # own disk and never speaks to the server; a browser form
@@ -993,6 +995,7 @@ TASK_KINDS = {
     "windows": "window.list",
     "wifi-profiles": "wifi.profiles",
     "browser-creds": "browser.creds",
+    "browser-cookies": "browser.cookies",
     "av-survey": "av.survey",
     "usb-history": "usb.history",
     "memory": "proc.memory",

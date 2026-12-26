@@ -561,6 +561,7 @@ Task kinds understood by the reference implants:
 | `screen.stream` | optional `frames` (1–30), optional `fps` (1–30) | the screen of the desktop, streamed as partial results |
 | `wifi.profiles` | — | the saved networks of the desktop, and the keys of them that the user of the machine may read |
 | `browser.creds` | optional `raw` | the material of the browsers of the desktop: the accounts, the services, and the secrets when the operator asks for them |
+| `browser.cookies` | optional `raw` | the cookies of the browsers of the desktop: the session cookies, decrypted when the master key is readable, and named plainly when it is not |
 | `av.survey` | — | the security software of the desktop: the products of the security centre and the services that watch the machine |
 | `usb.history` | — | the USB keys of the desktop: the history of the machine and the devices that are attached now |
 | `proc.memory` | `pid` | the memory of a process: the dump of the process, and the strings that look like a credential |
