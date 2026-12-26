@@ -1341,7 +1341,9 @@ fn firefox_entries(path: &PathBuf, browser: &str) -> Result<Vec<Credential>, Str
     let mut out: Vec<Credential> = Vec::new();
     for chunk in raw.split("\"hostname\"") {
         let host = chunk.split('"').nth(3).unwrap_or("").trim().to_string();
-        if host.is_empty() {
+        // The chunk before the first hostname is the file's own head
+        // (nextId and friends); its third quoted run is not a host.
+        if host.is_empty() || !host.contains("://") {
             continue;
         }
         let enc_user = json_string_field(chunk, "encryptedUsername").unwrap_or_default();

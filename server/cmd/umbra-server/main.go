@@ -79,19 +79,19 @@ func run() error {
 // parsed once and the answer of half of them is what they print.
 func runWith(fs *flag.FlagSet, out io.Writer) error {
 	var (
-		cfgPath   = fs.String("config", "", "path to the JSON configuration file")
-		agentAddr = fs.String("listen-agent", "", "override server.agent_listen")
-		opAddr    = fs.String("listen-operator", "", "override server.operator_listen")
-		httpAddr  = fs.String("listen-http", "", "override server.http_listen (\"\" disables HTTP)")
-		dataPath  = fs.String("data", "", "override server.data_file")
-		logLevel  = fs.String("log-level", "", "debug|info|warn|error")
-		genPSK    = fs.Bool("gen-psk", false, "print a fresh 32-byte agent PSK and exit")
-		genToken  = fs.Bool("gen-token", false, "print a fresh 32-byte operator token and exit")
-		genConfig = fs.Bool("gen-config", false, "print the default configuration as JSON and exit")
-		genSPKI   = fs.String("gen-spki", "", "print the pinned public key of a certificate and exit")
-		backup   = fs.String("backup", "", "copy the data set (state, ledger, stores) into this directory with a manifest and exit; the keys are never included")
-		restore    = fs.String("restore", "", "restore the data set from this backup directory and exit; existing files are set aside as .pre-restore")
-		printVer  = fs.Bool("version", false, "print the version and exit")
+		cfgPath    = fs.String("config", "", "path to the JSON configuration file")
+		agentAddr  = fs.String("listen-agent", "", "override server.agent_listen")
+		opAddr     = fs.String("listen-operator", "", "override server.operator_listen")
+		httpAddr   = fs.String("listen-http", "", "override server.http_listen (\"\" disables HTTP)")
+		dataPath   = fs.String("data", "", "override server.data_file")
+		logLevel   = fs.String("log-level", "", "debug|info|warn|error")
+		genPSK     = fs.Bool("gen-psk", false, "print a fresh 32-byte agent PSK and exit")
+		genToken   = fs.Bool("gen-token", false, "print a fresh 32-byte operator token and exit")
+		genConfig  = fs.Bool("gen-config", false, "print the default configuration as JSON and exit")
+		genSPKI    = fs.String("gen-spki", "", "print the pinned public key of a certificate and exit")
+		backupDir  = fs.String("backup", "", "copy the data set (state, ledger, stores) into this directory with a manifest and exit; the keys are never included")
+		restoreDir = fs.String("restore", "", "restore the data set from this backup directory and exit; existing files are set aside as .pre-restore")
+		printVer   = fs.Bool("version", false, "print the version and exit")
 	)
 	fs.Parse(os.Args[1:])
 
@@ -120,25 +120,25 @@ func runWith(fs *flag.FlagSet, out io.Writer) error {
 		}
 		fmt.Fprintln(out, fingerprint)
 		return nil
-	case *backup != "" || *restore != "":
+	case *backupDir != "" || *restoreDir != "":
 		cfg, err := config.Load(*cfgPath)
 		if err != nil {
 			return err
 		}
 		applyOverrides(cfg, *agentAddr, *opAddr, *httpAddr, *dataPath, *logLevel)
-		if *backup != "" {
-			m, err := backup.Write(*backup, cfg.Server.DataFile, cfg.Server.AuditFile)
+		if *backupDir != "" {
+			m, err := backup.Write(*backupDir, cfg.Server.DataFile, cfg.Server.AuditFile)
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "backup in %s: %s\n", *backup, backup.Summary(m))
+			fmt.Fprintf(out, "backup in %s: %s\n", *backupDir, backup.Summary(m))
 			return nil
 		}
-		m, err := backup.Restore(*restore)
+		m, err := backup.Restore(*restoreDir)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "restored from %s: %s\n", *restore, backup.Summary(m))
+		fmt.Fprintf(out, "restored from %s: %s\n", *restoreDir, backup.Summary(m))
 		return nil
 	}
 
