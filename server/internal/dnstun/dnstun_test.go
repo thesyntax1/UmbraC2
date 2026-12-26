@@ -1021,7 +1021,6 @@ func TestAQueryThatIsSentAgainGetsTheSameAnswer(t *testing.T) {
 			moved, len(payload)+4-len(got))
 	}
 
-
 // An agent that restarts numbers its queries from zero again.  Its first
 // fresh query can therefore carry the sequence number the old process
 // ended on, with different bytes: the dedup must not swallow those bytes,
