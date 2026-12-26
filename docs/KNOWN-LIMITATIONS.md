@@ -142,16 +142,21 @@ What changed, and what the earlier text of this document (and of
   `hash` argument so a name need not travel in the task. Other FFI in
   the implant (the `migrate.rs` Windows helpers) still resolves by
   string; hashing there is future work, not a claim.
-* **The LOTL webhooks prepare, they do not send.** `lotl.slack`,
-  `lotl.discord` and `lotl.telegram` return a prepared request
-  (`LOTL_REQUEST_READY`); the Rust beacon has no TLS stack to send it
-  with. `phish.server` accepts one connection and returns — it is not a
-  standing server. Neither should be planned around as a covert channel
-  today.
-* **`browser.creds` is heuristic.** Chromium secrets are located by
-  string/DPAPI-blob scanning and paired by order; there is no SQLite
-  copy-and-parse, no `Local State` key unwrap and no AES-GCM decrypt.
-  Firefox yields hostnames and encrypted blobs, not decrypted logins.
+* **The LOTL webhooks send, with bounds.** `lotl.slack`,
+  `lotl.discord` and `lotl.telegram` deliver the shaped request over
+  TCP (or TLS where the platform has it) and report the answer's
+  status line; the response read is capped at 1 MiB. `phish.server`
+  stands as a server until the implant dies, harvesting each
+  connection's announced body bounded at 64 KiB.
+* **`browser.creds` decrypts Chromium and modern Firefox.**
+  Chromium logins are read from the profile databases with the
+  `Local State` master key (AES-256-GCM v10/v11 values open for real;
+  the strings heuristic remains as the fallback when a database does
+  not parse). Firefox logins open through the profile's `key4.db`
+  under the modern NSS schema (PBKDF2-HMAC-SHA256 + AES-256-CBC) with
+  an empty master password. A set master password, or a legacy
+  3DES-PBE key database, yields metadata only: hostname, encrypted
+  account blob, password still sealed.
 * **Lateral movement is command builders.** `winrm.exec`, `wmi.exec`,
   `dcom.exec`, `smb.exec`, `ldap.query` and `ssh.exec` build the
   platform's own command (`winrs`, `wmic /node:`, `schtasks /s:` …) and
