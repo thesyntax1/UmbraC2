@@ -96,6 +96,12 @@ def proc_snapshot(pid: int) -> str:
         return "beacon pid gone"
 
 
+def task_output(task: dict):
+    if "out" in task:
+        return task["out"]
+    return task.get("output")
+
+
 def as_text(output) -> str:
     if isinstance(output, bytes):
         return output.decode("utf-8", "replace")
@@ -184,14 +190,14 @@ def main() -> int:
         done = wait_task(client, task_id, time.time() + 60, beacon)
         if done.get("state") != "done":
             raise RuntimeError(f"shell task ended {done.get('state')}: {done.get('err')}")
-        if MARKER not in as_text(done.get("output")):
+        if MARKER not in as_text(task_output(done)):
             raise RuntimeError(f"shell output does not carry the marker: {as_text(done.get('output'))!r}")
         print("e2e: shell output verified")
 
         print("e2e: running sysinfo")
         task_id = client.submit("e2e-agent", "sysinfo", {})
         done = wait_task(client, task_id, time.time() + 45, beacon)
-        if done.get("state") != "done" or not as_text(done.get("output")).strip():
+        if done.get("state") != "done" or not as_text(task_output(done)).strip():
             raise RuntimeError(f"sysinfo ended {done.get('state')} with no output")
         print(f"e2e: sysinfo verified ({len(as_text(done.get('output')))} bytes)")
 
