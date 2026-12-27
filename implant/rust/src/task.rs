@@ -2278,29 +2278,21 @@ mod tests {
         for kind in ["ui.tap", "sms.dump", "live.screen"] {
             assert!(!caps.contains(&kind), "{kind} is not advertised");
         }
-        #[cfg(windows)]
+        // The Windows-only kinds are promised exactly on Windows: off
+        // Windows their arms answer an error naming the platform.
         for kind in ["inject.apc", "process.suspend", "eventlog.clear", "syscall.list"] {
-            assert!(caps.contains(&kind), "{kind} is advertised on Windows");
-        }
-        #[cfg(not(windows))]
-        for kind in ["inject.apc", "process.suspend", "eventlog.clear", "syscall.list"] {
-            assert!(
-                !caps.contains(&kind),
-                "{kind} is not advertised off Windows: no arm runs it there"
+            assert_eq!(
+                caps.contains(&kind),
+                cfg!(windows),
+                "{kind} is advertised exactly on Windows"
             );
         }
-        #[cfg(unix)]
-        assert!(caps.contains(&"icmp.send"), "icmp rides unix sockets");
-        #[cfg(not(unix))]
-        assert!(!caps.contains(&"icmp.send"), "icmp is not promised on Windows");
-        #[cfg(target_os = "linux")]
-        assert!(caps.contains(&"vpn"), "the TUN device is Linux");
-        #[cfg(not(target_os = "linux"))]
-        assert!(!caps.contains(&"vpn"), "no TUN device, no promise");
-        #[cfg(not(any(windows, target_os = "macos")))]
-        assert!(
-            !caps.contains(&"registry"),
-            "the registry is a Windows key or a macOS domain"
+        assert_eq!(caps.contains(&"icmp.send"), cfg!(unix), "icmp rides unix sockets");
+        assert_eq!(caps.contains(&"vpn"), cfg!(target_os = "linux"), "the TUN device");
+        assert_eq!(
+            caps.contains(&"registry"),
+            cfg!(any(windows, target_os = "macos")),
+            "registry is a Windows key or a macOS domain"
         );
     }
 
