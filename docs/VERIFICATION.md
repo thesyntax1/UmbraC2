@@ -240,7 +240,7 @@ A package is not a command: its evidence is its own test tree. A package with no
 | Component | Path | Test functions | The command |
 |---|---|---|---|
 | The Python suite: the console, the mock and the contract | `tests` | 561 | `.venv/bin/pytest tests/ -q` |
-| The Rust beacon | `implant/rust` | 440 | `cargo test --all-targets` |
+| The Rust beacon | `implant/rust` | 441 | `cargo test --all-targets` |
 | The Android beacon | `implant/android` | 15 | `gradlew testDebugUnitTest (JVM unit tests) + assembleDebug` |
 | The Go beacon | `implant/go` | 99 | `go test ./... -race` |
 | The Go server | `server` | 760 | `go test ./... -race` |

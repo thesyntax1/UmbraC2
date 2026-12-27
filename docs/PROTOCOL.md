@@ -1234,6 +1234,19 @@ handshake) and compares it with the `caps` of the manifest before it queues
 the task.  An agent that advertises no capabilities at all is allowed
 everything: the list did not exist in the first version of the framework.
 
+The list is the truth of the one host, not of the implant family.  The
+desktop implant lists a kind only where its dispatcher can run it: the
+senses of the desktop, the guide of the host and the anti-forensic wipe on
+every platform; the injection family, the suspension of a process, the
+event logs, the direct syscalls, the WMI/SMB/WinRM/DCOM pivot and the
+blunting of AMSI and ETW only on Windows; the registry on Windows and on
+macOS (a defaults domain there); the ICMP tunnel only on Unix; the VPN
+only on Linux, where the TUN device is.  The kinds the desktop refuses by
+name -- the window automation and the senses of the phone -- are listed
+nowhere: the dispatcher answers them with the name of the implant that
+owns them, and a capability that ends in that answer is a promise broken
+before the task is sent.
+
 **The loaders.**  The format of the manifest names the loader:
 
 | format | the loader | the notes |

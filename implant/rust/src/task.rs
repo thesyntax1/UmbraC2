@@ -16,7 +16,7 @@ use crate::upk::{self, Value};
 
 pub const MAX_OUTPUT: usize = 900 * 1024; // stay below the 1 MiB frame limit
 
-/// The task kinds this implant can run.
+/// The task kinds this implant can run *on this host*.
 ///
 /// The list travels in the handshake metadata: the server refuses to queue
 /// work an agent cannot do, so the operator learns what a host is capable of
@@ -25,8 +25,22 @@ pub const MAX_OUTPUT: usize = 900 * 1024; // stay below the 1 MiB frame limit
 /// Every alias the dispatcher understands is listed as well, because the
 /// server matches the exact name that was asked for: an operator who writes
 /// "cat" must not be told that the host cannot read a file.
+///
+/// The list is the truth of this host, not of the implant family: a kind
+/// is on it only where the dispatcher can really run it.  The kinds that
+/// exist only on Windows -- the injection family, the suspension of a
+/// process, the pivot protocols driven by wmic/sc/winrs, the event logs,
+/// the direct syscalls, the blunting of AMSI and ETW -- are listed only
+/// there; off Windows those arms answer an error that says so, and a
+/// capability that ends in an error is a promise the host breaks.  The
+/// senses of the desktop, the guide of the host and the wipe of the
+/// traces run everywhere the implant ships, so they stand in the common
+/// list.  The registry is a Windows key or a macOS defaults domain, the
+/// ICMP tunnel rides the raw sockets of Unix, and the VPN cuts a TUN
+/// device only Linux lets it cut: each is listed only where the
+/// platform carries it.
 pub fn capabilities() -> Vec<&'static str> {
-    vec![
+    let mut caps: Vec<&'static str> = vec![
         "shell",
         "exec",
         "sysinfo",
@@ -49,7 +63,6 @@ pub fn capabilities() -> Vec<&'static str> {
         "p2p",
         "bof",
         "ext",
-        "inject",
         "creds",
         "token",
         "privesc",
@@ -60,12 +73,22 @@ pub fn capabilities() -> Vec<&'static str> {
         "persist.migrate",
         "persist.health",
         "update",
-        "registry",
         "screenshot",
-        "process.suspend",
-        "process.resume",
-        "process.token",
         "clipboard",
+        // The senses of the desktop: the window table, the clipboard
+        // stream, the screen, the wireless profiles, the browsers, the
+        // security software watching the machine, the USB devices and
+        // the memory of a process.  Each reads the platform it is on
+        // and says what it could not read there.
+        "window.list",
+        "clipboard.watch",
+        "screen.stream",
+        "wifi.profiles",
+        "browser.creds",
+        "browser.cookies",
+        "av.survey",
+        "usb.history",
+        "proc.memory",
         "media.camera",
         "media.mic",
         "keylog",
@@ -76,7 +99,6 @@ pub fn capabilities() -> Vec<&'static str> {
         "session.open",
         "session.input",
         "session.close",
-        "vpn",
         "scan",
         "resolve",
         "env",
@@ -88,40 +110,14 @@ pub fn capabilities() -> Vec<&'static str> {
         "evade.killswitch",
         "hygiene.memory",
         "hygiene.process",
-        "wmi.exec",
-        "smb.exec",
-        "winrm.exec",
-        "dcom.exec",
-        "ldap.query",
         "ssh.exec",
         // AI Agent: post-exploitation suggestions.
         "ai.analyze",
         "ai.suggest",
-        // Syscall: direct kernel syscalls for EDR bypass (Windows).
-        "syscall.resolve",
-        "syscall.list",
-        "syscall.execute",
-        "syscall.stub",
-        "syscall.cache",
         // ADCS: certificate template vulnerability detection (ESC1-ESC11).
+        // The scan speaks LDAP, so any pivot can run it.
         "adcs.scan",
         "adcs.status",
-        // EventLog: Windows event log manipulation.
-        "eventlog.clear",
-        "eventlog.clear_all",
-        "eventlog.clear_by_source",
-        "eventlog.clear_before_time",
-        "eventlog.delete_by_id",
-        "eventlog.delete_by_ids",
-        "eventlog.list",
-        "eventlog.stats",
-        "eventlog.status",
-        // ICMP Tunnel: ICMP-based data exfiltration.
-        "icmp.send",
-        "icmp.recv",
-        "icmp.status",
-        "icmp.heartbeat",
-        "icmp.session",
         // Cloud & Container Escape: metadata SSRF, Docker/K8s vectors.
         "cloud.scan",
         "cloud.metadata",
@@ -147,7 +143,8 @@ pub fn capabilities() -> Vec<&'static str> {
         "domain.map",
         // The loaders of the module ecosystem and the crypto the scripts
         // and the webassembly modules use.  A module that declares one of
-        // them is only pushed to a host that has it.
+        // them is only pushed to a host that has it.  (`crypto` has no
+        // task of its own: it is the capability the interpreter checks.)
         "wasm",
         "script",
         "shellcode",
@@ -158,7 +155,73 @@ pub fn capabilities() -> Vec<&'static str> {
         "canary.plant",
         "canary.check",
         "baseline.look",
-    ]
+        // The guide of the host and the anti-forensic surface: what keeps
+        // the implant alive here, what it left behind, and the wipe that
+        // takes it away again, signed as it goes.
+        "host.guide",
+        "forensics.report",
+        "forensics.timeline",
+        "decommission",
+        "wipe.survey",
+        "wipe.run",
+        "wipe.verify",
+        "wipe.self",
+        "wipe.all",
+        "wipe.deadman",
+        "wipe.deadman.status",
+        "wipe.deadman.trigger",
+    ];
+    // What only Windows can do.  Off Windows the dispatcher answers
+    // these kinds with an error that names the platform, so the server
+    // is never told about them here.
+    #[cfg(windows)]
+    caps.extend([
+        "inject",
+        "inject.apc",
+        "inject.hijack",
+        "inject.hollow",
+        "process.suspend",
+        "process.resume",
+        "process.token",
+        "registry",
+        "wmi.exec",
+        "smb.exec",
+        "winrm.exec",
+        "dcom.exec",
+        "ldap.query",
+        "syscall.resolve",
+        "syscall.list",
+        "syscall.execute",
+        "syscall.stub",
+        "syscall.cache",
+        "eventlog.clear",
+        "eventlog.clear_all",
+        "eventlog.clear_by_source",
+        "eventlog.clear_before_time",
+        "eventlog.delete_by_id",
+        "eventlog.delete_by_ids",
+        "eventlog.list",
+        "eventlog.stats",
+        "eventlog.status",
+        "evasion.amsi",
+        "evasion.etw",
+    ]);
+    // The registry of macOS is a defaults domain or a launchd job.
+    #[cfg(target_os = "macos")]
+    caps.extend(["registry"]);
+    // The ICMP tunnel rides raw sockets, which Unix gives it.
+    #[cfg(unix)]
+    caps.extend([
+        "icmp.send",
+        "icmp.recv",
+        "icmp.status",
+        "icmp.heartbeat",
+        "icmp.session",
+    ]);
+    // The VPN cuts a TUN device, and only Linux lets it.
+    #[cfg(target_os = "linux")]
+    caps.extend(["vpn"]);
+    caps
 }
 
 pub struct Outcome {
@@ -2194,6 +2257,52 @@ fn start_vpn(ctx: &Context, args: &Value) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_capabilities_match_the_platform() {
+        let caps = capabilities();
+        // The senses of the desktop and the wipe run on every platform
+        // the implant ships, so every host promises them.
+        for kind in [
+            "window.list",
+            "av.survey",
+            "screen.stream",
+            "wifi.profiles",
+            "browser.creds",
+            "wipe.survey",
+            "host.guide",
+        ] {
+            assert!(caps.contains(&kind), "{kind} is advertised everywhere");
+        }
+        // The phone kinds the desktop refuses by name are never promised.
+        for kind in ["ui.tap", "sms.dump", "live.screen"] {
+            assert!(!caps.contains(&kind), "{kind} is not advertised");
+        }
+        #[cfg(windows)]
+        for kind in ["inject.apc", "process.suspend", "eventlog.clear", "syscall.list"] {
+            assert!(caps.contains(&kind), "{kind} is advertised on Windows");
+        }
+        #[cfg(not(windows))]
+        for kind in ["inject.apc", "process.suspend", "eventlog.clear", "syscall.list"] {
+            assert!(
+                !caps.contains(&kind),
+                "{kind} is not advertised off Windows: no arm runs it there"
+            );
+        }
+        #[cfg(unix)]
+        assert!(caps.contains(&"icmp.send"), "icmp rides unix sockets");
+        #[cfg(not(unix))]
+        assert!(!caps.contains(&"icmp.send"), "icmp is not promised on Windows");
+        #[cfg(target_os = "linux")]
+        assert!(caps.contains(&"vpn"), "the TUN device is Linux");
+        #[cfg(not(target_os = "linux"))]
+        assert!(!caps.contains(&"vpn"), "no TUN device, no promise");
+        #[cfg(not(any(windows, target_os = "macos")))]
+        assert!(
+            !caps.contains(&"registry"),
+            "the registry is a Windows key or a macOS domain"
+        );
+    }
 
     #[test]
     fn the_scan_walks_an_ipv6_block() {
