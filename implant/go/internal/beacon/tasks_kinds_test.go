@@ -191,7 +191,6 @@ func TestTheTouchCreatesAndStamps(t *testing.T) {
 	}
 }
 
-
 // proc.kill by pid ends a real child; by name it finds by substring.
 func TestTheProcKillEndsAChildByItsPid(t *testing.T) {
 	if runtime.GOOS == "windows" {
