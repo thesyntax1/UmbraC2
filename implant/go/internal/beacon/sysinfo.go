@@ -2,17 +2,20 @@ package beacon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Process is one line of the process table.
@@ -107,18 +110,103 @@ func NetworkInfo() map[string]any {
 // says where the table would have to come from, so the operator is never
 // shown a list that looks complete but is not.
 func processList() ([]Process, string, string) {
-	if runtime.GOOS == "linux" {
+	switch runtime.GOOS {
+	case "linux":
 		procs, err := linuxProcesses()
 		if err != nil {
 			return nil, "proc", err.Error()
 		}
 		return procs, "proc", ""
+	case "darwin":
+		text, err := runToolOutput("ps", []string{"-ax", "-o", "pid=,ppid=,comm="}, 15)
+		if err == nil {
+			if procs := parseDarwinPS(text); len(procs) > 0 {
+				return procs, "ps", ""
+			}
+		}
+		return selfOnly("ps did not answer on this mac"), "self"
+	case "windows":
+		text, err := runToolOutput("powershell", []string{
+			"-NoProfile", "-NonInteractive", "-Command",
+			"Get-CimInstance Win32_Process | ForEach-Object { '{0}|{1}|{2}|{3}' -f $_.ProcessId, $_.ParentProcessId, $_.Name, $_.CommandLine }",
+		}, 30)
+		if err == nil {
+			if procs := parseWindowsProcesses(text); len(procs) > 0 {
+				return procs, "powershell (Win32_Process)", ""
+			}
+		}
+		return selfOnly("powershell did not answer on this machine"), "self"
 	}
+	return selfOnly("this host does not expose the process table to the standard library"), "self"
+}
+
+// selfOnly is the one-row table every platform can always give: the
+// implant itself, with the reason the full table is missing next to it.
+func selfOnly(note string) ([]Process, string) {
 	self := Process{PID: os.Getpid(), PPID: os.Getppid(), Name: filepath.Base(os.Args[0])}
 	if len(os.Args) > 1 {
 		self.Args = strings.Join(os.Args[1:], " ")
 	}
-	return []Process{self}, "self", "this host does not expose the process table to the standard library"
+	return []Process{self}, note
+}
+
+// runToolOutput runs one tool and returns its stdout, or an error the
+// caller turns into the honest fallback.
+func runToolOutput(name string, args []string, timeoutSecs int) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSecs)*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, name, args...).Output()
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
+}
+
+// parseDarwinPS reads `ps -ax -o pid=,ppid=,comm=`: the pid, the parent
+// and the command as the last field (which may itself contain spaces).
+func parseDarwinPS(text string) []Process {
+	var out []Process
+	for _, line := range strings.Split(text, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(fields[0])
+		ppid, err2 := strconv.Atoi(fields[1])
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		name := strings.Join(fields[2:], " ")
+		out = append(out, Process{PID: pid, PPID: ppid, Name: name})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PID < out[j].PID })
+	return out
+}
+
+// parseWindowsProcesses reads the pipe-joined CIM rows: pid, parent,
+// name, command line (the first three fields never contain the joiner;
+// the command line is the remainder).
+func parseWindowsProcesses(text string) []Process {
+	var out []Process
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimRight(line, "\r")
+		f := strings.SplitN(line, "|", 4)
+		if len(f) < 3 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(strings.TrimSpace(f[0]))
+		ppid, err2 := strconv.Atoi(strings.TrimSpace(f[1]))
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		proc := Process{PID: pid, PPID: ppid, Name: strings.TrimSpace(f[2])}
+		if len(f) == 4 {
+			proc.Args = strings.TrimSpace(f[3])
+		}
+		out = append(out, proc)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PID < out[j].PID })
+	return out
 }
 
 // linuxProcesses reads the process table from /proc.
