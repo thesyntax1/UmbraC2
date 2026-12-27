@@ -2280,15 +2280,28 @@ mod tests {
         }
         // The Windows-only kinds are promised exactly on Windows: off
         // Windows their arms answer an error naming the platform.
-        for kind in ["inject.apc", "process.suspend", "eventlog.clear", "syscall.list"] {
+        for kind in [
+            "inject.apc",
+            "process.suspend",
+            "eventlog.clear",
+            "syscall.list",
+        ] {
             assert_eq!(
                 caps.contains(&kind),
                 cfg!(windows),
                 "{kind} is advertised exactly on Windows"
             );
         }
-        assert_eq!(caps.contains(&"icmp.send"), cfg!(unix), "icmp rides unix sockets");
-        assert_eq!(caps.contains(&"vpn"), cfg!(target_os = "linux"), "the TUN device");
+        assert_eq!(
+            caps.contains(&"icmp.send"),
+            cfg!(unix),
+            "icmp rides unix sockets"
+        );
+        assert_eq!(
+            caps.contains(&"vpn"),
+            cfg!(target_os = "linux"),
+            "the TUN device"
+        );
         assert_eq!(
             caps.contains(&"registry"),
             cfg!(any(windows, target_os = "macos")),
