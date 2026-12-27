@@ -1,7 +1,7 @@
 package beacon
 
 // The kinds the Go implant shares with the other implants: scan,
-// proc.kill, download, touch, cwd and screenshot, plus the per-platform
+// proc.kill, download, touch and screenshot, plus the per-platform
 // readers behind ps, av.survey, usb.history and wifi.profiles.
 //
 // Each owes the operator the same words the Rust implant uses, because
@@ -32,7 +32,7 @@ func TestTheSharedKindsAreAdvertised(t *testing.T) {
 			advertised[name] = true
 		}
 	}
-	for _, kind := range []string{"cwd", "download", "proc.kill", "scan", "screenshot", "touch"} {
+	for _, kind := range []string{"download", "proc.kill", "scan", "screenshot", "touch"} {
 		if !advertised[kind] {
 			t.Fatalf("%s is not in the capability list", kind)
 		}
@@ -191,15 +191,6 @@ func TestTheTouchCreatesAndStamps(t *testing.T) {
 	}
 }
 
-// cwd is pwd under the other name the protocol gives it.
-func TestTheCwdAnswersLikeThePwd(t *testing.T) {
-	b := &Beacon{}
-	viaCwd := b.runTask("cwd", map[string]any{})
-	viaPwd := b.runTask("pwd", map[string]any{})
-	if viaCwd.Code != 0 || string(viaCwd.Out) != string(viaPwd.Out) {
-		t.Fatalf("cwd and pwd disagree: %q vs %q", viaCwd.Out, viaPwd.Out)
-	}
-}
 
 // proc.kill by pid ends a real child; by name it finds by substring.
 func TestTheProcKillEndsAChildByItsPid(t *testing.T) {

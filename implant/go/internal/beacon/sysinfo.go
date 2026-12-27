@@ -124,7 +124,7 @@ func processList() ([]Process, string, string) {
 				return procs, "ps", ""
 			}
 		}
-		return selfOnly("ps did not answer on this mac"), "self"
+		return selfOnly("ps did not answer on this mac")
 	case "windows":
 		text, err := runToolOutput("powershell", []string{
 			"-NoProfile", "-NonInteractive", "-Command",
@@ -135,19 +135,19 @@ func processList() ([]Process, string, string) {
 				return procs, "powershell (Win32_Process)", ""
 			}
 		}
-		return selfOnly("powershell did not answer on this machine"), "self"
+		return selfOnly("powershell did not answer on this machine")
 	}
-	return selfOnly("this host does not expose the process table to the standard library"), "self"
+	return selfOnly("this host does not expose the process table to the standard library")
 }
 
 // selfOnly is the one-row table every platform can always give: the
 // implant itself, with the reason the full table is missing next to it.
-func selfOnly(note string) ([]Process, string) {
+func selfOnly(note string) ([]Process, string, string) {
 	self := Process{PID: os.Getpid(), PPID: os.Getppid(), Name: filepath.Base(os.Args[0])}
 	if len(os.Args) > 1 {
 		self.Args = strings.Join(os.Args[1:], " ")
 	}
-	return []Process{self}, note
+	return []Process{self}, "self", note
 }
 
 // runToolOutput runs one tool and returns its stdout, or an error the

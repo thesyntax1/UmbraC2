@@ -71,7 +71,6 @@ type Outcome struct {
 func Capabilities() []any {
 	kinds := []string{
 		"cat",
-		"cwd",
 		"download",
 		"env",
 		"exit",
@@ -159,8 +158,6 @@ func (b *Beacon) runTask(kind string, args map[string]any) Outcome {
 	case "find":
 		return b.taskFind(args)
 	case "pwd":
-		return b.taskPwd(args)
-	case "cwd":
 		return b.taskPwd(args)
 	case "download":
 		return b.taskDownload(args)
